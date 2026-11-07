@@ -3229,16 +3229,16 @@ CanvasHandleType hit_test_canvas_handles(int client_w, int work_h, int sx, int s
     int tol = 12; /* tolerance pixel radius */
 
     /* 1. Corners (Priority over edges) */
-    if (abs(sx - rc.left) <= tol && abs(sy - rc.top) <= tol) return CANVAS_HANDLE_TOP_LEFT;
-    if (abs(sx - rc.right) <= tol && abs(sy - rc.top) <= tol) return CANVAS_HANDLE_TOP_RIGHT;
-    if (abs(sx - rc.left) <= tol && abs(sy - rc.bottom) <= tol) return CANVAS_HANDLE_BOTTOM_LEFT;
-    if (abs(sx - rc.right) <= tol && abs(sy - rc.bottom) <= tol) return CANVAS_HANDLE_BOTTOM_RIGHT;
+    if (labs((long)sx - rc.left) <= tol && labs((long)sy - rc.top) <= tol) return CANVAS_HANDLE_TOP_LEFT;
+    if (labs((long)sx - rc.right) <= tol && labs((long)sy - rc.top) <= tol) return CANVAS_HANDLE_TOP_RIGHT;
+    if (labs((long)sx - rc.left) <= tol && labs((long)sy - rc.bottom) <= tol) return CANVAS_HANDLE_BOTTOM_LEFT;
+    if (labs((long)sx - rc.right) <= tol && labs((long)sy - rc.bottom) <= tol) return CANVAS_HANDLE_BOTTOM_RIGHT;
 
     /* 2. Edges (Top, Bottom, Left, Right) */
-    if (abs(sx - cx) <= tol * 2 && abs(sy - rc.top) <= tol) return CANVAS_HANDLE_TOP;
-    if (abs(sx - cx) <= tol * 2 && abs(sy - rc.bottom) <= tol) return CANVAS_HANDLE_BOTTOM;
-    if (abs(sx - rc.left) <= tol && abs(sy - cy) <= tol * 2) return CANVAS_HANDLE_LEFT;
-    if (abs(sx - rc.right) <= tol && abs(sy - cy) <= tol * 2) return CANVAS_HANDLE_RIGHT;
+    if (labs((long)sx - cx) <= tol * 2 && labs((long)sy - rc.top) <= tol) return CANVAS_HANDLE_TOP;
+    if (labs((long)sx - cx) <= tol * 2 && labs((long)sy - rc.bottom) <= tol) return CANVAS_HANDLE_BOTTOM;
+    if (labs((long)sx - rc.left) <= tol && labs((long)sy - cy) <= tol * 2) return CANVAS_HANDLE_LEFT;
+    if (labs((long)sx - rc.right) <= tol && labs((long)sy - cy) <= tol * 2) return CANVAS_HANDLE_RIGHT;
 
     /* 3. Center Move Handle */
     float dist = hypotf((float)(sx - cx), (float)(sy - cy));

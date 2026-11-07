@@ -1242,6 +1242,20 @@ BOOL     SetBrushOrgEx(HDC hdc, int x, int y, LPPOINT lppt);
 int      SetROP2(HDC hdc, int rop2);
 
 HRGN     CreateRectRgn(int x1, int y1, int x2, int y2);
+#ifndef ERROR
+#define ERROR 0
+#endif
+#ifndef NULLREGION
+#define NULLREGION 1
+#endif
+#ifndef SIMPLEREGION
+#define SIMPLEREGION 2
+#endif
+#ifndef COMPLEXREGION
+#define COMPLEXREGION 3
+#endif
+
+int      GetClipBox(HDC hdc, LPRECT lprect);
 int      SelectClipRgn(HDC hdc, HRGN hrgn);
 int      CombineRgn(HRGN hrgnDst, HRGN hrgnSrc1, HRGN hrgnSrc2, int iMode);
 

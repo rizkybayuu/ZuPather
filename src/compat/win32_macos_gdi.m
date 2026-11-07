@@ -1195,6 +1195,26 @@ int FrameRect(HDC hDC, const RECT *lprc, HBRUSH hbr) {
     return 1;
 }
 
+int GetClipBox(HDC hdc, LPRECT lprect) {
+    if (!hdc || !lprect) return ERROR;
+    struct ZP_HDC__ *dc = (struct ZP_HDC__*)hdc;
+    CGContextRef ctx = dc ? dc->ctx : NULL;
+    if (!ctx) return ERROR;
+    CGRect r = CGContextGetClipBoundingBox(ctx);
+    if (CGRectIsNull(r) || CGRectIsEmpty(r)) {
+        lprect->left = 0;
+        lprect->top = 0;
+        lprect->right = 0;
+        lprect->bottom = 0;
+        return NULLREGION;
+    }
+    lprect->left = (LONG)floor(r.origin.x);
+    lprect->top = (LONG)floor(r.origin.y);
+    lprect->right = (LONG)ceil(r.origin.x + r.size.width);
+    lprect->bottom = (LONG)ceil(r.origin.y + r.size.height);
+    return SIMPLEREGION;
+}
+
 int ExcludeClipRect(HDC hdc, int left, int top, int right, int bottom) {
     (void)hdc; (void)left; (void)top; (void)right; (void)bottom;
     return 1; /* SIMPLEREGION */
