@@ -833,7 +833,10 @@ typedef struct _SYSTEMTIME {
 #define EM_POSFROMCHAR           0x00D6
 #define EM_CHARFROMPOS           0x00D7
 
+#define EN_SETFOCUS              0x0100
+#define EN_KILLFOCUS             0x0200
 #define EN_CHANGE                0x0300
+#define EN_UPDATE                0x0400
 #define EM_SETSEL                0x00B1
 #define EM_REPLACESEL            0x00C2
 
