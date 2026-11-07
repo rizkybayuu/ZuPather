@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 if(WIN32)
-    project(ZuPather VERSION 0.3.0.2 LANGUAGES C RC)
+    project(ZuPather VERSION 0.4.0.0 LANGUAGES C RC)
 elseif(APPLE)
-    project(ZuPather VERSION 0.3.0.2 LANGUAGES C OBJC)
+    project(ZuPather VERSION 0.4.0.0 LANGUAGES C OBJC)
 else()
-    project(ZuPather VERSION 0.3.0.2 LANGUAGES C)
+    project(ZuPather VERSION 0.4.0.0 LANGUAGES C)
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -43,6 +43,7 @@ if(WIN32)
         mfreadwrite
         mfuuid
         winmm
+        wininet
     )
 elseif(APPLE)
     # Homebrew / MacPorts search paths
@@ -142,6 +143,7 @@ if(MINGW)
     target_link_libraries(ZuPather PRIVATE
         -Wl,-Bstatic
         -lzstd
+        -lz
         -Wl,-Bdynamic
     )
 else()
@@ -167,6 +169,10 @@ else()
                 target_link_libraries(ZuPather PRIVATE ${ZSTD_LIB})
             endif()
         endif()
+    endif()
+    find_package(ZLIB QUIET)
+    if(ZLIB_FOUND)
+        target_link_libraries(ZuPather PRIVATE ZLIB::ZLIB)
     endif()
 endif()
 

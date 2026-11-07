@@ -1392,7 +1392,13 @@ BOOL      KillTimer(HWND hWnd, UINT_PTR uIDEvent);
 BOOL      TrackMouseEvent(LPTRACKMOUSEEVENT lpEventTrack);
 HCURSOR   SetCursor(HCURSOR hCursor);
 HCURSOR   LoadCursor(HINSTANCE hInstance, LPCSTR lpCursorName);
+#ifndef DI_NORMAL
+#define DI_NORMAL 0x0003
+#endif
 HICON     LoadImageA(HINSTANCE hInst, LPCSTR name, UINT type, int cx, int cy, UINT fuLoad);
+HICON     LoadIconA(HINSTANCE hInstance, LPCSTR lpIconName);
+BOOL      DestroyIcon(HICON hIcon);
+BOOL      DrawIconEx(HDC hdc, int xLeft, int yTop, HICON hIcon, int cxWidth, int cyHeight, UINT istepIfAniCur, HBRUSH hbrFlickerFreeDraw, UINT diFlags);
 BOOL      GetCursorPos(LPPOINT lpPoint);
 SHORT     GetAsyncKeyState(int vKey);
 SHORT     GetKeyState(int vKey);

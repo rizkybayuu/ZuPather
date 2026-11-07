@@ -23,6 +23,8 @@ void path_cache_init(PathCache *cache) {
     cache->baked_spans = NULL;
     cache->baked_span_count = 0;
     cache->baked_span_capacity = 0;
+    cache->resampled_pts = NULL;
+    cache->resampled_count = 0;
     cache->is_dirty = true;
 }
 
@@ -34,17 +36,20 @@ void path_cache_free(PathCache *cache) {
     if (cache->S) free(cache->S);
     if (cache->node_s) free(cache->node_s);
     if (cache->baked_spans) free(cache->baked_spans);
+    if (cache->resampled_pts) free(cache->resampled_pts);
     cache->x = NULL;
     cache->y = NULL;
     cache->S = NULL;
     cache->node_s = NULL;
     cache->baked_spans = NULL;
+    cache->resampled_pts = NULL;
     cache->count = 0;
     cache->capacity = 0;
     cache->total_length = 0.0;
     cache->node_count = 0;
     cache->baked_span_count = 0;
     cache->baked_span_capacity = 0;
+    cache->resampled_count = 0;
     cache->is_dirty = true;
 }
 
@@ -221,6 +226,34 @@ bool bezier_path_split_segment(BezierPath *path, int seg_idx, float t) {
     if (seg_idx >= max_seg) return false;
     if (t <= 0.001f || t >= 0.999f) return false;
 
+    /* Record existing spans before splitting */
+    path_cache_update(path);
+    int num_spans = path->span_count;
+    typedef struct {
+        double s_c, s_d;
+        uint8_t tun, prio;
+        bool has_tun, has_prio;
+        bool has_clamp;
+        float clamp_val;
+    } TempSpan;
+    TempSpan *saved = NULL;
+    if (num_spans > 0 && path->cache.baked_spans) {
+        saved = (TempSpan*)malloc(num_spans * sizeof(TempSpan));
+        if (saved) {
+            for (int k = 0; k < num_spans; ++k) {
+                BakedSpan *b = &path->cache.baked_spans[k];
+                saved[k].s_c = b->s_c;
+                saved[k].s_d = b->s_d;
+                saved[k].tun = b->tunnel;
+                saved[k].prio = b->prio;
+                saved[k].has_tun = b->has_tunnel;
+                saved[k].has_prio = b->has_prio;
+                saved[k].has_clamp = b->has_clamp;
+                saved[k].clamp_val = b->clamp_val;
+            }
+        }
+    }
+
     bool is_closing_seg = (path->is_closed && seg_idx == path->node_count - 1);
     BezierNode *n0 = &path->nodes[seg_idx];
     BezierNode *n1 = is_closing_seg ? &path->nodes[0] : &path->nodes[seg_idx + 1];
@@ -267,6 +300,7 @@ bool bezier_path_split_segment(BezierPath *path, int seg_idx, float t) {
 
     /* Insert new node into path at index seg_idx + 1 */
     if (!bezier_path_insert_node(path, seg_idx + 1, &new_node)) {
+        if (saved) free(saved);
         return false;
     }
 
@@ -277,6 +311,24 @@ bool bezier_path_split_segment(BezierPath *path, int seg_idx, float t) {
     } else {
         path->nodes[seg_idx + 2].hin_x = p23_x - p3x;
         path->nodes[seg_idx + 2].hin_y = p23_y - p3y;
+    }
+
+    /* Reconstruct spans partitioned across new segments */
+    path->span_count = 0;
+    path_cache_invalidate(path);
+    path_cache_update(path);
+    if (saved) {
+        for (int k = 0; k < num_spans; ++k) {
+            if (saved[k].s_d > saved[k].s_c + 0.5) {
+                bezier_path_add_span_from_s_ex(
+                    path, saved[k].s_c, saved[k].s_d,
+                    saved[k].has_tun, saved[k].tun,
+                    saved[k].has_prio, saved[k].prio,
+                    saved[k].has_clamp, saved[k].clamp_val
+                );
+            }
+        }
+        free(saved);
     }
 
     path_cache_invalidate(path);
@@ -296,6 +348,8 @@ bool bezier_path_reverse(BezierPath *path) {
         double s_c, s_d;
         uint8_t tun, prio;
         bool has_tun, has_prio;
+        bool has_clamp;
+        float clamp_val;
     } TempSpan;
     TempSpan *saved = NULL;
     if (num_spans > 0 && path->cache.baked_spans) {
@@ -309,6 +363,8 @@ bool bezier_path_reverse(BezierPath *path) {
                 saved[k].prio = b->prio;
                 saved[k].has_tun = b->has_tunnel;
                 saved[k].has_prio = b->has_prio;
+                saved[k].has_clamp = b->has_clamp;
+                saved[k].clamp_val = b->clamp_val;
             }
         }
     }
@@ -343,10 +399,11 @@ bool bezier_path_reverse(BezierPath *path) {
             double rev_sc = total_L - saved[k].s_d;
             double rev_sd = total_L - saved[k].s_c;
             if (rev_sd > rev_sc + 0.5) {
-                bezier_path_add_span_from_s(
+                bezier_path_add_span_from_s_ex(
                     path, rev_sc, rev_sd,
                     saved[k].has_tun, saved[k].tun,
-                    saved[k].has_prio, saved[k].prio
+                    saved[k].has_prio, saved[k].prio,
+                    saved[k].has_clamp, saved[k].clamp_val
                 );
             }
         }
@@ -372,6 +429,8 @@ bool bezier_path_split_at_node(BezierPath *orig_path, int split_node_idx, Bezier
         double s_c, s_d;
         uint8_t tun, prio;
         bool has_tun, has_prio;
+        bool has_clamp;
+        float clamp_val;
     } TempSpan;
     TempSpan *saved = NULL;
     if (num_spans > 0 && orig_path->cache.baked_spans) {
@@ -385,6 +444,8 @@ bool bezier_path_split_at_node(BezierPath *orig_path, int split_node_idx, Bezier
                 saved[k].prio = b->prio;
                 saved[k].has_tun = b->has_tunnel;
                 saved[k].has_prio = b->has_prio;
+                saved[k].has_clamp = b->has_clamp;
+                saved[k].clamp_val = b->clamp_val;
             }
         }
     }
@@ -426,10 +487,11 @@ bool bezier_path_split_at_node(BezierPath *orig_path, int split_node_idx, Bezier
                 double seg_sc = saved[k].s_c;
                 double seg_sd = saved[k].s_d < s_split ? saved[k].s_d : s_split;
                 if (seg_sd > seg_sc + 0.5) {
-                    bezier_path_add_span_from_s(
+                    bezier_path_add_span_from_s_ex(
                         orig_path, seg_sc, seg_sd,
                         saved[k].has_tun, saved[k].tun,
-                        saved[k].has_prio, saved[k].prio
+                        saved[k].has_prio, saved[k].prio,
+                        saved[k].has_clamp, saved[k].clamp_val
                     );
                 }
             }
@@ -438,10 +500,11 @@ bool bezier_path_split_at_node(BezierPath *orig_path, int split_node_idx, Bezier
                 double seg_sc = (saved[k].s_c > s_split ? saved[k].s_c : s_split) - s_split;
                 double seg_sd = saved[k].s_d - s_split;
                 if (seg_sd > seg_sc + 0.5) {
-                    bezier_path_add_span_from_s(
+                    bezier_path_add_span_from_s_ex(
                         out_new_path, seg_sc, seg_sd,
                         saved[k].has_tun, saved[k].tun,
-                        saved[k].has_prio, saved[k].prio
+                        saved[k].has_prio, saved[k].prio,
+                        saved[k].has_clamp, saved[k].clamp_val
                     );
                 }
             }
@@ -495,6 +558,8 @@ bool bezier_path_join_paths(BezierPath *path_a, int endpoint_a, BezierPath *path
         double s_c, s_d;
         uint8_t tun, prio;
         bool has_tun, has_prio;
+        bool has_clamp;
+        float clamp_val;
     } TempSpan;
     TempSpan *saved_b = NULL;
     if (num_spans_b > 0 && path_b->cache.baked_spans) {
@@ -508,6 +573,8 @@ bool bezier_path_join_paths(BezierPath *path_a, int endpoint_a, BezierPath *path
                 saved_b[k].prio = b->prio;
                 saved_b[k].has_tun = b->has_tunnel;
                 saved_b[k].has_prio = b->has_prio;
+                saved_b[k].has_clamp = b->has_clamp;
+                saved_b[k].clamp_val = b->clamp_val;
             }
         }
     }
@@ -537,10 +604,11 @@ bool bezier_path_join_paths(BezierPath *path_a, int endpoint_a, BezierPath *path
         for (int k = 0; k < num_spans_b; ++k) {
             double shifted_sc = saved_b[k].s_c + len_a;
             double shifted_sd = saved_b[k].s_d + len_a;
-            bezier_path_add_span_from_s(
+            bezier_path_add_span_from_s_ex(
                 path_a, shifted_sc, shifted_sd,
                 saved_b[k].has_tun, saved_b[k].tun,
-                saved_b[k].has_prio, saved_b[k].prio
+                saved_b[k].has_prio, saved_b[k].prio,
+                saved_b[k].has_clamp, saved_b[k].clamp_val
             );
         }
         free(saved_b);
@@ -615,7 +683,205 @@ void bezier_path_prune_collapsed_spans(BezierPath *path) {
     }
 }
 
-/* Add attribute span by arc-length interval [s_start, s_end] with anchor referencing */
+static bool add_single_segment_span(
+    BezierPath *path,
+    uint32_t node_a_id,
+    uint32_t node_b_id,
+    double seg_len,
+    float off_c,
+    float off_d,
+    bool has_tunnel,
+    uint8_t in_tunnel,
+    bool has_prio,
+    uint8_t priority,
+    bool has_clamp,
+    float clamp_val
+) {
+    if ((double)off_c + (double)off_d >= seg_len - 0.5) return false;
+
+    double sc_new = (double)off_c;
+    double sd_new = seg_len - (double)off_d;
+
+    /* Inspect existing spans on the exact same segment (A, B) and same attribute layer */
+    for (int i = 0; i < path->span_count; ) {
+        CurveSpan *sp = &path->spans[i];
+        bool same_seg = (sp->node_c_id == node_a_id && sp->node_d_id == node_b_id);
+        bool same_layer = (has_tunnel && sp->has_tunnel) ||
+                          (has_prio   && sp->has_prio)   ||
+                          (has_clamp  && sp->has_clamp);
+        if (!same_seg || !same_layer) {
+            i++;
+            continue;
+        }
+
+        double sc_old = (double)sp->off_c;
+        double sd_old = seg_len - (double)sp->off_d;
+
+        /* No overlap */
+        if (sd_new <= sc_old + 0.5 || sc_new >= sd_old - 0.5) {
+            i++;
+            continue;
+        }
+
+        /* Case 1: New span completely covers old span -> remove old layer/span */
+        if (sc_new <= sc_old + 0.5 && sd_new >= sd_old - 0.5) {
+            if (has_tunnel) sp->has_tunnel = false;
+            if (has_prio)   sp->has_prio   = false;
+            if (has_clamp)  sp->has_clamp  = false;
+            if (!sp->has_tunnel && !sp->has_prio && !sp->has_clamp) {
+                bezier_path_remove_span(path, i);
+                continue;
+            }
+            i++;
+            continue;
+        }
+
+        /* Case 2: New span trims the LEFT side of old span (near A) -> update old off_c from A */
+        if (sc_new <= sc_old + 0.5 && sd_new > sc_old + 0.5 && sd_new < sd_old - 0.5) {
+            sp->off_c = (float)sd_new;
+            i++;
+            continue;
+        }
+
+        /* Case 3: New span trims the RIGHT side of old span (near B) -> update old off_d from B */
+        if (sc_new > sc_old + 0.5 && sc_new < sd_old - 0.5 && sd_new >= sd_old - 0.5) {
+            sp->off_d = (float)(seg_len - sc_new);
+            i++;
+            continue;
+        }
+
+        /* Case 4: New span is strictly inside old span (Child CD inside Parent AB).
+         * Keep Parent AB intact underneath so if A and B shrink past CD's threshold,
+         * CD collapses and dissolves back into Parent AB! */
+        i++;
+    }
+
+    /* If baseline value is brushed over the entire segment with no parent underneath, no span needed */
+    bool is_baseline_only = (!has_tunnel || in_tunnel == 0) &&
+                            (!has_prio   || priority == 0) &&
+                            (!has_clamp  || fabsf(clamp_val) < 0.005f);
+    if (is_baseline_only && off_c <= 0.5f && off_d <= 0.5f) {
+        path_cache_invalidate(path);
+        return true;
+    }
+
+    CurveSpan span;
+    memset(&span, 0, sizeof(CurveSpan));
+    span.node_c_id = node_a_id;
+    span.off_c = off_c;
+    span.node_d_id = node_b_id;
+    span.off_d = off_d;
+    span.in_tunnel = in_tunnel;
+    span.priority = priority;
+    span.clamp_val = clamp_val;
+    span.has_tunnel = has_tunnel;
+    span.has_prio = has_prio;
+    span.has_clamp = has_clamp;
+
+    return bezier_path_add_span(path, &span);
+}
+
+/* Add attribute span by arc-length interval [s_start, s_end] partitioned per Bezier segment AB */
+bool bezier_path_add_span_from_s_ex(
+    BezierPath *path,
+    double s_start,
+    double s_end,
+    bool has_tunnel,
+    uint8_t in_tunnel,
+    bool has_prio,
+    uint8_t priority,
+    bool has_clamp,
+    float clamp_val
+) {
+    if (!path || path->node_count < 2) return false;
+    if (!has_tunnel && !has_prio && !has_clamp) return false;
+
+    path_cache_update(path);
+    if (!path->cache.node_s || path->cache.node_count < path->node_count) return false;
+
+    if (s_start > s_end) {
+        double tmp = s_start; s_start = s_end; s_end = tmp;
+    }
+    s_start = fmax(0.0, s_start);
+    s_end = fmin(path->cache.total_length, s_end);
+    if (s_end - s_start < 1.0) return false;
+
+    /* Teleport spans (clamp_val >= 0.995f) bridge directly from entrance segment to exit segment as a single span */
+    if (has_clamp && clamp_val >= 0.995f && !has_tunnel && !has_prio) {
+        int ic = 0;
+        int id = path->node_count - 1;
+        for (int k = 0; k < path->node_count; ++k) {
+            if (path->cache.node_s[k] <= s_start + 1e-4) ic = k;
+            else break;
+        }
+        for (int k = path->node_count - 1; k >= 0; --k) {
+            if (path->cache.node_s[k] >= s_end - 1e-4) id = k;
+            else break;
+        }
+        if (id <= ic && ic + 1 < path->node_count) id = ic + 1;
+        double off_c = s_start - path->cache.node_s[ic];
+        double off_d = path->cache.node_s[id] - s_end;
+        if (off_c < 0.0) off_c = 0.0;
+        if (off_d < 0.0) off_d = 0.0;
+
+        CurveSpan sp;
+        memset(&sp, 0, sizeof(CurveSpan));
+        sp.node_c_id = path->nodes[ic].id;
+        sp.off_c = (float)off_c;
+        sp.node_d_id = path->nodes[id].id;
+        sp.off_d = (float)off_d;
+        sp.has_clamp = true;
+        sp.clamp_val = 1.0f;
+        bool ok = bezier_path_add_span(path, &sp);
+        if (ok) {
+            path_cache_invalidate(path);
+            path_cache_update(path);
+        }
+        return ok;
+    }
+
+    bool any_added = false;
+    int num_segs = path->is_closed ? path->node_count : (path->node_count - 1);
+
+    for (int k = 0; k < num_segs; ++k) {
+        int idx_a = k;
+        int idx_b = (k + 1 < path->node_count) ? (k + 1) : 0;
+        double s_a = path->cache.node_s[idx_a];
+        double s_b = (k + 1 < path->node_count) ? path->cache.node_s[idx_b] : path->cache.total_length;
+        double seg_len = s_b - s_a;
+        if (seg_len < 1.0) continue;
+
+        double clip_c = fmax(s_start, s_a);
+        double clip_d = fmin(s_end, s_b);
+        if (clip_d - clip_c < 1.0) continue;
+
+        double off_c = clip_c - s_a;
+        double off_d = s_b - clip_d;
+        if (off_c <= 1.0) off_c = 0.0;
+        if (off_d <= 1.0) off_d = 0.0;
+
+        if (add_single_segment_span(
+                path,
+                path->nodes[idx_a].id,
+                path->nodes[idx_b].id,
+                seg_len,
+                (float)off_c,
+                (float)off_d,
+                has_tunnel, in_tunnel,
+                has_prio, priority,
+                has_clamp, clamp_val)) {
+            any_added = true;
+        }
+    }
+
+    if (any_added) {
+        path_cache_invalidate(path);
+        path_cache_update(path);
+    }
+
+    return any_added;
+}
+
 bool bezier_path_add_span_from_s(
     BezierPath *path,
     double s_start,
@@ -625,53 +891,7 @@ bool bezier_path_add_span_from_s(
     bool has_prio,
     uint8_t priority
 ) {
-    if (!path || path->node_count < 2) return false;
-    if (!has_tunnel && !has_prio) return false;
-
-    path_cache_update(path);
-    if (!path->cache.node_s || path->cache.node_count < path->node_count) return false;
-
-    if (s_start > s_end) {
-        double tmp = s_start; s_start = s_end; s_end = tmp;
-    }
-    if (s_end - s_start < 1.0) return false;
-
-    s_start = fmax(0.0, s_start);
-    s_end = fmin(path->cache.total_length, s_end);
-    if (s_end - s_start < 1.0) return false;
-
-    /* Find start anchor: nearest anchor <= s_start */
-    int ic = 0;
-    for (int k = 0; k < path->node_count - 1; ++k) {
-        if (path->cache.node_s[k] <= s_start + 1.0) ic = k;
-        else break;
-    }
-    double off_c = s_start - path->cache.node_s[ic];
-    if (fabs(off_c) <= 1.0) off_c = 0.0;
-    if (off_c < 0.0) off_c = 0.0;
-
-    /* Find end anchor: nearest anchor >= s_end, strictly > ic */
-    int id = ic + 1;
-    for (int k = path->node_count - 1; k > ic; --k) {
-        if (path->cache.node_s[k] >= s_end - 1.0) id = k;
-        else break;
-    }
-    double off_d = path->cache.node_s[id] - s_end;
-    if (fabs(off_d) <= 1.0) off_d = 0.0;
-    if (off_d < 0.0) off_d = 0.0;
-
-    CurveSpan span;
-    memset(&span, 0, sizeof(CurveSpan));
-    span.node_c_id = path->nodes[ic].id;
-    span.off_c = (float)off_c;
-    span.node_d_id = path->nodes[id].id;
-    span.off_d = (float)off_d;
-    span.in_tunnel = in_tunnel;
-    span.priority = priority;
-    span.has_tunnel = has_tunnel;
-    span.has_prio = has_prio;
-
-    return bezier_path_add_span(path, &span);
+    return bezier_path_add_span_from_s_ex(path, s_start, s_end, has_tunnel, in_tunnel, has_prio, priority, false, 0.0f);
 }
 
 /* Maintain handle symmetry & collinearity constraint */
@@ -915,14 +1135,16 @@ static void subdivide_cubic_bezier(
     subdivide_cubic_bezier(l3x, l3y, r1x, r1y, r2x, r2y, r3x, r3y, tol_sq, depth + 1, buf);
 }
 
-/* Instantaneous Attribute Query: Half-open interval [s_c, s_d) with Painter's Algorithm */
-static inline void attrs_at(const BakedSpan *b, int n, double s, uint8_t *out_tunnel, uint8_t *out_prio) {
-    *out_tunnel = 0;
-    *out_prio = 0; /* Default baseline: tunnel=0 (hittable), priority=0 (surface layer) */
+/* Instantaneous Attribute Query: Half-open interval [s_c, s_d) with Painter's Algorithm across independent layers */
+static inline void attrs_at(const BakedSpan *b, int n, double s, uint8_t *out_tunnel, uint8_t *out_prio, float *out_clamp) {
+    if (out_tunnel) *out_tunnel = 0;
+    if (out_prio)   *out_prio   = 0;    /* Default baseline: tunnel=0 (hittable), priority=0 (surface layer) */
+    if (out_clamp)  *out_clamp  = 0.0f; /* Default baseline: clamp=0.0f (32px standard Zuma spacing) */
     for (int k = 0; k < n; ++k) {
         if (b[k].active && s >= (b[k].s_c - 1e-4) && s < (b[k].s_d - 1e-5)) {
-            if (b[k].has_tunnel) *out_tunnel = b[k].tunnel;
-            if (b[k].has_prio)   *out_prio   = b[k].prio;
+            if (b[k].has_tunnel && out_tunnel) *out_tunnel = b[k].tunnel;
+            if (b[k].has_prio   && out_prio)   *out_prio   = b[k].prio;
+            if (b[k].has_clamp  && out_clamp)  *out_clamp  = b[k].clamp_val;
         }
     }
 }
@@ -930,11 +1152,23 @@ static inline void attrs_at(const BakedSpan *b, int n, double s, uint8_t *out_tu
 /* Public API to evaluate attributes directly from baked cache */
 void bezier_path_cache_attrs_at(const PathCache *cache, double s, uint8_t *out_tunnel, uint8_t *out_priority) {
     uint8_t t = 0, p = 0;
+    float cl = 0.0f;
     if (cache && cache->baked_spans) {
-        attrs_at(cache->baked_spans, cache->baked_span_count, s, &t, &p);
+        attrs_at(cache->baked_spans, cache->baked_span_count, s, &t, &p, &cl);
     }
     if (out_tunnel) *out_tunnel = t;
     if (out_priority) *out_priority = p;
+}
+
+void bezier_path_cache_attrs_ex(const PathCache *cache, double s, uint8_t *out_tunnel, uint8_t *out_priority, float *out_clamp) {
+    uint8_t t = 0, p = 0;
+    float cl = 0.0f;
+    if (cache && cache->baked_spans) {
+        attrs_at(cache->baked_spans, cache->baked_span_count, s, &t, &p, &cl);
+    }
+    if (out_tunnel) *out_tunnel = t;
+    if (out_priority) *out_priority = p;
+    if (out_clamp) *out_clamp = cl;
 }
 
 /* Public API for attribute evaluation (ensures cache is updated if dirty) */
@@ -948,6 +1182,19 @@ void bezier_path_attrs_at(BezierPath *path, double s, uint8_t *out_tunnel, uint8
         path_cache_update(path);
     }
     bezier_path_cache_attrs_at(&path->cache, s, out_tunnel, out_priority);
+}
+
+void bezier_path_attrs_ex(BezierPath *path, double s, uint8_t *out_tunnel, uint8_t *out_priority, float *out_clamp) {
+    if (!path) {
+        if (out_tunnel) *out_tunnel = 0;
+        if (out_priority) *out_priority = 0;
+        if (out_clamp) *out_clamp = 0.0f;
+        return;
+    }
+    if (path->cache.is_dirty) {
+        path_cache_update(path);
+    }
+    bezier_path_cache_attrs_ex(&path->cache, s, out_tunnel, out_priority, out_clamp);
 }
 
 /* Locality window projection for Variable Mode 1D dragging */
@@ -1041,6 +1288,9 @@ bool path_cache_update(BezierPath *path) {
         path->cache.count = 0;
         path->cache.total_length = 0.0;
         path->cache.baked_span_count = 0;
+        if (path->cache.resampled_pts) free(path->cache.resampled_pts);
+        path->cache.resampled_pts = NULL;
+        path->cache.resampled_count = 0;
         path->cache.is_dirty = false;
         return false;
     }
@@ -1156,6 +1406,9 @@ bool path_cache_update(BezierPath *path) {
         if (ic >= 0 && id >= 0 && c->node_s) {
             double base_sc = c->node_s[ic];
             double base_sd = c->node_s[id];
+            if (path->is_closed && id == 0 && ic == path->node_count - 1) {
+                base_sd = c->total_length;
+            }
             double sc = base_sc + (double)sp->off_c;
             double sd = base_sd - (double)sp->off_d;
             double w = sd - sc;
@@ -1167,8 +1420,10 @@ bool path_cache_update(BezierPath *path) {
                 b->s_d = sd;
                 b->tunnel = sp->in_tunnel;
                 b->prio = sp->priority;
+                b->clamp_val = sp->clamp_val;
                 b->has_tunnel = sp->has_tunnel;
                 b->has_prio = sp->has_prio;
+                b->has_clamp = sp->has_clamp;
             }
         } else {
             b->active = false;
@@ -1178,10 +1433,19 @@ bool path_cache_update(BezierPath *path) {
     free(node_v_idx);
     polyline_free(&poly);
     c->is_dirty = false;
+
+    /* Pre-bake resampled waypoints for 60 FPS runtime simulation & export */
+    if (c->resampled_pts) {
+        free(c->resampled_pts);
+        c->resampled_pts = NULL;
+        c->resampled_count = 0;
+    }
+    c->resampled_pts = bezier_path_resample(path, 1.0, 0.05, &c->resampled_count);
+
     return true;
 }
 
-/* Resample Bezier curve at uniform arc-length distance (strictly step_size px) */
+/* Resample Bezier curve at uniform arc-length distance or dynamic clamping density */
 ResampledPathPoint* bezier_path_resample(
     BezierPath *path,
     double step_size,
@@ -1199,15 +1463,27 @@ ResampledPathPoint* bezier_path_resample(
 
     PathCache *c = &path->cache;
     double total_length = c->total_length;
-    int est_count = (int)floor(total_length / step_size) + 2;
-    ResampledPathPoint *resampled = (ResampledPathPoint*)malloc(est_count * sizeof(ResampledPathPoint));
+    int res_cap = (int)floor(total_length / 0.0625) + 512;
+    if (res_cap < 512) res_cap = 512;
+    ResampledPathPoint *resampled = (ResampledPathPoint*)malloc(res_cap * sizeof(ResampledPathPoint));
     if (!resampled) return NULL;
 
     int res_count = 0;
     int cur_poly_idx = 0;
     double cur_target_s = 0.0;
+    bool just_teleported = false;
 
     while (cur_target_s <= total_length) {
+        if (res_count >= res_cap - 8) {
+            res_cap *= 2;
+            ResampledPathPoint *nb = (ResampledPathPoint*)realloc(resampled, res_cap * sizeof(ResampledPathPoint));
+            if (!nb) {
+                free(resampled);
+                return NULL;
+            }
+            resampled = nb;
+        }
+
         while (cur_poly_idx < c->count - 1 && c->S[cur_poly_idx + 1] < cur_target_s) {
             cur_poly_idx++;
         }
@@ -1227,15 +1503,65 @@ ResampledPathPoint* bezier_path_resample(
         float ry = (float)((1.0 - t) * (double)c->y[cur_poly_idx] + t * (double)c->y[cur_poly_idx + 1]);
 
         uint8_t tun = 0, prio = 0;
-        attrs_at(c->baked_spans, c->baked_span_count, cur_target_s, &tun, &prio);
+        float cl = 0.0f;
+        attrs_at(c->baked_spans, c->baked_span_count, cur_target_s, &tun, &prio, &cl);
 
         resampled[res_count].x = rx;
         resampled[res_count].y = ry;
+        resampled[res_count].arc_s = (float)cur_target_s;
         resampled[res_count].in_tunnel = (tun != 0);
         resampled[res_count].priority = prio;
+        resampled[res_count].clamp_val = cl;
+        resampled[res_count].is_teleport_bridge = just_teleported;
+        just_teleported = false;
         res_count++;
 
-        cur_target_s += step_size;
+        /* Teleport Check (cl >= 0.995f) */
+        if (cl >= 0.995f && cur_target_s < total_length) {
+            /* Find effective teleport exit according to Painter's Algorithm attrs_at */
+            double probe_s = cur_target_s;
+            const double probe_step = 0.5;
+            while (probe_s < total_length) {
+                double next_probe = probe_s + probe_step;
+                if (next_probe > total_length) next_probe = total_length;
+                float probe_cl = 0.0f;
+                attrs_at(c->baked_spans, c->baked_span_count, next_probe, NULL, NULL, &probe_cl);
+                probe_s = next_probe;
+                if (probe_cl < 0.995f) break;
+            }
+            if (probe_s > cur_target_s + 1e-4) {
+                just_teleported = true;
+                cur_target_s = probe_s;
+                continue;
+            }
+        }
+
+        float spacing = clamp_to_pixel_spacing(cl);
+        if (!isfinite(spacing) || spacing > 10000.0f) {
+            /* If still infinite or huge, advance 1.0 px to avoid hanging */
+            cur_target_s += 1.0;
+            continue;
+        }
+        double local_step = step_size * ((double)spacing / 32.0);
+        if (local_step < 0.015625) local_step = 0.015625; /* 0.5 px / 32 = 0.015625 px min step */
+        double next_target_s = cur_target_s + local_step;
+        /* Snap ONLY to clamp span boundaries to avoid overshooting portal gates or cutting loose steps */
+        if (c->baked_spans) {
+            for (int k = 0; k < c->baked_span_count; ++k) {
+                if (c->baked_spans[k].active && c->baked_spans[k].has_clamp) {
+                    double sc = c->baked_spans[k].s_c;
+                    if (sc > cur_target_s + 1e-4 && sc < next_target_s) {
+                        next_target_s = sc;
+                    }
+                    double sd = c->baked_spans[k].s_d;
+                    if (sd > cur_target_s + 1e-4 && sd < next_target_s) {
+                        next_target_s = sd;
+                    }
+                }
+            }
+        }
+        if (next_target_s <= cur_target_s + 1e-6) next_target_s = cur_target_s + 0.01;
+        cur_target_s = next_target_s;
     }
 
     /* Guarantee endpoint is included without jump */
@@ -1246,14 +1572,25 @@ ResampledPathPoint* bezier_path_resample(
         double end_dist = hypot((double)(last_x - resampled[res_count - 1].x),
                                 (double)(last_y - resampled[res_count - 1].y));
         if (end_dist > 0.05) {
-            uint8_t tun = 0, prio = 0;
-            attrs_at(c->baked_spans, c->baked_span_count, total_length - 1e-6, &tun, &prio);
+            if (res_count >= res_cap) {
+                res_cap += 16;
+                ResampledPathPoint *nb = (ResampledPathPoint*)realloc(resampled, res_cap * sizeof(ResampledPathPoint));
+                if (nb) resampled = nb;
+            }
+            if (res_count < res_cap) {
+                uint8_t tun = 0, prio = 0;
+                float cl = 0.0f;
+                attrs_at(c->baked_spans, c->baked_span_count, total_length - 1e-6, &tun, &prio, &cl);
 
-            resampled[res_count].x = last_x;
-            resampled[res_count].y = last_y;
-            resampled[res_count].in_tunnel = (tun != 0);
-            resampled[res_count].priority = prio;
-            res_count++;
+                resampled[res_count].x = last_x;
+                resampled[res_count].y = last_y;
+                resampled[res_count].arc_s = (float)total_length;
+                resampled[res_count].in_tunnel = (tun != 0);
+                resampled[res_count].priority = prio;
+                resampled[res_count].clamp_val = cl;
+                resampled[res_count].is_teleport_bridge = just_teleported;
+                res_count++;
+            }
         }
     }
 
@@ -1275,6 +1612,32 @@ bool bezier_path_export_dat(BezierPath *path, const char *out_filepath) {
         return false;
     }
 
+    /* Check if path requires PopCap Version 1 (float32 fidelity for clump, loose spacing, or teleportation) */
+    bool needs_v1 = false;
+    if (path->spans) {
+        for (int i = 0; i < path->span_count; ++i) {
+            if (path->spans[i].has_clamp && (fabsf(path->spans[i].clamp_val) > 0.001f || path->spans[i].clamp_val >= 0.995f)) {
+                needs_v1 = true;
+                break;
+            }
+        }
+    }
+    if (!needs_v1) {
+        for (int i = 0; i < res_count; ++i) {
+            if (pts[i].is_teleport_bridge) {
+                needs_v1 = true;
+                break;
+            }
+            if (i > 0) {
+                double d = hypot((double)(pts[i].x - pts[i - 1].x), (double)(pts[i].y - pts[i - 1].y));
+                if (d > 1.05 || d < 0.95) {
+                    needs_v1 = true;
+                    break;
+                }
+            }
+        }
+    }
+
     char tmp_filepath[1024];
     snprintf(tmp_filepath, sizeof(tmp_filepath), "%s.tmp", out_filepath);
 
@@ -1286,7 +1649,7 @@ bool bezier_path_export_dat(BezierPath *path, const char *out_filepath) {
 
     /* 1. Header */
     fwrite("CURV", 1, 4, f);
-    uint32_t version = 2;
+    uint32_t version = needs_v1 ? 1 : 2;
     fwrite(&version, 4, 1, f);
     uint32_t edit_type = 1;
     fwrite(&edit_type, 4, 1, f);
@@ -1300,9 +1663,12 @@ bool bezier_path_export_dat(BezierPath *path, const char *out_filepath) {
     for (int i = 0; i < path->node_count; ++i) {
         int32_t cx = (int32_t)roundf(path->nodes[i].x);
         int32_t cy = (int32_t)roundf(path->nodes[i].y);
-        uint8_t c_tunnel = 0, c_prio = 1;
+        uint8_t c_tunnel = 0, c_prio = 0;
         if (path->cache.node_s) {
-            attrs_at(path->cache.baked_spans, path->cache.baked_span_count, path->cache.node_s[i] + 1e-6, &c_tunnel, &c_prio);
+            double s_probe = (i == path->node_count - 1 && path->cache.node_s[i] > 1e-4)
+                           ? (path->cache.node_s[i] - 1e-6)
+                           : (path->cache.node_s[i] + 1e-6);
+            attrs_at(path->cache.baked_spans, path->cache.baked_span_count, s_probe, &c_tunnel, &c_prio, NULL);
         }
         fwrite(&cx, 4, 1, f);
         fwrite(&cy, 4, 1, f);
@@ -1310,51 +1676,141 @@ bool bezier_path_export_dat(BezierPath *path, const char *out_filepath) {
         fwrite(&c_prio, 1, 1, f);
     }
 
-    /* 3. Runtime Discrete Trajectory Points */
-    uint32_t total_points = (uint32_t)res_count;
-    fwrite(&total_points, 4, 1, f);
+    if (needs_v1) {
+        /* Version 1: Exact unconstrained float32 waypoint positions for arbitrary loose spacing & instant portal jump */
+        uint32_t total_points = (uint32_t)res_count;
+        fwrite(&total_points, 4, 1, f);
 
-    /* Anchor point (Point #0) */
-    float first_x = pts[0].x;
-    float first_y = pts[0].y;
-    uint8_t first_tunnel = pts[0].in_tunnel ? 1 : 0;
-    uint8_t first_prio = pts[0].priority;
-    fwrite(&first_x, 4, 1, f);
-    fwrite(&first_y, 4, 1, f);
-    fwrite(&first_tunnel, 1, 1, f);
-    fwrite(&first_prio, 1, 1, f);
+        for (int i = 0; i < res_count; ++i) {
+            float px = pts[i].x;
+            float py = pts[i].y;
+            uint8_t target_tunnel = (pts[i].is_teleport_bridge || pts[i].in_tunnel) ? 1 : 0;
+            uint8_t target_prio = pts[i].priority;
+            fwrite(&px, 4, 1, f);
+            fwrite(&py, 4, 1, f);
+            fwrite(&target_tunnel, 1, 1, f);
+            fwrite(&target_prio, 1, 1, f);
+        }
+    } else {
+        /* Version 2: Standard delta-encoded format for vanilla Zuma Deluxe paths & tight clumping */
+        typedef struct {
+            int8_t dx;
+            int8_t dy;
+            uint8_t in_tunnel;
+            uint8_t priority;
+        } DatDelta;
 
-    /* Subsequent points with error-feedback drift prevention */
-    double dec_x = (double)first_x;
-    double dec_y = (double)first_y;
+        int delta_cap = res_count + 64;
+        DatDelta *deltas = (DatDelta*)malloc(delta_cap * sizeof(DatDelta));
+        if (!deltas) {
+            free(pts);
+            fclose(f);
+            remove(tmp_filepath);
+            return false;
+        }
+        int delta_count = 0;
 
-    for (int i = 1; i < res_count; ++i) {
-        double ideal_x = (double)pts[i].x;
-        double ideal_y = (double)pts[i].y;
+        double dec_x = (double)pts[0].x;
+        double dec_y = (double)pts[0].y;
 
-        int idx = (int)round((ideal_x - dec_x) * 100.0);
-        int idy = (int)round((ideal_y - dec_y) * 100.0);
+        for (int i = 1; i < res_count; ++i) {
+            double ideal_x = (double)pts[i].x;
+            double ideal_y = (double)pts[i].y;
+            bool is_tp = pts[i].is_teleport_bridge;
+            uint8_t target_tunnel = (is_tp || pts[i].in_tunnel) ? 1 : 0;
+            uint8_t target_prio = pts[i].priority;
 
-        if (idx < -128) idx = -128;
-        if (idx > 127)  idx = 127;
-        if (idy < -128) idy = -128;
-        if (idy > 127)  idy = 127;
+            /* Catch-up loop for any remaining residual displacement */
+            while (fabs(ideal_x - dec_x) > 1.27 || fabs(ideal_y - dec_y) > 1.27) {
+                if (delta_count >= delta_cap - 8) {
+                    delta_cap *= 2;
+                    DatDelta *nd = (DatDelta*)realloc(deltas, delta_cap * sizeof(DatDelta));
+                    if (!nd) {
+                        free(deltas);
+                        free(pts);
+                        fclose(f);
+                        remove(tmp_filepath);
+                        return false;
+                    }
+                    deltas = nd;
+                }
 
-        int8_t dx = (int8_t)idx;
-        int8_t dy = (int8_t)idy;
+                double rem_x = ideal_x - dec_x;
+                double rem_y = ideal_y - dec_y;
+                double max_rem = fmax(fabs(rem_x), fabs(rem_y));
+                double scale = 1.27 / max_rem;
+                int idx = (int)round((rem_x * scale) * 100.0);
+                int idy = (int)round((rem_y * scale) * 100.0);
+                if (idx < -127) idx = -127;
+                if (idx > 127)  idx = 127;
+                if (idy < -127) idy = -127;
+                if (idy > 127)  idy = 127;
+                if (idx == 0 && idy == 0) break;
 
-        dec_x += (double)dx * 0.01;
-        dec_y += (double)dy * 0.01;
+                deltas[delta_count].dx = (int8_t)idx;
+                deltas[delta_count].dy = (int8_t)idy;
+                deltas[delta_count].in_tunnel = target_tunnel;
+                deltas[delta_count].priority = target_prio;
+                delta_count++;
 
-        uint8_t pt_tunnel = pts[i].in_tunnel ? 1 : 0;
-        uint8_t pt_prio = pts[i].priority;
+                dec_x += (double)idx * 0.01;
+                dec_y += (double)idy * 0.01;
+            }
 
-        fwrite(&dx, 1, 1, f);
-        fwrite(&dy, 1, 1, f);
-        fwrite(&pt_tunnel, 1, 1, f);
-        fwrite(&pt_prio, 1, 1, f);
+            /* Final step to reach ideal point pts[i] */
+            if (delta_count >= delta_cap - 8) {
+                delta_cap *= 2;
+                DatDelta *nd = (DatDelta*)realloc(deltas, delta_cap * sizeof(DatDelta));
+                if (!nd) {
+                    free(deltas);
+                    free(pts);
+                    fclose(f);
+                    remove(tmp_filepath);
+                    return false;
+                }
+                deltas = nd;
+            }
+
+            int idx = (int)round((ideal_x - dec_x) * 100.0);
+            int idy = (int)round((ideal_y - dec_y) * 100.0);
+            if (idx < -127) idx = -127;
+            if (idx > 127)  idx = 127;
+            if (idy < -127) idy = -127;
+            if (idy > 127)  idy = 127;
+
+            deltas[delta_count].dx = (int8_t)idx;
+            deltas[delta_count].dy = (int8_t)idy;
+            deltas[delta_count].in_tunnel = (is_tp || pts[i].in_tunnel) ? 1 : 0;
+            deltas[delta_count].priority = pts[i].priority;
+            delta_count++;
+
+            dec_x += (double)idx * 0.01;
+            dec_y += (double)idy * 0.01;
+        }
+
+        uint32_t total_points = (uint32_t)(1 + delta_count);
+        fwrite(&total_points, 4, 1, f);
+
+        /* Anchor point (Point #0) */
+        float first_x = pts[0].x;
+        float first_y = pts[0].y;
+        uint8_t first_tunnel = pts[0].in_tunnel ? 1 : 0;
+        uint8_t first_prio = pts[0].priority;
+        fwrite(&first_x, 4, 1, f);
+        fwrite(&first_y, 4, 1, f);
+        fwrite(&first_tunnel, 1, 1, f);
+        fwrite(&first_prio, 1, 1, f);
+
+        /* Write all subsequent delta points */
+        for (int i = 0; i < delta_count; ++i) {
+            fwrite(&deltas[i].dx, 1, 1, f);
+            fwrite(&deltas[i].dy, 1, 1, f);
+            fwrite(&deltas[i].in_tunnel, 1, 1, f);
+            fwrite(&deltas[i].priority, 1, 1, f);
+        }
+
+        free(deltas);
     }
-
     free(pts);
 
     if (ferror(f) || fclose(f) != 0) {
@@ -1391,7 +1847,9 @@ const char* dat_import_error_to_string(DatImportError err) {
 }
 
 /* Fit a cubic Bezier segment between pt_x/pt_y at k0 and k1 using least-squares,
- * and calculate maximum deviation and split point. */
+ * with trapezoidal arc-length weighting (to eliminate clump/loose density bias)
+ * and 6-iteration Newton-Raphson parameter refinement (Schneider's algorithm)
+ * to accurately recover asymmetric handle lengths. */
 static void fit_bezier_segment_points(
     const float *pt_x, const float *pt_y, const double *pt_s,
     uint32_t k0, uint32_t k1,
@@ -1426,39 +1884,127 @@ static void fit_bezier_segment_points(
         return;
     }
 
-    double a11 = 0.0, a12 = 0.0, a22 = 0.0;
-    double bx1 = 0.0, bx2 = 0.0, by1 = 0.0, by2 = 0.0;
-    for (uint32_t m = 1; m + 1 < seg_len; ++m) {
+    for (uint32_t m = 1; m < seg_len; ++m) {
         uint32_t idx = k0 + m;
-        double t = (pt_s[idx] - pt_s[k0]) / tot_s;
-        double u = 1.0 - t;
-        double c1 = 3.0 * u * u * t;
-        double c2 = 3.0 * u * t * t;
-        double c0 = u * u * u;
-        double c3 = t * t * t;
-        double rx = (double)pt_x[idx] - c0 * (double)P0x - c3 * (double)P3x;
-        double ry = (double)pt_y[idx] - c0 * (double)P0y - c3 * (double)P3y;
-        a11 += c1 * c1;
-        a12 += c1 * c2;
-        a22 += c2 * c2;
-        bx1 += c1 * rx;
-        bx2 += c2 * rx;
-        by1 += c1 * ry;
-        by2 += c2 * ry;
+        double step = hypot((double)(pt_x[idx] - pt_x[idx - 1]), (double)(pt_y[idx] - pt_y[idx - 1]));
+        if (step > 36.0) {
+            if (out_h1x) *out_h1x = (P3x - P0x) / 3.0f;
+            if (out_h1y) *out_h1y = (P3y - P0y) / 3.0f;
+            if (out_h2x) *out_h2x = -(P3x - P0x) / 3.0f;
+            if (out_h2y) *out_h2y = -(P3y - P0y) / 3.0f;
+            if (out_max_err) *out_max_err = 0.0;
+            if (out_split_k) *out_split_k = k0;
+            return;
+        }
     }
 
-    double b1x, b1y, b2x, b2y;
-    double det = a11 * a22 - a12 * a12;
-    if (fabs(det) < 1e-9) {
-        b1x = (double)P0x + (double)(P3x - P0x) / 3.0;
-        b2x = (double)P3x - (double)(P3x - P0x) / 3.0;
-        b1y = (double)P0y + (double)(P3y - P0y) / 3.0;
-        b2y = (double)P3y - (double)(P3y - P0y) / 3.0;
-    } else {
-        b1x = (a22 * bx1 - a12 * bx2) / det;
-        b2x = (a11 * bx2 - a12 * bx1) / det;
-        b1y = (a22 * by1 - a12 * by2) / det;
-        b2y = (a11 * by2 - a12 * by1) / det;
+    uint32_t interior_count = (seg_len > 2) ? (seg_len - 2) : 0;
+    double *t_arr = (double*)malloc(interior_count * sizeof(double));
+    double *w_arr = (double*)malloc(interior_count * sizeof(double));
+    if (!t_arr || !w_arr) {
+        free(t_arr); free(w_arr);
+        if (out_h1x) *out_h1x = (P3x - P0x) / 3.0f;
+        if (out_h1y) *out_h1y = (P3y - P0y) / 3.0f;
+        if (out_h2x) *out_h2x = -(P3x - P0x) / 3.0f;
+        if (out_h2y) *out_h2y = -(P3y - P0y) / 3.0f;
+        if (out_max_err) *out_max_err = 0.0;
+        if (out_split_k) *out_split_k = k0;
+        return;
+    }
+
+    for (uint32_t m = 0; m < interior_count; ++m) {
+        uint32_t idx = k0 + 1 + m;
+        double t = (pt_s[idx] - pt_s[k0]) / tot_s;
+        if (t < 1e-4) t = 1e-4;
+        if (t > 1.0 - 1e-4) t = 1.0 - 1e-4;
+        t_arr[m] = t;
+
+        /* Trapezoidal arc-length weight to eliminate clump/loose point density distortion */
+        double ds = 0.5 * (pt_s[idx + 1] - pt_s[idx - 1]);
+        w_arr[m] = (ds > 1e-4) ? ds : 1e-4;
+    }
+
+    double b1x = (double)P0x + (double)(P3x - P0x) / 3.0;
+    double b1y = (double)P0y + (double)(P3y - P0y) / 3.0;
+    double b2x = (double)P3x - (double)(P3x - P0x) / 3.0;
+    double b2y = (double)P3y - (double)(P3y - P0y) / 3.0;
+    double chord = hypot((double)(P3x - P0x), (double)(P3y - P0y));
+    double max_h_len = (tot_s > chord ? tot_s : chord) * 1.5 + 10.0;
+
+    for (int iter = 0; iter < 6; iter++) {
+        double a11 = 0.0, a12 = 0.0, a22 = 0.0;
+        double bx1 = 0.0, bx2 = 0.0, by1 = 0.0, by2 = 0.0;
+        for (uint32_t m = 0; m < interior_count; ++m) {
+            uint32_t idx = k0 + 1 + m;
+            double t = t_arr[m];
+            double w = w_arr[m];
+            double u = 1.0 - t;
+            double c1 = 3.0 * u * u * t;
+            double c2 = 3.0 * u * t * t;
+            double c0 = u * u * u;
+            double c3 = t * t * t;
+            double rx = (double)pt_x[idx] - c0 * (double)P0x - c3 * (double)P3x;
+            double ry = (double)pt_y[idx] - c0 * (double)P0y - c3 * (double)P3y;
+            a11 += w * c1 * c1;
+            a12 += w * c1 * c2;
+            a22 += w * c2 * c2;
+            bx1 += w * c1 * rx;
+            bx2 += w * c2 * rx;
+            by1 += w * c1 * ry;
+            by2 += w * c2 * ry;
+        }
+
+        double det = a11 * a22 - a12 * a12;
+        if (fabs(det) < 1e-9) break;
+
+        double nb1x = (a22 * bx1 - a12 * bx2) / det;
+        double nb2x = (a11 * bx2 - a12 * bx1) / det;
+        double nb1y = (a22 * by1 - a12 * by2) / det;
+        double nb2y = (a11 * by2 - a12 * by1) / det;
+
+        double h1 = hypot(nb1x - (double)P0x, nb1y - (double)P0y);
+        double h2 = hypot(nb2x - (double)P3x, nb2y - (double)P3y);
+        if (h1 <= max_h_len && h2 <= max_h_len) {
+            b1x = nb1x; b1y = nb1y;
+            b2x = nb2x; b2y = nb2y;
+        } else {
+            break;
+        }
+
+        /* Newton-Raphson parameter refinement (Schneider's algorithm) */
+        if (iter < 5) {
+            for (uint32_t m = 0; m < interior_count; ++m) {
+                uint32_t idx = k0 + 1 + m;
+                double t = t_arr[m];
+                double u = 1.0 - t;
+
+                double qx = u*u*u*(double)P0x + 3.0*u*u*t*b1x + 3.0*u*t*t*b2x + t*t*t*(double)P3x;
+                double qy = u*u*u*(double)P0y + 3.0*u*u*t*b1y + 3.0*u*t*t*b2y + t*t*t*(double)P3y;
+
+                double d1x = 3.0*u*u*(b1x - (double)P0x) + 6.0*u*t*(b2x - b1x) + 3.0*t*t*((double)P3x - b2x);
+                double d1y = 3.0*u*u*(b1y - (double)P0y) + 6.0*u*t*(b2y - b1y) + 3.0*t*t*((double)P3y - b2y);
+
+                double d2x = 6.0*u*(b2x - 2.0*b1x + (double)P0x) + 6.0*t*((double)P3x - 2.0*b2x + b1x);
+                double d2y = 6.0*u*(b2y - 2.0*b1y + (double)P0y) + 6.0*t*((double)P3y - 2.0*b2y + b1y);
+
+                double dx = qx - (double)pt_x[idx];
+                double dy = qy - (double)pt_y[idx];
+
+                double num = dx * d1x + dy * d1y;
+                double den = (d1x * d1x + d1y * d1y) + (dx * d2x + dy * d2y);
+                if (fabs(den) > 1e-9) {
+                    double dt = num / den;
+                    if (dt > 0.15) dt = 0.15;
+                    if (dt < -0.15) dt = -0.15;
+                    double nt = t - dt;
+                    double min_t = (m > 0) ? (t_arr[m - 1] + 1e-5) : 1e-4;
+                    double max_t = 1.0 - 1e-4;
+                    if (nt < min_t) nt = min_t;
+                    if (nt > max_t) nt = max_t;
+                    t_arr[m] = nt;
+                }
+            }
+        }
     }
 
     if (out_h1x) *out_h1x = (float)(b1x - (double)P0x);
@@ -1469,13 +2015,13 @@ static void fit_bezier_segment_points(
     if (out_max_err) {
         double max_err = 0.0;
         uint32_t split_k = k0;
-        for (uint32_t m = 1; m < seg_len; ++m) {
-            uint32_t idx = k0 + m;
-            double t = (pt_s[idx] - pt_s[k0]) / tot_s;
+        for (uint32_t m = 0; m < interior_count; ++m) {
+            uint32_t idx = k0 + 1 + m;
+            double t = t_arr[m];
             double u = 1.0 - t;
-            double bx = u * u * u * (double)P0x + 3.0 * u * u * t * b1x + 3.0 * u * t * t * b2x + t * t * t * (double)P3x;
-            double by = u * u * u * (double)P0y + 3.0 * u * u * t * b1y + 3.0 * u * t * t * b2y + t * t * t * (double)P3y;
-            double err = hypot(bx - (double)pt_x[idx], by - (double)pt_y[idx]);
+            double qx = u*u*u*(double)P0x + 3.0*u*u*t*b1x + 3.0*u*t*t*b2x + t*t*t*(double)P3x;
+            double qy = u*u*u*(double)P0y + 3.0*u*u*t*b1y + 3.0*u*t*t*b2y + t*t*t*(double)P3y;
+            double err = hypot(qx - (double)pt_x[idx], qy - (double)pt_y[idx]);
             if (err > max_err) {
                 max_err = err;
                 split_k = idx;
@@ -1484,6 +2030,9 @@ static void fit_bezier_segment_points(
         *out_max_err = max_err;
         if (out_split_k) *out_split_k = split_k;
     }
+
+    free(t_arr);
+    free(w_arr);
 }
 
 /* Helper comparison for qsort */
@@ -1827,11 +2376,15 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
 
     if (has_points) {
         uint32_t *cp_idx = NULL;
+        bool *cp_matched = NULL;
         if (has_popcap_cp) {
             cp_idx = (uint32_t*)malloc(cp_count * sizeof(uint32_t));
-            if (cp_idx) {
+            cp_matched = (bool*)calloc(cp_count, sizeof(bool));
+            if (cp_idx && cp_matched) {
                 cp_idx[0] = 0;
+                cp_matched[0] = true;
                 cp_idx[cp_count - 1] = pt_count - 1;
+                cp_matched[cp_count - 1] = true;
                 uint32_t cur_start = 0;
                 for (uint32_t i = 1; i + 1 < cp_count; ++i) {
                     float cx = (float)raw_x[i];
@@ -1844,123 +2397,528 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                         if (d2 < best_d2) {
                             best_d2 = d2;
                             best_k = k;
-                        } else if (best_d2 < 2.5 * 2.5 && d2 > best_d2 + 25.0) {
+                        } else if (best_d2 <= 16.0 && d2 > best_d2 + 36.0) {
+                            /* Found genuine local minimum on trajectory near this control point */
                             break;
                         }
                     }
-                    cp_idx[i] = best_k;
-                    cur_start = best_k;
+                    /* Only accept match if the trajectory actually passes within 5 px of this control point.
+                     * Control points bypassed by a teleport portal will have best_d2 > 25.0 and must NOT advance cur_start! */
+                    if (best_d2 <= 25.0) {
+                        cp_idx[i] = best_k;
+                        cp_matched[i] = true;
+                        if (best_k + 1 < pt_count) {
+                            cur_start = best_k;
+                        }
+                    } else {
+                        cp_idx[i] = cur_start;
+                        cp_matched[i] = false;
+                    }
                 }
             }
         } else {
             /* Adaptive node reconstruction for mod / custom / stripped .dat files */
             cp_idx = extract_adaptive_control_points(pt_x, pt_y, pt_tunnel, pt_priority, pt_s, pt_count, &cp_count);
+            if (cp_idx && cp_count >= 2) {
+                cp_matched = (bool*)calloc(cp_count, sizeof(bool));
+                if (cp_matched) {
+                    for (uint32_t i = 0; i < cp_count; ++i) cp_matched[i] = true;
+                }
+            }
         }
 
-        if (cp_idx && cp_count >= 2) {
-            /* Step 1: Add all nodes using exact sub-pixel trajectory coordinates */
+        if (cp_idx && cp_matched && cp_count >= 2) {
+            /* Step 1: Add all nodes using sub-pixel trajectory coordinates when matched, or raw CP when bypassed */
             for (uint32_t i = 0; i < cp_count; ++i) {
                 BezierNode node;
                 memset(&node, 0, sizeof(BezierNode));
-                node.x = pt_x[cp_idx[i]];
-                node.y = pt_y[cp_idx[i]];
+                uint32_t k = cp_idx[i];
+                if (cp_matched[i] && k < pt_count) {
+                    node.x = pt_x[k];
+                    node.y = pt_y[k];
+                } else if (has_popcap_cp) {
+                    node.x = (float)raw_x[i];
+                    node.y = (float)raw_y[i];
+                } else if (k < pt_count) {
+                    node.x = pt_x[k];
+                    node.y = pt_y[k];
+                }
                 node.type = (i == 0 || i == cp_count - 1) ? NODE_CORNER : NODE_SMOOTH;
                 bezier_path_add_node(path, &node);
             }
 
-            /* Step 2: Fit Bezier handles per segment (i -> i+1) to discrete trajectory points via least-squares */
-            for (uint32_t i = 0; i + 1 < cp_count; ++i) {
-                uint32_t k0 = cp_idx[i];
-                uint32_t k1 = cp_idx[i + 1];
-                float h1x = 0.0f, h1y = 0.0f, h2x = 0.0f, h2y = 0.0f;
-                fit_bezier_segment_points(pt_x, pt_y, pt_s, k0, k1, &h1x, &h1y, &h2x, &h2y, NULL, NULL);
-                path->nodes[i].hout_x = h1x;
-                path->nodes[i].hout_y = h1y;
-                path->nodes[i + 1].hin_x = h2x;
-                path->nodes[i + 1].hin_y = h2y;
+            /* Step 2A: Initialize handles with chord-weighted directional tangents (1/3 chord length scale).
+             * Prevents handle collapse on long spans and avoids symmetric Catmull-Rom tangent distortions. */
+            for (uint32_t i = 0; i < cp_count; ++i) {
+                float p1x = path->nodes[i].x;
+                float p1y = path->nodes[i].y;
+                float p0x = (i > 0) ? path->nodes[i - 1].x : p1x;
+                float p0y = (i > 0) ? path->nodes[i - 1].y : p1y;
+                float p2x = (i + 1 < cp_count) ? path->nodes[i + 1].x : p1x;
+                float p2y = (i + 1 < cp_count) ? path->nodes[i + 1].y : p1y;
+
+                double d_prev = hypot((double)(p1x - p0x), (double)(p1y - p0y));
+                double d_next = hypot((double)(p2x - p1x), (double)(p2y - p1y));
+
+                double tx = 0.0, ty = 0.0;
+                if (i == 0) {
+                    if (d_next > 1e-4) {
+                        tx = (p2x - p1x) / d_next;
+                        ty = (p2y - p1y) / d_next;
+                    }
+                } else if (i == cp_count - 1) {
+                    if (d_prev > 1e-4) {
+                        tx = (p1x - p0x) / d_prev;
+                        ty = (p1y - p0y) / d_prev;
+                    }
+                } else {
+                    double v0x = (d_prev > 1e-4) ? (p1x - p0x) / d_prev : 0.0;
+                    double v0y = (d_prev > 1e-4) ? (p1y - p0y) / d_prev : 0.0;
+                    double v1x = (d_next > 1e-4) ? (p2x - p1x) / d_next : 0.0;
+                    double v1y = (d_next > 1e-4) ? (p2y - p1y) / d_next : 0.0;
+                    tx = v0x + v1x;
+                    ty = v0y + v1y;
+                    double tlen = hypot(tx, ty);
+                    if (tlen > 1e-4) {
+                        tx /= tlen;
+                        ty /= tlen;
+                    } else if (d_next > 1e-4) {
+                        tx = (p2x - p1x) / d_next;
+                        ty = (p2y - p1y) / d_next;
+                    }
+                }
+
+                if (i + 1 < cp_count) {
+                    path->nodes[i].hout_x = (float)(tx * (d_next / 3.0));
+                    path->nodes[i].hout_y = (float)(ty * (d_next / 3.0));
+                }
+                if (i > 0) {
+                    path->nodes[i].hin_x = (float)(-tx * (d_prev / 3.0));
+                    path->nodes[i].hin_y = (float)(-ty * (d_prev / 3.0));
+                }
             }
 
-            /* Determine smooth vs corner node types based on tangent alignment */
-            for (uint32_t i = 1; i + 1 < cp_count; ++i) {
-                float hix = path->nodes[i].hin_x;
-                float hiy = path->nodes[i].hin_y;
-                float hox = path->nodes[i].hout_x;
-                float hoy = path->nodes[i].hout_y;
-                float len_in = hypotf(hix, hiy);
-                float len_out = hypotf(hox, hoy);
-                if (len_in > 0.1f && len_out > 0.1f) {
-                    float dot = (-hix * hox + -hiy * hoy) / (len_in * len_out);
-                    if (dot > 0.95f) {
-                        path->nodes[i].type = NODE_SMOOTH;
+            /* Step 2B: Refine handles via least-squares on segments that have continuous trajectory points */
+            for (uint32_t i = 0; i + 1 < cp_count; ++i) {
+                if (cp_matched[i] && cp_matched[i + 1]) {
+                    uint32_t k0 = cp_idx[i];
+                    uint32_t k1 = cp_idx[i + 1];
+                    if (k1 > k0 + 2) {
+                        bool has_jump = false;
+                        for (uint32_t m = k0 + 1; m <= k1; ++m) {
+                            double step = hypot((double)(pt_x[m] - pt_x[m - 1]), (double)(pt_y[m] - pt_y[m - 1]));
+                            if (step > 36.0) {
+                                has_jump = true;
+                                break;
+                            }
+                        }
+                        if (!has_jump) {
+                            float h1x = 0.0f, h1y = 0.0f, h2x = 0.0f, h2y = 0.0f;
+                            fit_bezier_segment_points(pt_x, pt_y, pt_s, k0, k1, &h1x, &h1y, &h2x, &h2y, NULL, NULL);
+                            path->nodes[i].hout_x = h1x;
+                            path->nodes[i].hout_y = h1y;
+                            path->nodes[i + 1].hin_x = h2x;
+                            path->nodes[i + 1].hin_y = h2y;
+                            continue;
+                        }
+                    }
+                }
+
+                /* Partial segment fitting at teleport jump boundaries */
+                if (cp_matched[i]) {
+                    uint32_t k0 = cp_idx[i];
+                    uint32_t k_end = k0;
+                    while (k_end + 1 < pt_count) {
+                        double step = hypot((double)(pt_x[k_end + 1] - pt_x[k_end]), (double)(pt_y[k_end + 1] - pt_y[k_end]));
+                        if (step > 36.0) break;
+                        k_end++;
+                        if (cp_matched[i + 1] && k_end >= cp_idx[i + 1]) break;
+                    }
+                    if (k_end >= k0 + 4) {
+                        float h1x = 0.0f, h1y = 0.0f;
+                        fit_bezier_segment_points(pt_x, pt_y, pt_s, k0, k_end, &h1x, &h1y, NULL, NULL, NULL, NULL);
+                        path->nodes[i].hout_x = h1x;
+                        path->nodes[i].hout_y = h1y;
+                    }
+                }
+                if (cp_matched[i + 1]) {
+                    uint32_t k1 = cp_idx[i + 1];
+                    uint32_t k_start = k1;
+                    while (k_start > 0) {
+                        double step = hypot((double)(pt_x[k_start] - pt_x[k_start - 1]), (double)(pt_y[k_start] - pt_y[k_start - 1]));
+                        if (step > 36.0) break;
+                        k_start--;
+                        if (cp_matched[i] && k_start <= cp_idx[i]) break;
+                    }
+                    if (k1 >= k_start + 4) {
+                        float h2x = 0.0f, h2y = 0.0f;
+                        fit_bezier_segment_points(pt_x, pt_y, pt_s, k_start, k1, NULL, NULL, &h2x, &h2y, NULL, NULL);
+                        path->nodes[i + 1].hin_x = h2x;
+                        path->nodes[i + 1].hin_y = h2y;
+                    }
+                }
+            }
+
+            /* Tier 1: Companion .zupath Ground-Truth Alignment
+             * If a matching .zupath project file exists for this track with matching node count,
+             * adopt exact vector handles & node types across the entire path. */
+            bool adopted_zupath = false;
+            if (in_filepath && in_filepath[0]) {
+                char cand_zupath[1024];
+                cand_zupath[0] = '\0';
+                bool found_zp = false;
+
+                /* A. Sibling .zupath in the same folder */
+                strncpy(cand_zupath, in_filepath, sizeof(cand_zupath) - 10);
+                cand_zupath[sizeof(cand_zupath) - 10] = '\0';
+                char *dot = strrchr(cand_zupath, '.');
+                if (dot) strcpy(dot, ".zupath");
+
+                FILE *tz = fopen(cand_zupath, "rb");
+                if (tz) {
+                    fclose(tz);
+                    found_zp = true;
+                } else {
+                    /* B. canvas/<basename>/<basename>.zupath or canvas/<basename>.zupath */
+                    const char *slash1 = strrchr(in_filepath, '/');
+                    const char *slash2 = strrchr(in_filepath, '\\');
+                    const char *slash = (slash1 > slash2) ? slash1 : slash2;
+                    const char *base = slash ? (slash + 1) : in_filepath;
+                    char bname[256];
+                    strncpy(bname, base, sizeof(bname) - 1);
+                    bname[sizeof(bname) - 1] = '\0';
+                    char *bdot = strrchr(bname, '.');
+                    if (bdot) *bdot = '\0';
+                    char *bdot2 = strrchr(bname, '.');
+                    if (bdot2 && (_stricmp(bdot2, ".dat") == 0)) *bdot2 = '\0';
+
+                    snprintf(cand_zupath, sizeof(cand_zupath), "canvas/%s/%s.zupath", bname, bname);
+                    tz = fopen(cand_zupath, "rb");
+                    if (!tz) {
+                        snprintf(cand_zupath, sizeof(cand_zupath), "canvas/%s.zupath", bname);
+                        tz = fopen(cand_zupath, "rb");
+                    }
+
+#ifdef _WIN32
+                    if (!tz) {
+                        char exe_dir[1024];
+                        DWORD elen = GetModuleFileNameA(NULL, exe_dir, sizeof(exe_dir));
+                        if (elen > 0 && elen < sizeof(exe_dir)) {
+                            char *es1 = strrchr(exe_dir, '/');
+                            char *es2 = strrchr(exe_dir, '\\');
+                            char *es = (es1 > es2) ? es1 : es2;
+                            if (es) {
+                                *es = '\0';
+                                snprintf(cand_zupath, sizeof(cand_zupath), "%s/canvas/%s/%s.zupath", exe_dir, bname, bname);
+                                tz = fopen(cand_zupath, "rb");
+                                if (!tz) {
+                                    snprintf(cand_zupath, sizeof(cand_zupath), "%s/canvas/%s.zupath", exe_dir, bname);
+                                    tz = fopen(cand_zupath, "rb");
+                                }
+                            }
+                        }
+                    }
+#endif
+                    if (tz) {
+                        fclose(tz);
+                        found_zp = true;
+                    }
+                }
+
+                if (found_zp) {
+                    BezierPath *zp_arr = NULL;
+                    int zp_cnt = 0;
+                    if (bezier_path_load_zupath(&zp_arr, &zp_cnt, cand_zupath) && zp_cnt > 0) {
+                        for (int c_idx = 0; c_idx < zp_cnt; ++c_idx) {
+                            if (zp_arr[c_idx].node_count == cp_count) {
+                                bool all_match = true;
+                                for (uint32_t i = 0; i < cp_count; ++i) {
+                                    float dx = path->nodes[i].x - zp_arr[c_idx].nodes[i].x;
+                                    float dy = path->nodes[i].y - zp_arr[c_idx].nodes[i].y;
+                                    if (dx * dx + dy * dy > 9.0f) {
+                                        all_match = false;
+                                        break;
+                                    }
+                                }
+                                if (all_match) {
+                                    for (uint32_t i = 0; i < cp_count; ++i) {
+                                        path->nodes[i].x      = zp_arr[c_idx].nodes[i].x;
+                                        path->nodes[i].y      = zp_arr[c_idx].nodes[i].y;
+                                        path->nodes[i].hin_x  = zp_arr[c_idx].nodes[i].hin_x;
+                                        path->nodes[i].hin_y  = zp_arr[c_idx].nodes[i].hin_y;
+                                        path->nodes[i].hout_x = zp_arr[c_idx].nodes[i].hout_x;
+                                        path->nodes[i].hout_y = zp_arr[c_idx].nodes[i].hout_y;
+                                        path->nodes[i].type   = zp_arr[c_idx].nodes[i].type;
+                                    }
+                                    adopted_zupath = true;
+                                    break;
+                                }
+                            }
+                        }
+                        for (int p = 0; p < zp_cnt; ++p) bezier_path_free(&zp_arr[p]);
+                        free(zp_arr);
+                    }
+                }
+            }
+
+            /* Determine smooth vs corner node types based on tangent alignment if not adopted from companion .zupath */
+            if (!adopted_zupath) {
+                for (uint32_t i = 1; i + 1 < cp_count; ++i) {
+                    if (!cp_matched[i - 1] || !cp_matched[i] || !cp_matched[i + 1]) {
+                        continue;
+                    }
+                    float hix = path->nodes[i].hin_x;
+                    float hiy = path->nodes[i].hin_y;
+                    float hox = path->nodes[i].hout_x;
+                    float hoy = path->nodes[i].hout_y;
+                    float len_in = hypotf(hix, hiy);
+                    float len_out = hypotf(hox, hoy);
+                    if (len_in > 0.1f && len_out > 0.1f) {
+                        float dot = (-hix * hox + -hiy * hoy) / (len_in * len_out);
+                        path->nodes[i].type = (dot > 0.92f) ? NODE_SMOOTH : NODE_CORNER;
                     } else {
                         path->nodes[i].type = NODE_CORNER;
                     }
-                } else {
-                    path->nodes[i].type = NODE_CORNER;
                 }
+                path->nodes[0].type = NODE_CORNER;
+                path->nodes[cp_count - 1].type = NODE_CORNER;
             }
-            path->nodes[0].type = NODE_CORNER;
-            path->nodes[cp_count - 1].type = NODE_CORNER;
-
-            free(cp_idx);
         }
 
         path_cache_update(path);
 
-        /* Step 3: Extract attribute spans directly mapped to arc-length */
-        if (path->cache.node_s && path->cache.node_count == path->node_count && pt_s) {
-            double total_pt_s = pt_s[pt_count - 1];
-            double total_bez_s = path->cache.total_length;
-            double scale_s = (total_pt_s > 1e-4 && total_bez_s > 1e-4) ? (total_bez_s / total_pt_s) : 1.0;
+        /* Step 3: Map each trajectory point to its true arc-length along the reconstructed Bezier path cache */
+        if (path->cache.node_s && path->cache.node_count >= (int)cp_count && path->cache.total_length > 1.0 && pt_s && pt_count > 1) {
+            double* bez_pt_s = (double*)calloc(pt_count, sizeof(double));
+            if (bez_pt_s) {
+                int N_seg = path->node_count - 1;
+                double *seg_s0 = path->cache.node_s;
 
-            /* Tunnel runs from points */
-            uint32_t t_start = 0;
-            bool in_t = false;
-            for (uint32_t i = 0; i < pt_count; ++i) {
-                if (pt_tunnel[i] != 0 && !in_t) {
-                    in_t = true;
-                    t_start = i;
-                } else if (pt_tunnel[i] == 0 && in_t) {
-                    in_t = false;
-                    double s_start = pt_s[t_start] * scale_s;
-                    double s_end   = pt_s[i] * scale_s;
-                    bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
+                /* Segment-bounded mapping: bound search between consecutive matched control points */
+                uint32_t n_start = 0;
+                while (n_start < cp_count && !cp_matched[n_start]) n_start++;
+
+                while (n_start < cp_count - 1) {
+                    uint32_t n_end = n_start + 1;
+                    while (n_end < cp_count && !cp_matched[n_end]) n_end++;
+                    if (n_end >= cp_count) break;
+
+                    uint32_t k_start = cp_idx[n_start];
+                    uint32_t k_end   = cp_idx[n_end];
+                    if (k_end > k_start) {
+                        for (uint32_t i = k_start; i <= k_end && i < pt_count; i++) {
+                            double ptx = (double)pt_x[i], pty = (double)pt_y[i];
+                            double best_d2 = 1e30;
+                            double best_s = seg_s0[n_start];
+
+                            for (uint32_t n = n_start; n < n_end && (int)n < N_seg; n++) {
+                                double p0x = (double)path->nodes[n].x, p0y = (double)path->nodes[n].y;
+                                double p1x = p0x + (double)path->nodes[n].hout_x, p1y = p0y + (double)path->nodes[n].hout_y;
+                                double p3x = (double)path->nodes[n + 1].x, p3y = (double)path->nodes[n + 1].y;
+                                double p2x = p3x + (double)path->nodes[n + 1].hin_x, p2y = p3y + (double)path->nodes[n + 1].hin_y;
+
+                                double s_loc = 0.0;
+                                double prev_x = p0x, prev_y = p0y;
+                                for (int step = 0; step <= 64; step++) {
+                                    double t = (double)step / 64.0;
+                                    double u = 1.0 - t;
+                                    double bx = u*u*u*p0x + 3.0*u*u*t*p1x + 3.0*u*t*t*p2x + t*t*t*p3x;
+                                    double by = u*u*u*p0y + 3.0*u*u*t*p1y + 3.0*u*t*t*p2y + t*t*t*p3y;
+                                    if (step > 0) s_loc += hypot(bx - prev_x, by - prev_y);
+                                    prev_x = bx; prev_y = by;
+
+                                    double d2 = (ptx - bx)*(ptx - bx) + (pty - by)*(pty - by);
+                                    if (d2 < best_d2) {
+                                        best_d2 = d2;
+                                        best_s = seg_s0[n] + s_loc;
+                                    }
+                                }
+                            }
+                            bez_pt_s[i] = best_s;
+                        }
+                    }
+                    n_start = n_end;
                 }
-            }
-            if (in_t) {
-                double s_start = pt_s[t_start] * scale_s;
-                double s_end   = total_bez_s;
-                bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
-            }
 
-            /* Priority runs from points */
-            uint32_t p_start = 0;
-            uint8_t cur_prio = 0;
-            bool in_p = false;
-            for (uint32_t i = 0; i < pt_count; ++i) {
-                uint8_t p = pt_priority[i];
-                if (p != 0 && (!in_p || p != cur_prio)) {
-                    if (in_p) {
-                        double s_start = pt_s[p_start] * scale_s;
-                        double s_end   = pt_s[i] * scale_s;
+                /* Fallback for points before first matched node or after last matched node */
+                if (cp_count > 0 && cp_matched[0] && cp_idx[0] > 0) {
+                    for (uint32_t i = 0; i < cp_idx[0]; i++) {
+                        bez_pt_s[i] = bez_pt_s[cp_idx[0]];
+                    }
+                }
+                if (cp_count > 0 && cp_matched[cp_count - 1] && cp_idx[cp_count - 1] < pt_count) {
+                    for (uint32_t i = cp_idx[cp_count - 1]; i < pt_count; i++) {
+                        bez_pt_s[i] = seg_s0[cp_count - 1];
+                    }
+                }
+
+                /* Ensure monotonicity between points that are not teleport jumps */
+                for (uint32_t i = 1; i < pt_count; i++) {
+                    double step_d = hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1]));
+                    if (step_d <= 36.0 && bez_pt_s[i] < bez_pt_s[i - 1]) {
+                        bez_pt_s[i] = bez_pt_s[i - 1];
+                    }
+                }
+
+                /* Extract contiguous Tunnel runs (splitting at teleport jumps so bypassed track isn't forced into tunnel) */
+                uint32_t t_start = 0;
+                bool in_t = false;
+                for (uint32_t i = 0; i < pt_count; ++i) {
+                    bool jumped = (i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
+                    if (jumped && in_t) {
+                        double s_start = bez_pt_s[t_start];
+                        double s_end   = bez_pt_s[i - 1];
+                        if (s_end > s_start + 0.5) {
+                            bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
+                        }
+                        in_t = false;
+                    }
+                    if (pt_tunnel[i] != 0 && !in_t) {
+                        in_t = true;
+                        t_start = i;
+                    } else if (pt_tunnel[i] == 0 && in_t) {
+                        in_t = false;
+                        double s_start = bez_pt_s[t_start];
+                        double s_end   = bez_pt_s[i];
+                        if (s_end > s_start + 0.5) {
+                            bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
+                        }
+                    }
+                }
+                if (in_t) {
+                    double s_start = bez_pt_s[t_start];
+                    double s_end   = path->cache.total_length;
+                    if (s_end > s_start + 0.5) {
+                        bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
+                    }
+                }
+
+                /* Extract contiguous Priority runs (splitting at teleport jumps) */
+                uint32_t p_start = 0;
+                uint8_t cur_prio = 0;
+                bool in_p = false;
+                for (uint32_t i = 0; i < pt_count; ++i) {
+                    bool jumped = (i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
+                    if (jumped && in_p) {
+                        double s_start = bez_pt_s[p_start];
+                        double s_end   = bez_pt_s[i - 1];
+                        if (s_end > s_start + 0.5) {
+                            bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
+                        }
+                        in_p = false;
+                    }
+                    uint8_t p = pt_priority[i];
+                    if (p != 0 && (!in_p || p != cur_prio)) {
+                        if (in_p) {
+                            double s_start = bez_pt_s[p_start];
+                            double s_end   = bez_pt_s[i];
+                            if (s_end > s_start + 0.5) {
+                                bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
+                            }
+                        }
+                        in_p = true;
+                        p_start = i;
+                        cur_prio = p;
+                    } else if (p == 0 && in_p) {
+                        in_p = false;
+                        double s_start = bez_pt_s[p_start];
+                        double s_end   = bez_pt_s[i];
+                        if (s_end > s_start + 0.5) {
+                            bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
+                        }
+                    }
+                }
+                if (in_p) {
+                    double s_start = bez_pt_s[p_start];
+                    double s_end   = path->cache.total_length;
+                    if (s_end > s_start + 0.5) {
                         bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
                     }
-                    in_p = true;
-                    p_start = i;
-                    cur_prio = p;
-                } else if (p == 0 && in_p) {
-                    in_p = false;
-                    double s_start = pt_s[p_start] * scale_s;
-                    double s_end   = pt_s[i] * scale_s;
-                    bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
                 }
-            }
-            if (in_p) {
-                double s_start = pt_s[p_start] * scale_s;
-                double s_end   = total_bez_s;
-                bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
+
+                /* Extract Teleport jumps and contiguous Clump / Loose runs */
+                float* pt_cl = (float*)calloc(pt_count, sizeof(float));
+                if (pt_cl) {
+                    for (uint32_t i = 1; i < pt_count; ++i) {
+                        double step = hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1]));
+                        if (step > 36.0) {
+                            /* Direct Teleport Portal between i-1 and i */
+                            double s_start = bez_pt_s[i - 1];
+                            double s_end   = bez_pt_s[i];
+                            if (s_end > s_start + 1.0) {
+                                bezier_path_add_span_from_s_ex(path, s_start, s_end, false, 0, false, 0, true, 1.0f);
+                            }
+                            pt_cl[i] = 0.0f;
+                        } else if (version == 1) {
+                            if (step > 1.04 || step < 0.96) {
+                                float cl = pixel_spacing_to_clamp((float)(step * 32.0));
+                                pt_cl[i] = roundf(cl * 20.0f) / 20.0f;
+                            }
+                        } else {
+                            uint32_t w0 = (i >= 3) ? (i - 2) : 1;
+                            uint32_t w1 = (i + 2 < pt_count) ? (i + 2) : (pt_count - 1);
+                            double sum_s = 0.0;
+                            uint32_t cnt_s = 0;
+                            for (uint32_t w = w0; w <= w1; ++w) {
+                                double ds = hypot((double)(pt_x[w] - pt_x[w - 1]), (double)(pt_y[w] - pt_y[w - 1]));
+                                if (ds <= 36.0) {
+                                    sum_s += ds;
+                                    cnt_s++;
+                                }
+                            }
+                            double avg_step = (cnt_s > 0) ? (sum_s / (double)cnt_s) : step;
+                            if (avg_step > 1.08 || avg_step < 0.92) {
+                                float cl = pixel_spacing_to_clamp((float)(avg_step * 32.0));
+                                pt_cl[i] = roundf(cl * 20.0f) / 20.0f;
+                            }
+                        }
+                    }
+
+                    uint32_t c_start = 0;
+                    float cur_cl = 0.0f;
+                    double accum_cl = 0.0;
+                    uint32_t accum_cnt = 0;
+                    for (uint32_t i = 1; i <= pt_count; ++i) {
+                        bool jumped = (i < pt_count && i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
+                        float cl = (i < pt_count && !jumped) ? pt_cl[i] : 0.0f;
+                        bool same_run = false;
+                        if (!jumped) {
+                            if (fabsf(cur_cl) <= 0.001f && fabsf(cl) <= 0.001f) {
+                                same_run = true;
+                            } else if (fabsf(cur_cl) > 0.001f && fabsf(cl) > 0.001f &&
+                                       (cur_cl * cl > 0.0f) && fabsf(cl - cur_cl) <= 0.08f) {
+                                same_run = true;
+                            }
+                        }
+
+                        if (!same_run) {
+                            if (fabsf(cur_cl) > 0.001f && accum_cnt >= 3) {
+                                float final_cl = roundf((float)(accum_cl / (double)accum_cnt) * 20.0f) / 20.0f;
+                                uint32_t end_idx = i - 1;
+                                double s_start = bez_pt_s[c_start];
+                                double s_end   = bez_pt_s[end_idx];
+                                if (s_end > s_start + 1.5 && fabsf(final_cl) >= 0.05f) {
+                                    bezier_path_add_span_from_s_ex(path, s_start, s_end, false, 0, false, 0, true, final_cl);
+                                }
+                            }
+                            c_start = jumped ? i : ((i > 0) ? (i - 1) : 0);
+                            cur_cl = (i < pt_count) ? pt_cl[i] : 0.0f;
+                            accum_cl = (double)cur_cl;
+                            accum_cnt = 1;
+                        } else if (i < pt_count && fabsf(cl) > 0.001f) {
+                            accum_cl += (double)cl;
+                            accum_cnt++;
+                            cur_cl = (float)(accum_cl / (double)accum_cnt);
+                        }
+                    }
+                    free(pt_cl);
+                }
+                free(bez_pt_s);
             }
         }
+
+        if (cp_idx) free(cp_idx);
+        if (cp_matched) free(cp_matched);
 
         free(pt_x);
         free(pt_y);
@@ -2111,10 +3069,11 @@ bool bezier_path_save_zupath(const BezierPath *paths, int path_count, const char
             const CurveSpan *sp = &bp->spans[i];
             int idx_c = bezier_path_find_node_by_id(bp, sp->node_c_id);
             int idx_d = bezier_path_find_node_by_id(bp, sp->node_d_id);
-            fprintf(f, "SPAN %d %.3f %d %.3f %d %d %d %d\n",
+            fprintf(f, "SPAN %d %.3f %d %.3f %d %d %d %d %d %.3f\n",
                     idx_c, sp->off_c, idx_d, sp->off_d,
                     (int)sp->in_tunnel, (int)sp->priority,
-                    sp->has_tunnel ? 1 : 0, sp->has_prio ? 1 : 0);
+                    sp->has_tunnel ? 1 : 0, sp->has_prio ? 1 : 0,
+                    sp->has_clamp ? 1 : 0, sp->clamp_val);
         }
 
         fprintf(f, "ENDPATH\n\n");
@@ -2224,9 +3183,11 @@ bool bezier_path_load_zupath(BezierPath **out_paths, int *out_path_count, const 
         } else if (strncmp(p, "SPAN ", 5) == 0 && cur_path) {
             int idx_c = 0, idx_d = 0;
             float off_c = 0.0f, off_d = 0.0f;
-            int tun = 0, prio = 0, has_tun = 1, has_p = 1;
-            if (sscanf(p + 5, "%d %f %d %f %d %d %d %d",
-                       &idx_c, &off_c, &idx_d, &off_d, &tun, &prio, &has_tun, &has_p) >= 6) {
+            int tun = 0, prio = 0, has_tun = 1, has_p = 1, has_cl = 0;
+            float cl_val = 0.0f;
+            int n_parsed = sscanf(p + 5, "%d %f %d %f %d %d %d %d %d %f",
+                                  &idx_c, &off_c, &idx_d, &off_d, &tun, &prio, &has_tun, &has_p, &has_cl, &cl_val);
+            if (n_parsed >= 6) {
                 if (idx_c >= 0 && idx_c < cur_path->node_count &&
                     idx_d >= 0 && idx_d < cur_path->node_count) {
                     CurveSpan sp;
@@ -2239,6 +3200,10 @@ bool bezier_path_load_zupath(BezierPath **out_paths, int *out_path_count, const 
                     sp.priority = (uint8_t)prio;
                     sp.has_tunnel = (has_tun != 0);
                     sp.has_prio = (has_p != 0);
+                    if (n_parsed >= 10) {
+                        sp.has_clamp = (has_cl != 0);
+                        sp.clamp_val = cl_val;
+                    }
                     bezier_path_add_span(cur_path, &sp);
                 }
             }

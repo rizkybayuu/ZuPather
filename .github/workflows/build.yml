@@ -39,11 +39,12 @@ jobs:
             mingw-w64-x86_64-libwebp
             mingw-w64-x86_64-zstd
             mingw-w64-x86_64-binutils
+            mingw-w64-x86_64-zlib
 
       - name: Install vcpkg dependencies (MSVC)
         if: matrix.toolchain == 'msvc'
         run: |
-          vcpkg install libwebp:x64-windows zstd:x64-windows
+          vcpkg install libwebp:x64-windows zstd:x64-windows zlib:x64-windows
 
       - name: Configure CMake (MSVC)
         if: matrix.toolchain == 'msvc'
@@ -133,14 +134,9 @@ jobs:
       - name: Prepare Release Archives
         run: |
           mkdir -p dist
-          # Package Windows zip
+          # Package Windows zip (100% self-contained static binary)
           cp artifact-windows/ZuPather.exe dist/
           cp README.md CHANGELOG.md LICENSE.md dist/
-          # Download verified official Google libwebp Windows x64 binaries dynamically
-          curl -sSL "https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.4.0-windows-x64.zip" -o libwebp.zip
-          unzip -q libwebp.zip
-          cp libwebp-1.4.0-windows-x64/bin/*.dll dist/ 2>/dev/null || true
-          rm -rf libwebp.zip libwebp-1.4.0-windows-x64
           cd dist
           zip -r "ZuPather-${{ github.ref_name }}-windows.zip" *
           rm -rf *

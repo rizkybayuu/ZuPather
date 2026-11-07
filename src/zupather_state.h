@@ -134,6 +134,14 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_MENU_SETTINGS_DIRECT_BLIT    341
 #define ID_MENU_SETTINGS_HUD_CACHE      342
 #define ID_MENU_SETTINGS_SMOOTH_SCROLL  343
+#define ID_MENU_HELP_CHECK_UPDATES      346
+#define ID_MENU_HELP_AUTO_OFF           347
+#define ID_MENU_HELP_AUTO_ASK           348
+#define ID_MENU_HELP_AUTO_SILENT        349
+#define ID_MENU_HELP_BUY_COFFEE         350
+#define ID_MENU_HELP_ABOUT              351
+
+#define WM_APP_UPDATE_CHECK_DONE        (WM_APP + 101)
 #define ID_MENU_VIEW_ZOOMIN       301
 #define ID_MENU_VIEW_ZOOMOUT      302
 #define ID_MENU_VIEW_100          303
@@ -188,6 +196,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_EDIT_CANVAS_H          412
 #define ID_BTN_CANVAS_APPLY       413
 #define ID_EDIT_PRIO              414
+#define ID_EDIT_CLAMP_DIST        445
 
 #define ID_EDIT_CV_W              415
 #define ID_EDIT_CV_H              416
@@ -266,6 +275,13 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_SETTINGS_BTN_RESET           5814
 #define ID_SETTINGS_BTN_CHANGE_ZUMA     5815
 #define ID_SETTINGS_CHK_USE_ZUMA_ASSETS 5816
+#define ID_SETTINGS_COMBO_AUTO_UPDATE   5817
+
+/* About ZuPather Modal Control IDs */
+#define ID_ABOUT_BTN_CHECK_UPDATES      5831
+#define ID_ABOUT_BTN_BUY_COFFEE         5832
+#define ID_ABOUT_BTN_GITHUB             5833
+#define ID_ABOUT_BTN_CLOSE              5834
 
 /* Rename Canvas Modal Control IDs */
 #define ID_RENAME_EDIT_NAME       550
@@ -297,7 +313,19 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 
 #define RIGHT_PANEL_WIDTH         254
 #define TOOLBAR_NEEDED_WIDTH      620
-#define ZUPATHER_VERSION_STR      "v0.3.0.2"
+#define ZUPATHER_VERSION_STR      "v0.4"
+#define ZUPATHER_GITHUB_REPO_URL  "https://github.com/rizkybayuu/ZuPather"
+#define ZUPATHER_GITHUB_API_URL   "https://api.github.com/repos/rizkybayuu/ZuPather/releases/latest"
+#define ZUPATHER_KOFI_URL         "https://ko-fi.com/rizkybayuu_/tip"
+
+/* Auto-Update Mode */
+typedef enum {
+    AUTO_UPDATE_OFF    = 0,
+    AUTO_UPDATE_ASK    = 1,
+    AUTO_UPDATE_SILENT = 2
+} AutoUpdateMode;
+
+extern AutoUpdateMode g_auto_update_mode;
 
 /* Embedded Resource IDs */
 #define IDR_SPLASH_JPG              101
@@ -420,10 +448,13 @@ typedef struct {
 
 /* Vector Curve Path State */
 #define MAX_PATHS 16
-/* Curve Sub-modes: Draw Mode (Geometry) vs Variable Mode (Tunnel & Priority) */
+/* Curve Sub-modes: Draw (Geometry), Priority, Tunnel (Unhittable), Clamp (Rolling density / Teleport) */
 typedef enum {
     CURVE_SUBMODE_DRAW = 0,
-    CURVE_SUBMODE_VARIABLE
+    CURVE_SUBMODE_PRIORITY = 1,
+    CURVE_SUBMODE_TUNNEL = 2,
+    CURVE_SUBMODE_CLAMP = 3,
+    CURVE_SUBMODE_VARIABLE = 1 /* Legacy alias */
 } CurveSubMode;
 
 typedef enum {
@@ -639,6 +670,8 @@ extern bool         g_var_write_tunnel;
 extern uint8_t      g_var_tunnel_val;
 extern bool         g_var_write_prio;
 extern uint8_t      g_var_prio_val;
+extern bool         g_var_write_clamp;
+extern float        g_var_clamp_val;
 extern bool         g_var_dragging;
 extern double       g_var_drag_s_start;
 extern double       g_var_drag_s_cur;
@@ -648,6 +681,8 @@ extern float        g_var_hover_x;
 extern float        g_var_hover_y;
 extern uint8_t      g_var_hover_tun;
 extern uint8_t      g_var_hover_prio;
+extern float        g_var_hover_clamp;
+extern bool         g_is_dragging_clamp_slider;
 
 extern int          g_hovered_curve_seg_path;
 extern int          g_hovered_curve_seg_idx;
@@ -697,6 +732,11 @@ extern HWND g_edit_h;
 extern HWND g_btn_apply_size;
 extern HWND g_edit_prio;
 extern bool g_in_prio_update;
+extern HWND g_edit_clamp_dist;
+extern bool g_in_clamp_dist_update;
+void sync_clamp_dist_edit_box(void);
+void sync_active_clamp_span_value(float new_val);
+void sync_active_prio_span_value(uint8_t new_val);
 
 extern int  g_tb_scroll_x;
 extern bool g_is_dragging_thumb;

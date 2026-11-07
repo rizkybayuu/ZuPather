@@ -4,6 +4,39 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
+#ifndef _USE_MATH_DEFINES
+#define _USE_MATH_DEFINES
+#endif
+#include <math.h>
+
+#ifndef INFINITY
+#define INFINITY (__builtin_inff())
+#endif
+
+#define CLAMP_MIN_DIST_PX 0.5f
+
+/* Map clamp value [-1.0 .. +1.0] to ball center-to-center pixel spacing:
+ *   c = -1.0  -> 0.5 px (minimum non-zero threshold so balls still advance to skull)
+ *   c =  0.0  -> 32.0 px (standard Zuma ball diameter)
+ *   c -> +1.0 -> approaches INFINITY (Teleport at c >= 0.995f)
+ */
+static inline float clamp_to_pixel_spacing(float c) {
+    if (c >= 0.995f) return INFINITY;
+    if (c <= -1.0f) return CLAMP_MIN_DIST_PX;
+    float d = 32.0f * (1.0f + c) / (1.0f - c);
+    return (d < CLAMP_MIN_DIST_PX) ? CLAMP_MIN_DIST_PX : d;
+}
+
+/* Inverse mapping: pixel spacing D -> slider clamp value [-1.0 .. +1.0] */
+static inline float pixel_spacing_to_clamp(float d) {
+    if (!isfinite(d) || d >= 12768.0f) return 1.0f;
+    if (d <= CLAMP_MIN_DIST_PX) return -1.0f;
+    float c = (d - 32.0f) / (d + 32.0f);
+    if (c < -1.0f) c = -1.0f;
+    if (c > 0.994f) c = 0.994f;
+    if (fabsf(c) < 0.001f) c = 0.0f;
+    return c;
+}
 
 #ifndef _WIN32
 #include <strings.h>
@@ -45,8 +78,10 @@ typedef struct {
     float off_d;            /* Distance backward from anchor D, >= 0 */
     uint8_t in_tunnel;      /* 0 or 1 */
     uint8_t priority;       /* 0 (underpass) or 1 (overpass) */
+    float clamp_val;        /* [-1.0f .. 1.0f], default 0.0f */
     bool has_tunnel;        /* True if this span sets in_tunnel */
     bool has_prio;          /* True if this span sets priority */
+    bool has_clamp;         /* True if this span sets clamp_val */
 } CurveSpan;
 
 /* Baked span cache for instantaneous O(1) sampling */
@@ -55,10 +90,22 @@ typedef struct {
     double s_d;
     uint8_t tunnel;
     uint8_t prio;
+    float clamp_val;
     bool has_tunnel;
     bool has_prio;
+    bool has_clamp;
     bool active;            /* True if valid and width > 0 */
 } BakedSpan;
+
+/* Resampled point ready for runtime game engine or .dat serialization */
+typedef struct {
+    float x, y;
+    float arc_s;            /* Arc-length position s along the continuous curve */
+    bool in_tunnel;
+    uint8_t priority;
+    float clamp_val;
+    bool is_teleport_bridge; /* True if step from (i-1) to (i) jumped across a teleport portal */
+} ResampledPathPoint;
 
 /* Single unified high-resolution path cache (tolerance 0.05 px) */
 typedef struct {
@@ -77,6 +124,10 @@ typedef struct {
     BakedSpan *baked_spans;
     int baked_span_count;
     int baked_span_capacity;
+
+    /* Pre-baked resampled waypoints for 60 FPS Level Preview & .dat export */
+    ResampledPathPoint *resampled_pts;
+    int resampled_count;
 
     bool is_dirty;
 } PathCache;
@@ -101,13 +152,6 @@ typedef struct {
     /* Unified High-Resolution Polyline Cache */
     PathCache cache;
 } BezierPath;
-
-/* Resampled point ready for runtime game engine or .dat serialization */
-typedef struct {
-    float x, y;
-    bool in_tunnel;
-    uint8_t priority;
-} ResampledPathPoint;
 
 /* Path management functions */
 void bezier_path_init(BezierPath *path, const char *name);
@@ -138,10 +182,23 @@ bool bezier_path_add_span_from_s(
     bool has_prio,
     uint8_t priority
 );
+bool bezier_path_add_span_from_s_ex(
+    BezierPath *path,
+    double s_start,
+    double s_end,
+    bool has_tunnel,
+    uint8_t in_tunnel,
+    bool has_prio,
+    uint8_t priority,
+    bool has_clamp,
+    float clamp_val
+);
 
 /* Attribute evaluation */
 void bezier_path_attrs_at(BezierPath *path, double s, uint8_t *out_tunnel, uint8_t *out_priority);
 void bezier_path_cache_attrs_at(const PathCache *cache, double s, uint8_t *out_tunnel, uint8_t *out_priority);
+void bezier_path_attrs_ex(BezierPath *path, double s, uint8_t *out_tunnel, uint8_t *out_priority, float *out_clamp);
+void bezier_path_cache_attrs_ex(const PathCache *cache, double s, uint8_t *out_tunnel, uint8_t *out_priority, float *out_clamp);
 
 /* Locality window projection for Variable Mode 1D drag */
 double project_s_window(

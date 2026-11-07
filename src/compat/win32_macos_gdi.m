@@ -1200,4 +1200,61 @@ int ExcludeClipRect(HDC hdc, int left, int top, int right, int bottom) {
     return 1; /* SIMPLEREGION */
 }
 
+HICON LoadIconA(HINSTANCE hInstance, LPCSTR lpIconName) {
+    (void)hInstance; (void)lpIconName;
+    return (HICON)0x1;
+}
+
+BOOL DestroyIcon(HICON hIcon) {
+    (void)hIcon;
+    return TRUE;
+}
+
+BOOL DrawIconEx(HDC hdc, int xLeft, int yTop, HICON hIcon, int cxWidth, int cyHeight, UINT istepIfAniCur, HBRUSH hbrFlickerFreeDraw, UINT diFlags) {
+    (void)hIcon; (void)istepIfAniCur; (void)hbrFlickerFreeDraw; (void)diFlags;
+    if (!hdc) return FALSE;
+    struct ZP_HDC__ *dc = (struct ZP_HDC__*)hdc;
+    CGContextRef ctx = dc->ctx;
+    if (!ctx) return FALSE;
+
+    static CGImageRef s_cached_app_icon = NULL;
+    static bool s_attempted_icon_load = false;
+    if (!s_attempted_icon_load) {
+        s_attempted_icon_load = true;
+        HRSRC hRes = FindResourceA(NULL, MAKEINTRESOURCEA(1), RT_RCDATA);
+        if (!hRes) hRes = FindResourceA(NULL, "ZUpather.ico", RT_RCDATA);
+        if (!hRes) hRes = FindResourceA(NULL, "assets/media/ZUpather.ico", RT_RCDATA);
+        if (hRes) {
+            HGLOBAL hData = LoadResource(NULL, hRes);
+            if (hData) {
+                void *ptr = LockResource(hData);
+                DWORD sz = SizeofResource(NULL, hRes);
+                if (ptr && sz > 0) {
+                    int iw = 0, ih = 0;
+                    uint32_t *bgra = NULL;
+                    if (zp_macos_decode_image_memory(ptr, (size_t)sz, &iw, &ih, &bgra) && bgra) {
+                        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+                        CGDataProviderRef dp = CGDataProviderCreateWithData(NULL, bgra, iw * ih * 4, NULL);
+                        s_cached_app_icon = CGImageCreate(iw, ih, 8, 32, iw * 4, cs,
+                                                          kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst,
+                                                          dp, NULL, false, kCGRenderingIntentDefault);
+                        CGDataProviderRelease(dp);
+                        CGColorSpaceRelease(cs);
+                    }
+                }
+            }
+        }
+    }
+
+    if (s_cached_app_icon) {
+        CGContextSaveGState(ctx);
+        CGContextTranslateCTM(ctx, (CGFloat)xLeft, (CGFloat)yTop + (CGFloat)cyHeight);
+        CGContextScaleCTM(ctx, 1.0f, -1.0f);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)cxWidth, (CGFloat)cyHeight), s_cached_app_icon);
+        CGContextRestoreGState(ctx);
+        return TRUE;
+    }
+    return FALSE;
+}
+
 #endif /* __APPLE__ */

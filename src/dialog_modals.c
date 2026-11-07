@@ -1,10 +1,20 @@
 #include "dialog_modals.h"
+#if defined(_WIN32) && !defined(__APPLE__)
+#include <wininet.h>
+#include <shellapi.h>
+#if defined(__has_include)
+  #if __has_include(<zlib.h>)
+    #include <zlib.h>
+    #define HAVE_ZLIB 1
+  #endif
+#else
+  #include <zlib.h>
+  #define HAVE_ZLIB 1
+#endif
+#endif
 #include "level_io.h"
 #include "hud_overlay.h"
 #include "undo_redo.h"
-#if defined(_WIN32) && !defined(__APPLE__)
-#include <shellapi.h>
-#endif
 #include "canvas_render.h"
 
 /* ========================================================================= */
@@ -4844,7 +4854,7 @@ static LRESULT CALLBACK OpenCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                             g_sprite_count = 0;
                             for (int i = 0; i < g_bg_alpha_count; ++i) free_bgalpha(&g_bg_alphas[i]);
                             g_bg_alpha_count = 0;
-                            SetWindowTextA(g_hwnd_main, "ZuPather - Zuma Path Editor");
+                            SetWindowTextA(g_hwnd_main, "ZuPather");
                             update_status_bar();
                             InvalidateRect(g_hwnd_main, NULL, FALSE);
                         }
@@ -6027,20 +6037,36 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
             RECT rc_icon = { icon_x, icon_y, icon_x + icon_d, icon_y + icon_d - 2 };
             DrawTextA(hdc, "!", -1, &rc_icon, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
+            /* Draw subtle separator above buttons */
+            HPEN sep_pen = CreatePen(PS_SOLID, 1, th->bar_border);
+            HPEN old_pen2 = (HPEN)SelectObject(hdc, sep_pen);
+            MoveToEx(hdc, 0, sep_y, NULL);
+            LineTo(hdc, rc_client.right, sep_y);
+            SelectObject(hdc, old_pen2);
+            DeleteObject(sep_pen);
+
             if (data) {
                 int text_x = icon_x + icon_d + 16;
                 int text_r = rc_client.right - 24;
+                int text_w = text_r - text_x;
+                if (text_w < 120) text_w = 120;
 
                 SetTextColor(hdc, th->text_primary);
                 SelectObject(hdc, g_font_primary_bold ? g_font_primary_bold : hfont_icon);
-                RECT rc_hdr = { text_x, icon_y + 2, text_r, icon_y + 28 };
+
+                RECT rc_hdr_calc = {0, 0, text_w, 0};
+                DrawTextA(hdc, (data->header && data->header[0]) ? data->header : "", -1, &rc_hdr_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                int hdr_h = rc_hdr_calc.bottom - rc_hdr_calc.top;
+                if (hdr_h < 26) hdr_h = 26;
+
+                RECT rc_hdr = { text_x, icon_y + 2, text_r, icon_y + 2 + hdr_h };
                 if (data->header) {
-                    DrawTextA(hdc, data->header, -1, &rc_hdr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+                    DrawTextA(hdc, data->header, -1, &rc_hdr, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
                 }
 
                 SetTextColor(hdc, th->text_secondary);
                 SelectObject(hdc, g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
-                RECT rc_body = { text_x, icon_y + 34, text_r, sep_y - 8 };
+                RECT rc_body = { text_x, icon_y + hdr_h + 8, text_r, sep_y - 8 };
                 if (data->body) {
                     DrawTextA(hdc, data->body, -1, &rc_body, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
                 }
@@ -6176,8 +6202,45 @@ int show_themed_choice_dialog_ex(
         s_class_registered = true;
     }
 
-    if (dlg_w <= 0) dlg_w = (btn3_label && btn3_label[0]) ? 560 : 520;
-    if (dlg_h <= 0) dlg_h = 240;
+    if (dlg_w <= 0) dlg_w = (btn3_label && btn3_label[0]) ? 580 : 560;
+
+    /* Measure header and body dynamically if dlg_h is not explicitly specified (or ensure minimum fit) */
+    int client_w = dlg_w;
+    int icon_x = 22;
+    int icon_y = 20;
+    int icon_d = 38;
+    int text_x = icon_x + icon_d + 16;
+    int text_r = client_w - 24;
+    int text_w = text_r - text_x;
+    if (text_w < 120) text_w = 120;
+
+    HDC screen_dc = GetDC(NULL);
+    HFONT hfont_hdr = g_font_primary_bold ? g_font_primary_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT old_f = (HFONT)SelectObject(screen_dc, hfont_hdr);
+    RECT rc_calc_hdr = {0, 0, text_w, 0};
+    DrawTextA(screen_dc, (header && header[0]) ? header : "", -1, &rc_calc_hdr, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    int hdr_h = rc_calc_hdr.bottom - rc_calc_hdr.top;
+    if (hdr_h < 26) hdr_h = 26;
+
+    HFONT hfont_body = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    SelectObject(screen_dc, hfont_body);
+    RECT rc_calc_b = {0, 0, text_w, 0};
+    DrawTextA(screen_dc, (body && body[0]) ? body : "", -1, &rc_calc_b, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    int body_h = rc_calc_b.bottom - rc_calc_b.top;
+    SelectObject(screen_dc, old_f);
+    ReleaseDC(NULL, screen_dc);
+
+    int content_bottom = icon_y + hdr_h + 8 + body_h;
+    if (content_bottom < icon_y + icon_d) content_bottom = icon_y + icon_d;
+    int client_h = content_bottom + 20 + 50; /* 20px bottom padding + 50px footer button area */
+
+    RECT rc_dlg = {0, 0, dlg_w, client_h};
+    AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
+    int final_dlg_w = rc_dlg.right - rc_dlg.left;
+    int final_dlg_h = rc_dlg.bottom - rc_dlg.top;
+
+    if (final_dlg_w > dlg_w) dlg_w = final_dlg_w;
+    if (dlg_h <= 0 || final_dlg_h > dlg_h) dlg_h = final_dlg_h;
 
     RECT rc_parent = {0};
     if (parent_hwnd && IsWindow(parent_hwnd)) {
@@ -10298,7 +10361,7 @@ static void show_canvas_list_context_menu(HWND parent_hwnd, int idx, int x, int 
                 g_sprite_count = 0;
                 for (int i = 0; i < g_bg_alpha_count; ++i) free_bgalpha(&g_bg_alphas[i]);
                 g_bg_alpha_count = 0;
-                SetWindowTextA(g_hwnd_main, "ZuPather - Zuma Path Editor");
+                SetWindowTextA(g_hwnd_main, "ZuPather");
                 update_status_bar();
                 InvalidateRect(g_hwnd_main, NULL, FALSE);
             }
@@ -11240,7 +11303,7 @@ void show_splash_screen_dialog(HWND parent_hwnd) {
     if (!s_class_registered) {
         WNDCLASSA wc;
         memset(&wc, 0, sizeof(wc));
-        wc.style         = CS_DROPSHADOW | CS_DBLCLKS;
+        wc.style         = CS_DBLCLKS;
         wc.lpfnWndProc   = SplashModalWndProc;
         wc.hInstance     = hinst;
         wc.lpszClassName = "ZuPatherSplashModal";
@@ -11320,6 +11383,7 @@ typedef struct {
     HWND hwnd_chk_smooth_scroll;
     HWND hwnd_edit_undo_limit;
     HWND hwnd_combo_theme;
+    HWND hwnd_combo_auto_update;
     HWND hwnd_chk_show_grid;
     HWND hwnd_chk_use_zuma_assets;
     HWND hwnd_btn_change_zuma;
@@ -11332,6 +11396,7 @@ typedef struct {
     bool chk_smooth_scroll;
     int  undo_limit_val;
     AppThemePreference theme_pref_val;
+    AutoUpdateMode auto_update_mode_val;
     bool show_grid;
     bool use_zuma_assets;
     bool is_done;
@@ -11352,12 +11417,19 @@ static void draw_settings_card(HDC hdc, int x, int y, int w, int h, const char *
     DeleteObject(pen);
 
     if (title && title[0]) {
-        RECT rc_t = { x + 14, y + 8, x + w - 14, y + 24 };
+        RECT rc_t = { x + 12, y + 8, x + w - 12, y + 26 };
         SetBkMode(hdc, TRANSPARENT);
         SetTextColor(hdc, th->text_accent_blue);
         HFONT old_f = (HFONT)SelectObject(hdc, g_font_primary_bold);
         DrawTextA(hdc, title, -1, &rc_t, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
         SelectObject(hdc, old_f);
+
+        HPEN sep_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 66) : RGB(225, 230, 240));
+        HPEN old_sep = (HPEN)SelectObject(hdc, sep_pen);
+        MoveToEx(hdc, x + 12, y + 29, NULL);
+        LineTo(hdc, x + w - 12, y + 29);
+        SelectObject(hdc, old_sep);
+        DeleteObject(sep_pen);
     }
 }
 
@@ -11555,36 +11627,35 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     s_orig_settings_chk_proc = (WNDPROC)SetWindowLongPtrA(chk, GWLP_WNDPROC, (LONG_PTR)SettingsChkSubclassProc); \
                 } while (0)
 
-            /* Section 1: Performance Checkboxes (inside Card 1: y=52, h=140) */
+            /* Section 1: Performance Checkboxes (inside Card 1: x=18..510, y=54..216) */
             MAKE_CHK(ID_SETTINGS_CHK_DIRECT_BLIT, "Direct Blit (Bypass CPU AlphaBlend on opaque HUDs)",
-                     34, 80, 472, 17, &data->chk_direct_blit);
+                     30, 91, 468, 18, &data->chk_direct_blit);
             MAKE_CHK(ID_SETTINGS_CHK_HUD_CACHE, "Offscreen HUD Surface Caching (60+ FPS Viewport)",
-                     34, 116, 472, 17, &data->chk_hud_cache);
+                     30, 131, 468, 18, &data->chk_hud_cache);
             MAKE_CHK(ID_SETTINGS_CHK_SMOOTH_SCROLL, "Smooth Mouse Wheel & Precision Event Coalescing",
-                     34, 152, 472, 17, &data->chk_smooth_scroll);
+                     30, 171, 468, 18, &data->chk_smooth_scroll);
 
-            /* Section 2: Action History Edit (inside Card 2: y=200, h=76) */
-            /* Control Box: exactly 60x24 px (compact numeric input) */
+            /* Section 2: Action History Edit (inside Card 2: x=18..510, y=226..318) */
+            /* Inset 4px inside frame Rectangle(188, 264, 252, 288) */
             data->hwnd_edit_undo_limit = CreateWindowExA(
-                WS_EX_CLIENTEDGE, "EDIT", "64",
+                0, "EDIT", "64",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_CENTER,
-                194, 227, 60, 24, hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
+                192, 268, 56, 16, hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
             );
             SendMessage(data->hwnd_edit_undo_limit, WM_SETFONT, (WPARAM)g_font_mono_bold, TRUE);
             char cur_limit_str[32];
             snprintf(cur_limit_str, sizeof(cur_limit_str), "%d", data->undo_limit_val);
             SetWindowTextA(data->hwnd_edit_undo_limit, cur_limit_str);
 
-            /* Section 3: Workspace & Environment (inside Card 3: y=284, h=114) */
-            /* Control Box: 150x24 px (accommodates full 'Use System Default' string cleanly) */
+            /* Section 3: Workspace & Environment (inside Card 3: x=18..510, y=328..476) */
             data->hwnd_combo_theme = CreateWindowA(
                 "COMBOBOX", "",
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
-                122, 308, 150, 120, hwnd, (HMENU)ID_SETTINGS_COMBO_THEME, hinst, NULL
+                84, 365, 146, 120, hwnd, (HMENU)ID_SETTINGS_COMBO_THEME, hinst, NULL
             );
             SendMessage(data->hwnd_combo_theme, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             s_orig_settings_combo_proc = (WNDPROC)SetWindowLongPtrA(data->hwnd_combo_theme, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
-            SendMessage(data->hwnd_combo_theme, CB_SETDROPPEDWIDTH, 150, 0);
+            SendMessage(data->hwnd_combo_theme, CB_SETDROPPEDWIDTH, 156, 0);
 
             SendMessageA(data->hwnd_combo_theme, CB_ADDSTRING, 0, (LPARAM)"Light");
             SendMessageA(data->hwnd_combo_theme, CB_ADDSTRING, 0, (LPARAM)"Dark");
@@ -11595,30 +11666,47 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             }
             SendMessage(data->hwnd_combo_theme, CB_SETCURSEL, sel_th, 0);
 
+            /* Auto-Update ComboBox: x=334, w=164 -> ends at 498 (12px from card right 510) */
+            data->hwnd_combo_auto_update = CreateWindowA(
+                "COMBOBOX", "",
+                WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
+                334, 365, 164, 120, hwnd, (HMENU)ID_SETTINGS_COMBO_AUTO_UPDATE, hinst, NULL
+            );
+            SendMessage(data->hwnd_combo_auto_update, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
+            SetWindowLongPtrA(data->hwnd_combo_auto_update, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
+            SendMessage(data->hwnd_combo_auto_update, CB_SETDROPPEDWIDTH, 176, 0);
+
+            SendMessageA(data->hwnd_combo_auto_update, CB_ADDSTRING, 0, (LPARAM)"Off (Disabled)");
+            SendMessageA(data->hwnd_combo_auto_update, CB_ADDSTRING, 0, (LPARAM)"Always Ask (Default)");
+            SendMessageA(data->hwnd_combo_auto_update, CB_ADDSTRING, 0, (LPARAM)"Update Automatically");
+            int sel_upd = (int)data->auto_update_mode_val;
+            if (sel_upd < 0 || sel_upd > 2) sel_upd = (int)AUTO_UPDATE_ASK;
+            SendMessage(data->hwnd_combo_auto_update, CB_SETCURSEL, sel_upd, 0);
+
             MAKE_CHK(ID_SETTINGS_CHK_SHOW_GRID, "Show Canvas Coordinate Grid by Default",
-                     34, 336, 472, 17, &data->show_grid);
+                     30, 397, 468, 18, &data->show_grid);
 
             MAKE_CHK(ID_SETTINGS_CHK_USE_ZUMA_ASSETS, "Use Assets from Linked Zuma Folder",
-                     34, 356, 472, 17, &data->use_zuma_assets);
+                     30, 419, 468, 18, &data->use_zuma_assets);
 
-            /* Control Box: 80x24 px */
+            /* Change button: x=418, w=80 -> ends at 498 (12px from card right 510), bottom=465 (11px from card bottom 476) */
             data->hwnd_btn_change_zuma = CreateWindowA(
                 "BUTTON", "Change...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                424, 377, 80, 24, hwnd, (HMENU)ID_SETTINGS_BTN_CHANGE_ZUMA, hinst, NULL
+                418, 441, 80, 24, hwnd, (HMENU)ID_SETTINGS_BTN_CHANGE_ZUMA, hinst, NULL
             );
 
-            /* Bottom Action Buttons: perfectly equal margins (20px top, 20px bottom, 20px left, 20px right) */
+            /* Bottom Action Buttons (x=18..510, y=488, h=30) */
             data->hwnd_btn_reset = CreateWindowA(
                 "BUTTON", "Reset Defaults", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                20, 431, 105, 28, hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
+                18, 488, 114, 30, hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
             );
             data->hwnd_btn_cancel = CreateWindowA(
                 "BUTTON", "Cancel", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                320, 431, 80, 28, hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
+                302, 488, 90, 30, hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
             );
             data->hwnd_btn_save = CreateWindowA(
                 "BUTTON", "Save & Apply", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                410, 431, 110, 28, hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
+                400, 488, 110, 30, hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
             );
 
             #undef MAKE_CHK
@@ -11627,7 +11715,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_MEASUREITEM: {
             LPMEASUREITEMSTRUCT mis = (LPMEASUREITEMSTRUCT)lParam;
-            if (mis->CtlType == ODT_COMBOBOX && mis->CtlID == ID_SETTINGS_COMBO_THEME) {
+            if (mis->CtlType == ODT_COMBOBOX && (mis->CtlID == ID_SETTINGS_COMBO_THEME || mis->CtlID == ID_SETTINGS_COMBO_AUTO_UPDATE)) {
                 mis->itemHeight = 18;
                 return TRUE;
             }
@@ -11662,59 +11750,81 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             RECT rc;
             GetClientRect(hwnd, &rc);
 
+            HDC mem_dc = CreateCompatibleDC(hdc);
+            HBITMAP mem_bm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+            HBITMAP old_bm = (HBITMAP)SelectObject(mem_dc, mem_bm);
+
             /* 1. Dialog Background */
             HBRUSH bg_br = CreateSolidBrush(th->bar_bg);
-            FillRect(hdc, &rc, bg_br);
+            FillRect(mem_dc, &rc, bg_br);
             DeleteObject(bg_br);
 
-            SetBkMode(hdc, TRANSPARENT);
+            SetBkMode(mem_dc, TRANSPARENT);
 
             /* 2. Header Banner */
-            RECT rc_title = { 20, 12, rc.right - 20, 30 };
-            SetTextColor(hdc, th->text_primary);
-            SelectObject(hdc, g_font_primary_bold);
-            DrawTextA(hdc, "Settings & Preferences", -1, &rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            RECT rc_title = { 18, 12, rc.right - 18, 30 };
+            SetTextColor(mem_dc, th->text_primary);
+            SelectObject(mem_dc, g_font_primary_bold);
+            DrawTextA(mem_dc, "Settings & Preferences", -1, &rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_sub = { 20, 30, rc.right - 20, 46 };
-            SetTextColor(hdc, th->text_secondary);
-            SelectObject(hdc, g_font_primary_regular);
-            DrawTextA(hdc, "Configure viewport optimizations, action history, and workspace.", -1, &rc_sub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            RECT rc_sub = { 18, 30, rc.right - 18, 46 };
+            SetTextColor(mem_dc, th->text_secondary);
+            SelectObject(mem_dc, g_font_primary_regular);
+            DrawTextA(mem_dc, "Configure viewport optimizations, action history, and workspace.", -1, &rc_sub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            /* 3. Card 1: PERFORMANCE (y: 52 to 192 -> h = 140) */
-            draw_settings_card(hdc, 20, 52, rc.right - 40, 140, "PERFORMANCE & GPU ACCELERATION", th, is_dark);
-            SelectObject(hdc, g_font_primary_regular);
-            SetTextColor(hdc, th->text_dim);
-            RECT rc_d1 = { 54, 98, rc.right - 40, 112 };
-            DrawTextA(hdc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &rc_d1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-            RECT rc_d2 = { 54, 134, rc.right - 40, 148 };
-            DrawTextA(hdc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &rc_d2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-            RECT rc_d3 = { 54, 170, rc.right - 40, 184 };
-            DrawTextA(hdc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            /* 3. Card 1: PERFORMANCE (x=18..510, y: 54 to 216 -> h = 162, padding L/R=12px, bottom=10px) */
+            draw_settings_card(mem_dc, 18, 54, rc.right - 36, 162, "PERFORMANCE & GPU ACCELERATION", th, is_dark);
+            SelectObject(mem_dc, g_font_primary_regular);
+            SetTextColor(mem_dc, th->text_dim);
+            RECT rc_d1 = { 51, 110, rc.right - 30, 126 };
+            DrawTextA(mem_dc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &rc_d1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            RECT rc_d2 = { 51, 150, rc.right - 30, 166 };
+            DrawTextA(mem_dc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &rc_d2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            RECT rc_d3 = { 51, 190, rc.right - 30, 206 };
+            DrawTextA(mem_dc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            /* 4. Card 2: ACTION HISTORY (y: 200 to 276 -> h = 76) */
-            draw_settings_card(hdc, 20, 200, rc.right - 40, 76, "ACTION HISTORY", th, is_dark);
-            RECT rc_lbl_hist = { 34, 227, 188, 251 };
-            SetTextColor(hdc, th->text_primary);
-            SelectObject(hdc, g_font_primary_regular);
-            DrawTextA(hdc, "Snapshot History Limit:", -1, &rc_lbl_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            /* 4. Card 2: ACTION HISTORY (x=18..510, y: 226 to 318 -> h = 92, padding L/R=12px, bottom=10px) */
+            draw_settings_card(mem_dc, 18, 226, rc.right - 36, 92, "ACTION HISTORY", th, is_dark);
+            RECT rc_lbl_hist = { 30, 264, 184, 288 };
+            SetTextColor(mem_dc, th->text_primary);
+            SelectObject(mem_dc, g_font_primary_regular);
+            DrawTextA(mem_dc, "Snapshot History Limit:", -1, &rc_lbl_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_unit_hist = { 262, 227, rc.right - 40, 251 };
-            SetTextColor(hdc, th->text_secondary);
-            DrawTextA(hdc, "actions", -1, &rc_unit_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            /* Flat themed frame around edit box */
+            COLORREF edit_box_bg = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
+            COLORREF edit_box_bd = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
+            HBRUSH ed_br = CreateSolidBrush(edit_box_bg);
+            HPEN ed_pen = CreatePen(PS_SOLID, 1, edit_box_bd);
+            HPEN old_ed_p = (HPEN)SelectObject(mem_dc, ed_pen);
+            HBRUSH old_ed_b = (HBRUSH)SelectObject(mem_dc, ed_br);
+            Rectangle(mem_dc, 188, 264, 252, 288);
+            SelectObject(mem_dc, old_ed_b);
+            SelectObject(mem_dc, old_ed_p);
+            DeleteObject(ed_br);
+            DeleteObject(ed_pen);
 
-            RECT rc_sub_hist = { 34, 253, rc.right - 40, 268 };
-            SetTextColor(hdc, th->text_dim);
-            DrawTextA(hdc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            RECT rc_unit_hist = { 260, 264, rc.right - 30, 288 };
+            SetTextColor(mem_dc, th->text_secondary);
+            DrawTextA(mem_dc, "actions", -1, &rc_unit_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            /* 5. Card 3: WORKSPACE & ENVIRONMENT (y: 284 to 411 -> h = 127) */
-            draw_settings_card(hdc, 20, 284, rc.right - 40, 127, "WORKSPACE & ENVIRONMENT", th, is_dark);
-            RECT rc_lbl_theme = { 34, 308, 118, 332 };
-            SetTextColor(hdc, th->text_primary);
-            SelectObject(hdc, g_font_primary_regular);
-            DrawTextA(hdc, "Color Theme:", -1, &rc_lbl_theme, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            RECT rc_sub_hist = { 30, 292, rc.right - 30, 308 };
+            SetTextColor(mem_dc, th->text_dim);
+            DrawTextA(mem_dc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_lbl_zuma = { 34, 377, 118, 401 };
-            DrawTextA(hdc, "Zuma Folder:", -1, &rc_lbl_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            /* 5. Card 3: WORKSPACE & ENVIRONMENT (x=18..510, y: 328 to 476 -> h = 148, padding L/R=12px, bottom=11px) */
+            draw_settings_card(mem_dc, 18, 328, rc.right - 36, 148, "WORKSPACE & ENVIRONMENT", th, is_dark);
+            RECT rc_lbl_theme = { 30, 365, 80, 389 };
+            SetTextColor(mem_dc, th->text_primary);
+            SelectObject(mem_dc, g_font_primary_regular);
+            DrawTextA(mem_dc, "Theme:", -1, &rc_lbl_theme, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            RECT rc_lbl_auto = { 244, 365, 330, 389 };
+            SetTextColor(mem_dc, th->text_primary);
+            DrawTextA(mem_dc, "Auto-Update:", -1, &rc_lbl_auto, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            RECT rc_lbl_zuma = { 30, 441, 116, 465 };
+            SetTextColor(mem_dc, th->text_primary);
+            DrawTextA(mem_dc, "Zuma Folder:", -1, &rc_lbl_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
             char zuma_disp[MAX_PATH];
             if (g_has_zuma_dir && g_zuma_levels_dir[0]) {
@@ -11722,12 +11832,15 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             } else {
                 snprintf(zuma_disp, sizeof(zuma_disp), "(No Zuma folder configured)");
             }
-            SetTextColor(hdc, (g_has_zuma_dir && g_zuma_levels_dir[0]) ? th->text_accent_green : th->text_secondary);
-            SelectObject(hdc, g_font_mono_regular);
-            RECT rc_txt_zuma = { 122, 377, 416, 401 };
-            DrawTextA(hdc, zuma_disp, -1, &rc_txt_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
+            SetTextColor(mem_dc, (g_has_zuma_dir && g_zuma_levels_dir[0]) ? th->text_accent_green : th->text_secondary);
+            SelectObject(mem_dc, g_font_mono_regular);
+            RECT rc_txt_zuma = { 120, 441, 410, 465 };
+            DrawTextA(mem_dc, zuma_disp, -1, &rc_txt_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
 
-            /* Notice: NO horizontal line above the bottom buttons! */
+            BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bm);
+            DeleteObject(mem_bm);
+            DeleteDC(mem_dc);
 
             EndPaint(hwnd, &ps);
             return 0;
@@ -11735,7 +11848,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_DRAWITEM: {
             LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
-            if (dis->CtlType == ODT_COMBOBOX && dis->CtlID == ID_SETTINGS_COMBO_THEME) {
+            if (dis->CtlType == ODT_COMBOBOX && (dis->CtlID == ID_SETTINGS_COMBO_THEME || dis->CtlID == ID_SETTINGS_COMBO_AUTO_UPDATE)) {
                 if (dis->itemID == (UINT)-1) return TRUE;
                 bool is_dark = (g_current_theme == THEME_DARK);
                 bool is_sel = (dis->itemState & ODS_SELECTED) != 0;
@@ -11814,6 +11927,16 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_COMMAND: {
             int cmd = LOWORD(wParam);
+#if defined(__APPLE__)
+            if ((cmd == ID_SETTINGS_CHK_DIRECT_BLIT ||
+                 cmd == ID_SETTINGS_CHK_HUD_CACHE ||
+                 cmd == ID_SETTINGS_CHK_SMOOTH_SCROLL ||
+                 cmd == ID_SETTINGS_CHK_SHOW_GRID ||
+                 cmd == ID_SETTINGS_CHK_USE_ZUMA_ASSETS) && data) {
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+#endif
             if (cmd == ID_SETTINGS_BTN_CHANGE_ZUMA) {
                 handle_set_zuma_folder(hwnd);
                 if (data && data->use_zuma_assets) {
@@ -11831,6 +11954,11 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     if (data->hwnd_combo_theme) {
                         SendMessage(data->hwnd_combo_theme, CB_SETCURSEL, (WPARAM)THEME_PREF_SYSTEM, 0);
                         InvalidateRect(data->hwnd_combo_theme, NULL, TRUE);
+                    }
+                    data->auto_update_mode_val = AUTO_UPDATE_ASK;
+                    if (data->hwnd_combo_auto_update) {
+                        SendMessage(data->hwnd_combo_auto_update, CB_SETCURSEL, (WPARAM)AUTO_UPDATE_ASK, 0);
+                        InvalidateRect(data->hwnd_combo_auto_update, NULL, TRUE);
                     }
                     if (data->hwnd_edit_undo_limit) SetWindowTextA(data->hwnd_edit_undo_limit, "64");
                     InvalidateRect(hwnd, NULL, TRUE);
@@ -11874,6 +12002,9 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     }
 
                     undo_set_history_limit(lim);
+                    int sel_upd = (int)SendMessage(data->hwnd_combo_auto_update, CB_GETCURSEL, 0, 0);
+                    if (sel_upd < 0 || sel_upd > 2) sel_upd = (int)AUTO_UPDATE_ASK;
+                    g_auto_update_mode = (AutoUpdateMode)sel_upd;
                     invalidate_hud_cache();
                     save_zuma_config();
 
@@ -11905,7 +12036,7 @@ void show_settings_dialog(HWND parent_hwnd) {
     if (!s_settings_class_registered) {
         WNDCLASSA wc;
         memset(&wc, 0, sizeof(wc));
-        wc.style         = CS_DROPSHADOW | CS_DBLCLKS;
+        wc.style         = CS_DBLCLKS;
         wc.lpfnWndProc   = SettingsModalWndProc;
         wc.hInstance     = hinst;
         wc.lpszClassName = "ZuPatherSettingsModal";
@@ -11914,7 +12045,7 @@ void show_settings_dialog(HWND parent_hwnd) {
         s_settings_class_registered = true;
     }
 
-    RECT rc_dlg = { 0, 0, 540, 479 };
+    RECT rc_dlg = { 0, 0, 528, 532 };
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
     int dlg_w = rc_dlg.right - rc_dlg.left;
     int dlg_h = rc_dlg.bottom - rc_dlg.top;
@@ -11936,6 +12067,7 @@ void show_settings_dialog(HWND parent_hwnd) {
     data.chk_smooth_scroll = g_perf_smooth_scroll;
     data.undo_limit_val = g_undo_limit;
     data.theme_pref_val = g_theme_preference;
+    data.auto_update_mode_val = g_auto_update_mode;
     data.show_grid = g_show_grid;
     data.use_zuma_assets = g_use_zuma_assets;
     data.is_done = false;
@@ -11974,6 +12106,1043 @@ void show_settings_dialog(HWND parent_hwnd) {
         if (data.is_done) break;
         if (msg.message == WM_KEYDOWN) {
             if (msg.wParam == VK_ESCAPE) {
+                data.is_done = true;
+                DestroyWindow(hwnd_dlg);
+                break;
+            }
+        }
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+
+    g_active_modal_dlg = prev_modal;
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        if (parent_was_enabled) {
+            EnableWindow(parent_hwnd, TRUE);
+        }
+        SetForegroundWindow(parent_hwnd);
+        SetFocus(parent_hwnd);
+    }
+}
+
+
+
+/* ========================================================================= */
+/* ZuPather Auto-Updater & About Dialog System                               */
+/* ========================================================================= */
+
+static void parse_version_numbers(const char *ver_str, int *major, int *minor, int *patch, int *build) {
+    *major = 0; *minor = 0; *patch = 0; *build = 0;
+    if (!ver_str) return;
+    while (*ver_str && (*ver_str == 'v' || *ver_str == 'V' || *ver_str == ' ' || *ver_str == '\t')) {
+        ver_str++;
+    }
+    int nums[4] = {0, 0, 0, 0};
+    int idx = 0;
+    while (*ver_str && idx < 4) {
+        if (*ver_str >= '0' && *ver_str <= '9') {
+            nums[idx] = nums[idx] * 10 + (*ver_str - '0');
+        } else if (*ver_str == '.' || *ver_str == '-') {
+            idx++;
+        } else {
+            break;
+        }
+        ver_str++;
+    }
+    *major = nums[0];
+    *minor = nums[1];
+    *patch = nums[2];
+    *build = nums[3];
+}
+
+static int compare_semver_tags(const char *local_ver, const char *remote_ver) {
+    int l_maj, l_min, l_pat, l_bld;
+    int r_maj, r_min, r_pat, r_bld;
+    parse_version_numbers(local_ver, &l_maj, &l_min, &l_pat, &l_bld);
+    parse_version_numbers(remote_ver, &r_maj, &r_min, &r_pat, &r_bld);
+
+    if (r_maj != l_maj) return (r_maj > l_maj) ? 1 : -1;
+    if (r_min != l_min) return (r_min > l_min) ? 1 : -1;
+    if (r_pat != l_pat) return (r_pat > l_pat) ? 1 : -1;
+    if (r_bld != l_bld) return (r_bld > l_bld) ? 1 : -1;
+    return 0;
+}
+
+static bool extract_json_value(const char *json, const char *key, char *out, size_t out_sz, bool unescape_newlines) {
+    if (!json || !key || !out || out_sz == 0) return false;
+    out[0] = '\0';
+    char needle[128];
+    snprintf(needle, sizeof(needle), "\"%s\"", key);
+    const char *p = strstr(json, needle);
+    if (!p) return false;
+    p += strlen(needle);
+    while (*p && (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n' || *p == ':')) p++;
+    if (*p != '\"') return false;
+    p++; /* Skip opening quote */
+
+    size_t out_idx = 0;
+    while (*p && *p != '\"' && out_idx + 1 < out_sz) {
+        if (*p == '\\') {
+            p++;
+            if (*p == 'n') {
+                if (unescape_newlines) out[out_idx++] = '\n';
+                else { out[out_idx++] = '\\'; if (out_idx + 1 < out_sz) out[out_idx++] = 'n'; }
+            } else if (*p == 'r') {
+                if (unescape_newlines) out[out_idx++] = '\r';
+            } else if (*p == 't') {
+                out[out_idx++] = '\t';
+            } else if (*p == '\"') {
+                out[out_idx++] = '\"';
+            } else if (*p == '\\') {
+                out[out_idx++] = '\\';
+            } else if (*p) {
+                out[out_idx++] = *p;
+            }
+        } else {
+            out[out_idx] = *p;
+        }
+        if (*p) p++;
+    }
+    out[out_idx] = '\0';
+    return (out_idx > 0);
+}
+
+typedef struct {
+    HWND parent_hwnd;
+    bool is_manual;
+    bool network_ok;
+    bool has_release;
+    bool update_available;
+    char latest_tag[64];
+    char release_title[128];
+    char release_notes[2048];
+    char html_url[512];
+    char download_url[512];
+    char asset_name[128];
+} UpdateCheckResult;
+
+#if defined(_WIN32) && !defined(__APPLE__)
+static uint16_t zp_zip_read_u16(const uint8_t *p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static uint32_t zp_zip_read_u32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static bool zip_extract_file(const char *zip_path, const char *target_filename, const char *out_file_path) {
+#if defined(HAVE_ZLIB)
+    FILE *fp = fopen(zip_path, "rb");
+    if (!fp) return false;
+
+    if (fseek(fp, 0, SEEK_END) != 0) { fclose(fp); return false; }
+    long file_size = ftell(fp);
+    if (file_size < 22) { fclose(fp); return false; }
+
+    long search_len = (file_size < 65557) ? file_size : 65557;
+    long search_start = file_size - search_len;
+    if (fseek(fp, search_start, SEEK_SET) != 0) { fclose(fp); return false; }
+
+    uint8_t *search_buf = (uint8_t*)malloc(search_len);
+    if (!search_buf) { fclose(fp); return false; }
+    if (fread(search_buf, 1, search_len, fp) != (size_t)search_len) {
+        free(search_buf); fclose(fp); return false;
+    }
+
+    long eocd_pos = -1;
+    for (long i = search_len - 22; i >= 0; i--) {
+        if (search_buf[i] == 0x50 && search_buf[i+1] == 0x4B &&
+            search_buf[i+2] == 0x05 && search_buf[i+3] == 0x06) {
+            eocd_pos = search_start + i;
+            break;
+        }
+    }
+    if (eocd_pos < 0) {
+        free(search_buf); fclose(fp); return false;
+    }
+
+    uint8_t eocd_hdr[22];
+    if (fseek(fp, eocd_pos, SEEK_SET) != 0 || fread(eocd_hdr, 1, 22, fp) != 22) {
+        free(search_buf); fclose(fp); return false;
+    }
+    free(search_buf);
+
+    uint16_t num_entries = zp_zip_read_u16(eocd_hdr + 10);
+    uint32_t cd_size = zp_zip_read_u32(eocd_hdr + 12);
+    uint32_t cd_offset = zp_zip_read_u32(eocd_hdr + 16);
+
+    if (cd_offset + cd_size > (uint32_t)file_size) { fclose(fp); return false; }
+
+    uint8_t *cd_buf = (uint8_t*)malloc(cd_size);
+    if (!cd_buf) { fclose(fp); return false; }
+    if (fseek(fp, cd_offset, SEEK_SET) != 0 || fread(cd_buf, 1, cd_size, fp) != cd_size) {
+        free(cd_buf); fclose(fp); return false;
+    }
+
+    uint32_t offset = 0;
+    bool found = false;
+    uint16_t method = 0;
+    uint32_t crc = 0;
+    uint32_t comp_size = 0;
+    uint32_t uncomp_size = 0;
+    uint32_t local_header_offset = 0;
+
+    for (uint16_t e = 0; e < num_entries && offset + 46 <= cd_size; e++) {
+        if (zp_zip_read_u32(cd_buf + offset) != 0x02014B50) break;
+        method = zp_zip_read_u16(cd_buf + offset + 10);
+        crc = zp_zip_read_u32(cd_buf + offset + 16);
+        comp_size = zp_zip_read_u32(cd_buf + offset + 20);
+        uncomp_size = zp_zip_read_u32(cd_buf + offset + 24);
+        uint16_t fn_len = zp_zip_read_u16(cd_buf + offset + 28);
+        uint16_t extra_len = zp_zip_read_u16(cd_buf + offset + 30);
+        uint16_t comment_len = zp_zip_read_u16(cd_buf + offset + 32);
+        local_header_offset = zp_zip_read_u32(cd_buf + offset + 42);
+
+        if (offset + 46 + fn_len > cd_size) break;
+
+        char entry_name[512] = {0};
+        size_t cpy_len = (fn_len < sizeof(entry_name) - 1) ? fn_len : sizeof(entry_name) - 1;
+        memcpy(entry_name, cd_buf + offset + 46, cpy_len);
+        entry_name[cpy_len] = '\0';
+
+        const char *base = strrchr(entry_name, '/');
+        if (!base) base = strrchr(entry_name, '\\');
+        base = base ? base + 1 : entry_name;
+
+        if (_stricmp(base, target_filename) == 0) {
+            found = true;
+            break;
+        }
+
+        offset += 46 + fn_len + extra_len + comment_len;
+    }
+    free(cd_buf);
+
+    if (!found) { fclose(fp); return false; }
+
+    if (fseek(fp, local_header_offset, SEEK_SET) != 0) { fclose(fp); return false; }
+    uint8_t loc_hdr[30];
+    if (fread(loc_hdr, 1, 30, fp) != 30 || zp_zip_read_u32(loc_hdr) != 0x04034B50) {
+        fclose(fp); return false;
+    }
+    uint16_t loc_fn_len = zp_zip_read_u16(loc_hdr + 26);
+    uint16_t loc_extra_len = zp_zip_read_u16(loc_hdr + 28);
+    long data_offset = local_header_offset + 30 + loc_fn_len + loc_extra_len;
+
+    if (fseek(fp, data_offset, SEEK_SET) != 0) { fclose(fp); return false; }
+
+    uint8_t *comp_buf = (uint8_t*)malloc(comp_size ? comp_size : 1);
+    if (!comp_buf) { fclose(fp); return false; }
+    if (fread(comp_buf, 1, comp_size, fp) != comp_size) {
+        free(comp_buf); fclose(fp); return false;
+    }
+    fclose(fp);
+
+    uint8_t *uncomp_buf = (uint8_t*)malloc(uncomp_size ? uncomp_size : 1);
+    if (!uncomp_buf) { free(comp_buf); return false; }
+
+    if (method == 0) {
+        if (comp_size != uncomp_size) {
+            free(comp_buf); free(uncomp_buf); return false;
+        }
+        memcpy(uncomp_buf, comp_buf, uncomp_size);
+    } else if (method == 8) {
+        z_stream strm;
+        memset(&strm, 0, sizeof(strm));
+        strm.next_in = (Bytef*)comp_buf;
+        strm.avail_in = comp_size;
+        strm.next_out = (Bytef*)uncomp_buf;
+        strm.avail_out = uncomp_size;
+
+        if (inflateInit2(&strm, -15) != Z_OK) {
+            free(comp_buf); free(uncomp_buf); return false;
+        }
+        int ret = inflate(&strm, Z_FINISH);
+        inflateEnd(&strm);
+        if (ret != Z_STREAM_END && ret != Z_OK) {
+            free(comp_buf); free(uncomp_buf); return false;
+        }
+    } else {
+        free(comp_buf); free(uncomp_buf); return false;
+    }
+    free(comp_buf);
+
+    uint32_t calc_crc = crc32(0L, (const Bytef*)uncomp_buf, uncomp_size);
+    if (calc_crc != crc) {
+        free(uncomp_buf); return false;
+    }
+
+    FILE *fout = fopen(out_file_path, "wb");
+    if (!fout) { free(uncomp_buf); return false; }
+    size_t written = fwrite(uncomp_buf, 1, uncomp_size, fout);
+    fclose(fout);
+    free(uncomp_buf);
+
+    return (written == uncomp_size);
+#else
+    (void)zip_path;
+    (void)target_filename;
+    (void)out_file_path;
+    return false;
+#endif
+}
+#endif
+
+static void select_best_release_asset(const char *json_buf, char *out_url, size_t url_sz, char *out_name, size_t name_sz) {
+    if (out_url && url_sz > 0) out_url[0] = '\0';
+    if (out_name && name_sz > 0) out_name[0] = '\0';
+    if (!json_buf) return;
+
+    const char *assets_ptr = strstr(json_buf, "\"assets\"");
+    if (!assets_ptr) return;
+
+    const char *p = assets_ptr;
+    const char *assets_end = strchr(p, ']');
+    if (!assets_end) assets_end = p + strlen(p);
+
+    int best_score = -1;
+    char best_url[512] = {0};
+    char best_name[128] = {0};
+
+    const char *needle = "\"browser_download_url\"";
+    size_t needle_len = strlen(needle);
+
+    while (p < assets_end) {
+        const char *found_key = strstr(p, needle);
+        if (!found_key || found_key >= assets_end) break;
+
+        const char *val_ptr = found_key + needle_len;
+        while (val_ptr < assets_end && (*val_ptr == ' ' || *val_ptr == '\t' || *val_ptr == '\r' || *val_ptr == '\n' || *val_ptr == ':')) {
+            val_ptr++;
+        }
+
+        if (val_ptr < assets_end && *val_ptr == '\"') {
+            val_ptr++; /* skip opening quote */
+            char cand_url[512] = {0};
+            size_t idx = 0;
+            while (val_ptr < assets_end && *val_ptr != '\"' && idx + 1 < sizeof(cand_url)) {
+                if (*val_ptr == '\\' && val_ptr + 1 < assets_end) {
+                    val_ptr++;
+                }
+                cand_url[idx++] = *val_ptr++;
+            }
+            cand_url[idx] = '\0';
+
+            if (cand_url[0]) {
+                const char *slash = strrchr(cand_url, '/');
+                const char *file_name = slash ? slash + 1 : cand_url;
+
+                char lower_name[128] = {0};
+                for (size_t i = 0; i < sizeof(lower_name) - 1 && file_name[i]; i++) {
+                    lower_name[i] = (char)tolower((unsigned char)file_name[i]);
+                }
+
+                int score = 0;
+#if defined(__APPLE__)
+                /* macOS platform asset matching */
+                if (strstr(lower_name, "macos") || strstr(lower_name, "mac-") || strstr(lower_name, "darwin")) score += 100;
+                if (strstr(lower_name, ".zip") || strstr(lower_name, ".dmg")) score += 50;
+                if (strstr(lower_name, "windows") || strstr(lower_name, "win32") || strstr(lower_name, "win64") || strstr(lower_name, ".exe")) score -= 200;
+#else
+                /* Windows platform asset matching */
+                if (strstr(lower_name, "windows") || strstr(lower_name, "win64") || strstr(lower_name, "win32")) score += 100;
+                if (strstr(lower_name, ".zip")) score += 50;
+                if (strstr(lower_name, ".exe")) score += 60;
+                if (strstr(lower_name, "macos") || strstr(lower_name, "mac-") || strstr(lower_name, "darwin") || strstr(lower_name, "linux")) score -= 200;
+#endif
+                if (score > best_score) {
+                    best_score = score;
+                    strncpy(best_url, cand_url, sizeof(best_url) - 1);
+                    strncpy(best_name, file_name, sizeof(best_name) - 1);
+                }
+            }
+        }
+        p = found_key + needle_len;
+    }
+
+    if (best_score >= 0 && out_url && out_name) {
+        strncpy(out_url, best_url, url_sz - 1);
+        strncpy(out_name, best_name, name_sz - 1);
+    }
+}
+
+static void download_and_apply_update(HWND parent_hwnd, const char *download_url, const char *asset_name, const char *html_url) {
+    if (!download_url || !download_url[0]) {
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        return;
+    }
+
+#if defined(__APPLE__)
+    ShellExecuteA(parent_hwnd, "open",
+                  (download_url && download_url[0]) ? download_url :
+                  ((html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL),
+                  NULL, NULL, SW_SHOWNORMAL);
+    return;
+#else
+    char exe_path[MAX_PATH] = {0};
+    GetModuleFileNameA(NULL, exe_path, sizeof(exe_path));
+    char exe_dir[MAX_PATH] = {0};
+    strncpy(exe_dir, exe_path, sizeof(exe_dir) - 1);
+    char *last_slash = strrchr(exe_dir, '\\');
+    if (!last_slash) last_slash = strrchr(exe_dir, '/');
+    if (last_slash) *last_slash = '\0';
+
+    bool is_zip = (asset_name && (strstr(asset_name, ".zip") || strstr(asset_name, ".ZIP")));
+    char zip_path[MAX_PATH] = {0};
+    char new_path[MAX_PATH] = {0};
+    char old_path[MAX_PATH] = {0};
+
+    snprintf(zip_path, sizeof(zip_path), "%s\\ZuPather_update.zip", exe_dir);
+    snprintf(new_path, sizeof(new_path), "%s\\ZuPather_new.exe", exe_dir);
+    snprintf(old_path, sizeof(old_path), "%s.old", exe_path);
+
+    const char *target_dl_path = is_zip ? zip_path : new_path;
+    DeleteFileA(target_dl_path);
+
+    HCURSOR hPrevCursor = SetCursor(LoadCursorA(NULL, IDC_WAIT));
+
+    HINTERNET hInternet = InternetOpenA("ZuPather-Updater/0.4", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    if (!hInternet) {
+        SetCursor(hPrevCursor);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        return;
+    }
+
+    DWORD timeout_ms = 15000;
+    InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
+    InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
+
+    HINTERNET hUrl = InternetOpenUrlA(hInternet, download_url, NULL, 0,
+                                      INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE, 0);
+    if (!hUrl) {
+        InternetCloseHandle(hInternet);
+        SetCursor(hPrevCursor);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        return;
+    }
+
+    DWORD status_code = 0;
+    DWORD status_len = sizeof(status_code);
+    if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
+        if (status_code != 200) {
+            InternetCloseHandle(hUrl);
+            InternetCloseHandle(hInternet);
+            SetCursor(hPrevCursor);
+            ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+            return;
+        }
+    }
+
+    FILE *fp = fopen(target_dl_path, "wb");
+    if (!fp) {
+        InternetCloseHandle(hUrl);
+        InternetCloseHandle(hInternet);
+        SetCursor(hPrevCursor);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        return;
+    }
+
+    char chunk[16384];
+    DWORD bytes_read = 0;
+    bool download_ok = true;
+    while (InternetReadFile(hUrl, chunk, sizeof(chunk), &bytes_read) && bytes_read > 0) {
+        if (fwrite(chunk, 1, bytes_read, fp) != bytes_read) {
+            download_ok = false;
+            break;
+        }
+    }
+
+    fclose(fp);
+    InternetCloseHandle(hUrl);
+    InternetCloseHandle(hInternet);
+    SetCursor(hPrevCursor);
+
+    if (!download_ok) {
+        DeleteFileA(target_dl_path);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        return;
+    }
+
+    /* Extract binary from ZIP archive in pure C via zlib */
+    if (is_zip) {
+        DeleteFileA(new_path);
+        bool extracted = zip_extract_file(zip_path, "ZuPather.exe", new_path);
+        DeleteFileA(zip_path);
+        if (!extracted) {
+            DeleteFileA(new_path);
+            show_themed_notice_dialog(parent_hwnd, "Update Extraction Failed", "Archive Corrupted",
+                                      "Could not extract ZuPather.exe from the downloaded archive.\nOpening the release page in your browser...", 480, 0);
+            ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+            return;
+        }
+    }
+
+    /* Verify PE signature & size (> 200 KB, 'M', 'Z') */
+    FILE *fnew = fopen(new_path, "rb");
+    if (!fnew) {
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        return;
+    }
+    fseek(fnew, 0, SEEK_END);
+    long new_size = ftell(fnew);
+    fseek(fnew, 0, SEEK_SET);
+    uint8_t magic[2] = {0};
+    size_t n_read = fread(magic, 1, 2, fnew);
+    fclose(fnew);
+
+    if (n_read != 2 || new_size < 200000 || magic[0] != 'M' || magic[1] != 'Z') {
+        DeleteFileA(new_path);
+        show_themed_notice_dialog(parent_hwnd, "Update Verification Failed", "Invalid Binary",
+                                  "The downloaded binary appears to be corrupted or invalid.\nOpening release page...", 480, 0);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        return;
+    }
+
+    /* Atomic In-Process Swap (NTFS Rename of Running Executable) */
+    DeleteFileA(old_path);
+    if (!MoveFileExA(exe_path, old_path, MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileA(new_path);
+        show_themed_notice_dialog(parent_hwnd, "Update Failed", "Access Denied",
+                                  "Could not rename current executable. Please check folder permissions.", 480, 0);
+        return;
+    }
+
+    if (!MoveFileExA(new_path, exe_path, MOVEFILE_REPLACE_EXISTING)) {
+        /* Immediate Rollback */
+        MoveFileExA(old_path, exe_path, MOVEFILE_REPLACE_EXISTING);
+        DeleteFileA(new_path);
+        show_themed_notice_dialog(parent_hwnd, "Update Failed", "Rollback Successful",
+                                  "Could not place new executable. The original version was restored safely.", 480, 0);
+        return;
+    }
+
+    /* Launch newly installed binary and exit cleanly */
+    STARTUPINFOA si = { sizeof(si) };
+    PROCESS_INFORMATION pi = {0};
+    if (CreateProcessA(exe_path, NULL, NULL, NULL, FALSE, 0, NULL, exe_dir, &si, &pi)) {
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        ExitProcess(0);
+    } else {
+        /* Rollback if spawn failed */
+        MoveFileExA(old_path, exe_path, MOVEFILE_REPLACE_EXISTING);
+        show_themed_notice_dialog(parent_hwnd, "Launch Failed", "Rollback Successful",
+                                  "Failed to start the new version of ZuPather. Restored original version.", 480, 0);
+    }
+#endif
+}
+
+static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
+    UpdateCheckResult *res = (UpdateCheckResult*)lpParam;
+    if (!res) return 0;
+
+#if defined(__APPLE__)
+    if (!res->is_manual) {
+        usleep(1200 * 1000);
+    }
+    char *json_buf = (char*)malloc(65536);
+    if (!json_buf) {
+        res->network_ok = false;
+        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+        return 0;
+    }
+    const char *cmd = "curl -sL -m 8 -A 'ZuPather-Updater/0.4' -H 'Accept: application/vnd.github.v3+json' '" ZUPATHER_GITHUB_API_URL "'";
+    FILE *fp = popen(cmd, "r");
+    if (!fp) {
+        free(json_buf);
+        res->network_ok = false;
+        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+        return 0;
+    }
+    size_t total_read = 0;
+    size_t n = 0;
+    while (total_read + 1024 < 65535 && (n = fread(json_buf + total_read, 1, 1024, fp)) > 0) {
+        total_read += n;
+    }
+    json_buf[total_read] = '\0';
+    pclose(fp);
+    if (total_read == 0) {
+        free(json_buf);
+        res->network_ok = false;
+        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+        return 0;
+    }
+#else
+    if (!res->is_manual) {
+        Sleep(1200);
+    }
+
+    HINTERNET hInternet = InternetOpenA("ZuPather-Updater/0.4", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
+    if (!hInternet) {
+        res->network_ok = false;
+        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+        return 0;
+    }
+
+    DWORD timeout_ms = 8000;
+    InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
+    InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
+
+    const char *headers = "User-Agent: ZuPather-Updater/0.4\r\nAccept: application/vnd.github.v3+json\r\n";
+    HINTERNET hUrl = InternetOpenUrlA(hInternet, ZUPATHER_GITHUB_API_URL, headers, (DWORD)strlen(headers),
+                                      INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE, 0);
+    if (!hUrl) {
+        InternetCloseHandle(hInternet);
+        res->network_ok = false;
+        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+        return 0;
+    }
+
+    DWORD status_code = 0;
+    DWORD status_len = sizeof(status_code);
+    if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
+        if (status_code == 404) {
+            res->network_ok = true;
+            res->has_release = false;
+            res->update_available = false;
+            InternetCloseHandle(hUrl);
+            InternetCloseHandle(hInternet);
+            PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+            return 0;
+        } else if (status_code != 200) {
+            res->network_ok = false;
+            InternetCloseHandle(hUrl);
+            InternetCloseHandle(hInternet);
+            PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+            return 0;
+        }
+    }
+
+    char *json_buf = (char*)malloc(65536);
+    if (!json_buf) {
+        InternetCloseHandle(hUrl);
+        InternetCloseHandle(hInternet);
+        res->network_ok = false;
+        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+        return 0;
+    }
+
+    DWORD total_read = 0;
+    DWORD bytes_read = 0;
+    while (total_read + 1024 < 65535 && InternetReadFile(hUrl, json_buf + total_read, 1024, &bytes_read) && bytes_read > 0) {
+        total_read += bytes_read;
+    }
+    json_buf[total_read] = '\0';
+    InternetCloseHandle(hUrl);
+    InternetCloseHandle(hInternet);
+#endif
+
+    res->network_ok = true;
+    res->has_release = extract_json_value(json_buf, "tag_name", res->latest_tag, sizeof(res->latest_tag), false);
+    if (res->has_release) {
+        extract_json_value(json_buf, "name", res->release_title, sizeof(res->release_title), false);
+        extract_json_value(json_buf, "html_url", res->html_url, sizeof(res->html_url), false);
+        extract_json_value(json_buf, "body", res->release_notes, sizeof(res->release_notes), true);
+
+        select_best_release_asset(json_buf, res->download_url, sizeof(res->download_url), res->asset_name, sizeof(res->asset_name));
+
+        int cmp = compare_semver_tags(ZUPATHER_VERSION_STR, res->latest_tag);
+        res->update_available = (cmp > 0);
+    } else {
+        res->update_available = false;
+    }
+
+    free(json_buf);
+
+    PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+    return 0;
+}
+
+void trigger_update_check(HWND parent_hwnd, bool is_manual) {
+    UpdateCheckResult *res = (UpdateCheckResult*)calloc(1, sizeof(UpdateCheckResult));
+    if (!res) return;
+    res->parent_hwnd = parent_hwnd;
+    res->is_manual = is_manual;
+
+    HANDLE hThread = CreateThread(NULL, 0, UpdateCheckThreadProc, res, 0, NULL);
+    if (hThread) {
+        CloseHandle(hThread);
+    } else {
+        free(res);
+    }
+}
+
+void handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
+    (void)wParam;
+    UpdateCheckResult *res = (UpdateCheckResult*)lParam;
+    if (!res) return;
+
+    if (!res->network_ok) {
+        if (res->is_manual) {
+            show_themed_notice_dialog(hwnd, "Update Check Failed", "Unable to Connect to GitHub",
+                                      "Could not connect to GitHub to check for updates.\nPlease check your internet connection and try again.", 460, 0);
+        }
+    } else if (!res->has_release || !res->update_available) {
+        if (res->is_manual) {
+            char body[256];
+            snprintf(body, sizeof(body),
+                     "You are running the latest version of ZuPather (%s).\nNo newer updates are currently available.",
+                     ZUPATHER_VERSION_STR);
+            show_themed_notice_dialog(hwnd, "Check for Updates", "ZuPather is Up to Date", body, 480, 0);
+        }
+    } else {
+        /* Update available */
+        if (!res->is_manual && g_auto_update_mode == AUTO_UPDATE_SILENT) {
+            download_and_apply_update(hwnd, res->download_url, res->asset_name, res->html_url);
+        } else {
+            char clean_title[128] = {0};
+            const char *raw_title = (res->release_title[0]) ? res->release_title : res->latest_tag;
+            strncpy(clean_title, raw_title, sizeof(clean_title) - 1);
+            for (int i = 0; clean_title[i]; i++) {
+                if (clean_title[i] == '\r' || clean_title[i] == '\n') {
+                    clean_title[i] = ' ';
+                }
+            }
+            if (strlen(clean_title) > 96) {
+                clean_title[93] = '.';
+                clean_title[94] = '.';
+                clean_title[95] = '.';
+                clean_title[96] = '\0';
+            }
+
+            char prompt_text[1024];
+            snprintf(prompt_text, sizeof(prompt_text),
+                     "A new version of ZuPather is available!\n\n"
+                     "  - Current Version: %s\n"
+                     "  - Latest Version:  %s\n"
+                     "  - Release Title:   %s\n\n"
+                     "Would you like to download and install this update now?",
+                     ZUPATHER_VERSION_STR,
+                     res->latest_tag,
+                     clean_title);
+
+            bool proceed = show_themed_confirm_dialog(hwnd, "Software Update Available",
+                                                      "A New Version of ZuPather is Available",
+                                                      prompt_text, false);
+            if (proceed) {
+                download_and_apply_update(hwnd, res->download_url, res->asset_name, res->html_url);
+            }
+        }
+    }
+
+    free(res);
+}
+
+
+/* ========================================================================= */
+/* About ZuPather Modal Dialog Implementation                                */
+/* ========================================================================= */
+
+typedef struct {
+    HWND hwnd_dlg;
+    HWND hwnd_btn_check;
+    HWND hwnd_btn_kofi;
+    HWND hwnd_btn_github;
+    HWND hwnd_btn_close;
+    bool is_done;
+} AboutModalData;
+
+static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    const ThemeColors *th = get_theme();
+    AboutModalData *data = (AboutModalData*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    bool is_dark = (g_current_theme == THEME_DARK);
+
+    switch (msg) {
+        case WM_CREATE: {
+            CREATESTRUCTA *cs = (CREATESTRUCTA*)lParam;
+            data = (AboutModalData*)cs->lpCreateParams;
+            SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)data);
+            if (!data) return 0;
+            data->hwnd_dlg = hwnd;
+            HINSTANCE hinst = GetModuleHandle(NULL);
+
+            data->hwnd_btn_check = CreateWindowA(
+                "BUTTON", "Check for Updates", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
+                18, 324, 136, 30, hwnd, (HMENU)ID_ABOUT_BTN_CHECK_UPDATES, hinst, NULL
+            );
+            data->hwnd_btn_kofi = CreateWindowA(
+                "BUTTON", "Buy Me a Coffee", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
+                164, 324, 136, 30, hwnd, (HMENU)ID_ABOUT_BTN_BUY_COFFEE, hinst, NULL
+            );
+            data->hwnd_btn_github = CreateWindowA(
+                "BUTTON", "GitHub", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
+                310, 324, 91, 30, hwnd, (HMENU)ID_ABOUT_BTN_GITHUB, hinst, NULL
+            );
+            data->hwnd_btn_close = CreateWindowA(
+                "BUTTON", "Close", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
+                411, 324, 91, 30, hwnd, (HMENU)ID_ABOUT_BTN_CLOSE, hinst, NULL
+            );
+            return 0;
+        }
+
+        case WM_ERASEBKGND:
+            return 1;
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+
+            HDC mem_dc = CreateCompatibleDC(hdc);
+            HBITMAP mem_bm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+            HBITMAP old_bm = (HBITMAP)SelectObject(mem_dc, mem_bm);
+
+            /* 1. Dialog Background */
+            HBRUSH bg_br = CreateSolidBrush(th->bar_bg);
+            FillRect(mem_dc, &rc, bg_br);
+            DeleteObject(bg_br);
+
+            SetBkMode(mem_dc, TRANSPARENT);
+
+            /* 2. Application Icon (48x48 at x=18, y=18) */
+            HINSTANCE hinst = GetModuleHandle(NULL);
+            HICON hAppIcon = (HICON)LoadImageA(hinst, MAKEINTRESOURCEA(1), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
+            if (!hAppIcon) hAppIcon = LoadIconA(hinst, MAKEINTRESOURCEA(1));
+            if (hAppIcon) {
+                DrawIconEx(mem_dc, 18, 18, hAppIcon, 48, 48, 0, NULL, DI_NORMAL);
+                DestroyIcon(hAppIcon);
+            }
+
+            /* 3. Header Identity beside Icon */
+            RECT rc_title = { 78, 16, rc.right - 18, 38 };
+            SetTextColor(mem_dc, th->text_accent_blue);
+            SelectObject(mem_dc, g_font_title_bold);
+            DrawTextA(mem_dc, "ZuPather", -1, &rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            RECT rc_sub = { 78, 38, rc.right - 18, 56 };
+            SetTextColor(mem_dc, th->text_primary);
+            SelectObject(mem_dc, g_font_primary_bold);
+            DrawTextA(mem_dc, "Zuma Deluxe Path & Level Progression Editor", -1, &rc_sub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            RECT rc_ver = { 78, 56, rc.right - 18, 74 };
+            SetTextColor(mem_dc, th->text_accent_green);
+            SelectObject(mem_dc, g_font_mono_bold);
+#if defined(__APPLE__) && defined(__aarch64__)
+#define ZUPATHER_ARCH_LABEL " (macOS ARM64)"
+#elif defined(__APPLE__)
+#define ZUPATHER_ARCH_LABEL " (macOS x86_64)"
+#elif defined(_WIN64)
+#define ZUPATHER_ARCH_LABEL " (64-bit x64)"
+#else
+#define ZUPATHER_ARCH_LABEL " (32-bit x86)"
+#endif
+            DrawTextA(mem_dc, "Version " ZUPATHER_VERSION_STR ZUPATHER_ARCH_LABEL, -1, &rc_ver, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+#undef ZUPATHER_ARCH_LABEL
+
+            /* 4. Concise 2-Line Summary (x=18..502, y=88..122) */
+            RECT rc_desc = { 18, 88, rc.right - 18, 122 };
+            SetTextColor(mem_dc, th->text_secondary);
+            SelectObject(mem_dc, g_font_primary_regular);
+            DrawTextA(mem_dc,
+                "A modding utility for authoring custom Bezier ball tracks (.dat), curve "
+                "spans, stage overlays, and levels.xml progressions for Zuma Deluxe.",
+                -1, &rc_desc, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
+
+            /* 5. Software Information Card (x=18..502, y=134..310, w=484, h=176) */
+            int card_x = 18;
+            int card_y = 134;
+            int card_w = rc.right - 36;
+            int card_h = 176;
+
+            draw_settings_card(mem_dc, card_x, card_y, card_w, card_h, "SOFTWARE INFORMATION", th, is_dark);
+
+            static const struct {
+                const char *label;
+                const char *val;
+            } s_info_rows[7] = {
+                { "Author / Creator:",  "Rizky Bayuu (@rizkybayuu)" },
+                { "Target Game:",       "PopCap Zuma Deluxe (1.0 / 1.1.0.0)" },
+                { "Curve & Vector:",    "Zuma .dat, SVG, AI, EPS, PSD, PDF, Affinity (.af)" },
+                { "Image Formats:",     "PNG, JPG, WebP, GIF, BMP, TIFF, ICO, PopCap .img" },
+                { "Video & Config:",    "MP4, MKV, WebM, AVI, MOV, WMV, levels.xml" },
+                { "Software License:",  "MIT License (Free & Open Source Software)" },
+                { "Copyright:",         "Copyright (c) 2026 Rizky Bayuu. All rights reserved." }
+            };
+
+            int row_y = card_y + 36;
+            for (int i = 0; i < 7; ++i) {
+                RECT rc_lbl = { card_x + 12, row_y, card_x + 124, row_y + 18 };
+                SetTextColor(mem_dc, th->text_secondary);
+                SelectObject(mem_dc, g_font_primary_bold);
+                DrawTextA(mem_dc, s_info_rows[i].label, -1, &rc_lbl, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+                RECT rc_val = { card_x + 128, row_y, card_x + card_w - 12, row_y + 18 };
+                SetTextColor(mem_dc, th->text_primary);
+                SelectObject(mem_dc, g_font_primary_regular);
+                DrawTextA(mem_dc, s_info_rows[i].val, -1, &rc_val, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+                row_y += 19;
+            }
+
+            BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bm);
+            DeleteObject(mem_bm);
+            DeleteDC(mem_dc);
+
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        case WM_DRAWITEM: {
+            LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
+            if (dis->CtlType == ODT_BUTTON) {
+                bool is_pressed = (dis->itemState & ODS_SELECTED) != 0;
+                int cid = dis->CtlID;
+
+                COLORREF bg_col;
+                COLORREF text_col;
+                COLORREF border_col;
+                HFONT font_to_use = g_font_primary_bold;
+
+                if (cid == ID_ABOUT_BTN_BUY_COFFEE) {
+                    /* Amber / Warm golden highlight */
+                    bg_col = is_pressed ? RGB(210, 130, 10) : RGB(235, 155, 15);
+                    text_col = RGB(255, 255, 255);
+                    border_col = RGB(200, 120, 10);
+                } else if (cid == ID_ABOUT_BTN_CHECK_UPDATES) {
+                    /* Blue accent button */
+                    bg_col = is_pressed ? RGB(20, 85, 160) : th->text_accent_blue;
+                    text_col = RGB(255, 255, 255);
+                    border_col = th->text_accent_blue;
+                } else if (cid == ID_ABOUT_BTN_GITHUB) {
+                    /* Standard framed button */
+                    bg_col = is_pressed ? th->btn_bg_pressed : th->btn_bg;
+                    text_col = th->btn_text;
+                    border_col = th->btn_border;
+                } else {
+                    /* Close button */
+                    bg_col = is_pressed ? th->btn_bg_pressed : th->btn_bg;
+                    text_col = th->btn_text;
+                    border_col = th->btn_border;
+                    font_to_use = g_font_primary_regular;
+                }
+
+                HBRUSH bg_brush = CreateSolidBrush(bg_col);
+                FillRect(dis->hDC, &dis->rcItem, bg_brush);
+                DeleteObject(bg_brush);
+
+                HPEN pen = CreatePen(PS_SOLID, 1, border_col);
+                HPEN old_pen = (HPEN)SelectObject(dis->hDC, pen);
+                SelectObject(dis->hDC, GetStockObject(NULL_BRUSH));
+                Rectangle(dis->hDC, dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom);
+                SelectObject(dis->hDC, old_pen);
+                DeleteObject(pen);
+
+                char text[64] = {0};
+                GetWindowTextA(dis->hwndItem, text, sizeof(text));
+
+                SetBkMode(dis->hDC, TRANSPARENT);
+                SetTextColor(dis->hDC, text_col);
+                SelectObject(dis->hDC, font_to_use ? font_to_use : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+
+                RECT rc_t = dis->rcItem;
+                if (is_pressed) { rc_t.left += 1; rc_t.top += 1; }
+                DrawTextA(dis->hDC, text, -1, &rc_t, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+                return TRUE;
+            }
+            break;
+        }
+
+        case WM_COMMAND: {
+            int cmd = LOWORD(wParam);
+            if (cmd == ID_ABOUT_BTN_CHECK_UPDATES) {
+                trigger_update_check(hwnd, true);
+                return 0;
+            } else if (cmd == ID_ABOUT_BTN_BUY_COFFEE) {
+                ShellExecuteA(hwnd, "open", ZUPATHER_KOFI_URL, NULL, NULL, SW_SHOWNORMAL);
+                return 0;
+            } else if (cmd == ID_ABOUT_BTN_GITHUB) {
+                ShellExecuteA(hwnd, "open", ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+                return 0;
+            } else if (cmd == ID_ABOUT_BTN_CLOSE || cmd == IDCANCEL || cmd == IDOK) {
+                if (data) data->is_done = true;
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
+        }
+
+        case WM_CLOSE: {
+            if (data) data->is_done = true;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+void show_about_dialog(HWND parent_hwnd) {
+    HINSTANCE hinst = GetModuleHandle(NULL);
+    static bool s_about_class_registered = false;
+    if (!s_about_class_registered) {
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.style         = CS_DBLCLKS;
+        wc.lpfnWndProc   = AboutModalWndProc;
+        wc.hInstance     = hinst;
+        wc.lpszClassName = "ZuPatherAboutModal";
+        wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
+        RegisterClassA(&wc);
+        s_about_class_registered = true;
+    }
+
+    int dlg_w = 520;
+    int dlg_h = 372;
+
+    RECT rc_dlg = { 0, 0, dlg_w, dlg_h };
+    AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
+    int final_w = rc_dlg.right - rc_dlg.left;
+    int final_h = rc_dlg.bottom - rc_dlg.top;
+
+    RECT rc_parent = {0};
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        GetWindowRect(parent_hwnd, &rc_parent);
+    } else {
+        GetWindowRect(GetDesktopWindow(), &rc_parent);
+    }
+
+    int cx = rc_parent.left + ((rc_parent.right - rc_parent.left) - final_w) / 2;
+    int cy = rc_parent.top + ((rc_parent.bottom - rc_parent.top) - final_h) / 2;
+
+    AboutModalData data;
+    memset(&data, 0, sizeof(data));
+    data.is_done = false;
+
+    HWND prev_modal = g_active_modal_dlg;
+    BOOL parent_was_enabled = TRUE;
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        parent_was_enabled = IsWindowEnabled(parent_hwnd);
+        if (parent_was_enabled) {
+            EnableWindow(parent_hwnd, FALSE);
+        }
+    }
+
+    HWND hwnd_dlg = CreateWindowExA(
+        WS_EX_DLGMODALFRAME,
+        "ZuPatherAboutModal",
+        "About ZuPather",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        cx, cy, final_w, final_h,
+        parent_hwnd, NULL, hinst, &data
+    );
+
+    if (!hwnd_dlg) {
+        if (parent_hwnd && IsWindow(parent_hwnd) && parent_was_enabled) {
+            EnableWindow(parent_hwnd, TRUE);
+        }
+        return;
+    }
+
+    update_window_theme_attributes(hwnd_dlg, g_current_theme == THEME_DARK);
+    g_active_modal_dlg = hwnd_dlg;
+    SetFocus(hwnd_dlg);
+
+    MSG msg;
+    while (!data.is_done && IsWindow(hwnd_dlg) && GetMessageA(&msg, NULL, 0, 0)) {
+        if (data.is_done) break;
+        if (msg.message == WM_KEYDOWN) {
+            if (msg.wParam == VK_ESCAPE || msg.wParam == VK_RETURN) {
                 data.is_done = true;
                 DestroyWindow(hwnd_dlg);
                 break;

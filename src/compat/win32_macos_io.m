@@ -145,6 +145,7 @@ HRSRC FindResourceA(HMODULE hModule, LPCSTR lpName, LPCSTR lpType) {
     if (resPath) {
         const char *filename = NULL;
         switch (id) {
+            case 1:   filename = "ZUpather.ico"; break;
             case 101: filename = "ZuSPLASHscreen.jpg"; break;
             case 102: filename = "github.svg"; break;
             case 103: filename = "AtkinsonHyperlegible-Regular.ttf"; break;
@@ -166,6 +167,10 @@ HRSRC FindResourceA(HMODULE hModule, LPCSTR lpName, LPCSTR lpType) {
             case 119: filename = "baBallBlack.png"; break;
             case 120: filename = "baBallCream.png"; break;
             default: break;
+        }
+
+        if (!filename && ((uintptr_t)lpName > 0xFFFF)) {
+            filename = lpName;
         }
 
         if (filename) {

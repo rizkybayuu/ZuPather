@@ -11,9 +11,64 @@ static void blit_hud_surface(HDC dst_dc, int x, int y, int w, int h, HDC src_dc,
     }
 }
 
+typedef struct {
+    HDC dc;
+    HBITMAP bm;
+    HBITMAP old_bm;
+    int w, h;
+    int mode_id;
+    int submode;
+    bool collapsed;
+    int scroll_y;
+    bool is_dark;
+    bool dragging_scroll;
+    bool valid;
+} HudGuideCache;
+
+static HudGuideCache s_guide_cache = {0};
+
+static bool try_blit_guide_cache(HDC mem_dc, const RECT *rc_tl, BYTE alpha_tl,
+                                 int mode_id, int submode, bool collapsed,
+                                 int scroll_y, bool is_dark, bool dragging_scroll,
+                                 HDC *out_dc) {
+    int tl_w = rc_tl->right - rc_tl->left;
+    int tl_h = rc_tl->bottom - rc_tl->top;
+    if (g_perf_hud_cache && s_guide_cache.valid && s_guide_cache.dc != NULL &&
+        s_guide_cache.w == tl_w && s_guide_cache.h == tl_h &&
+        s_guide_cache.mode_id == mode_id && s_guide_cache.submode == submode &&
+        s_guide_cache.collapsed == collapsed && s_guide_cache.scroll_y == scroll_y &&
+        s_guide_cache.is_dark == is_dark && s_guide_cache.dragging_scroll == dragging_scroll) {
+        blit_hud_surface(mem_dc, rc_tl->left, rc_tl->top, tl_w, tl_h, s_guide_cache.dc, alpha_tl);
+        return true;
+    }
+    if (!s_guide_cache.dc) {
+        s_guide_cache.dc = CreateCompatibleDC(mem_dc);
+    }
+    if (!s_guide_cache.bm || s_guide_cache.w != tl_w || s_guide_cache.h != tl_h) {
+        if (s_guide_cache.bm) {
+            SelectObject(s_guide_cache.dc, s_guide_cache.old_bm);
+            DeleteObject(s_guide_cache.bm);
+        }
+        s_guide_cache.bm = CreateCompatibleBitmap(mem_dc, tl_w, tl_h);
+        s_guide_cache.old_bm = (HBITMAP)SelectObject(s_guide_cache.dc, s_guide_cache.bm);
+        s_guide_cache.w = tl_w;
+        s_guide_cache.h = tl_h;
+    }
+    s_guide_cache.mode_id = mode_id;
+    s_guide_cache.submode = submode;
+    s_guide_cache.collapsed = collapsed;
+    s_guide_cache.scroll_y = scroll_y;
+    s_guide_cache.is_dark = is_dark;
+    s_guide_cache.dragging_scroll = dragging_scroll;
+    s_guide_cache.valid = true;
+    *out_dc = s_guide_cache.dc;
+    return false;
+}
+
 static bool s_hud_cache_dirty = true;
 void invalidate_hud_cache(void) {
     s_hud_cache_dirty = true;
+    s_guide_cache.valid = false;
 }
 
 
@@ -65,32 +120,87 @@ static const GuideRow s_draw_guide[] = {
     { "N",               "Finish track / Start new track", false }
 };
 
-static const GuideRow s_attr_guide[] = {
+static const GuideRow s_prio_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Toggle Draw / Attribute mode",  true },
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clamp)", true },
     { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
     { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
     { "F1",              "Toggle Guide panel",            true },
     { "F2",              "Toggle Curve Tools panel",      true },
 
-    /* Attribute Spans Painting & Quick Controls */
-    { "LMB Drag",        "Paint attribute span on track", false },
-    { "RMB Click",       "Toggle Unhittable (or press U)", false },
-    { "Mouse Wheel",     "Scroll canvas: Priority +/- (min 0)", false },
+    /* Priority Painting & Controls */
+    { "LMB Drag",        "Paint Priority span on track",  false },
+    { "Prio Box",        "Type exact layer value (0..10)", false },
+    { "[-] / [+] Btns",  "Step Priority value down / up", false },
+    { "Mouse Wheel",     "Scroll canvas: Priority +/-",   false },
+    { "+ / - Keys",      "Step Priority value up / down", false },
+    { "RMB Click",       "Quick reset Priority to 0",     false },
+    { "Shift + RMB",     "Remove Priority attribute at cursor", false },
     { "Ctrl + LMB",      "Switch active path under cursor", false },
-    { "Ctrl+A",          "Select all curve nodes",        false },
-    { "Ctrl+I",          "Invert selection",              false },
-    { "Ctrl+D",          "Deselect all curve nodes",      false },
-    { "Hover Track",     "Inspect Unhittable & Priority badge", false }
+    { "Hover Track",     "Inspect Priority value badge",  false }
 };
+
+static const GuideRow s_tunnel_guide[] = {
+    /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clamp)", true },
+    { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
+    { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
+    { "F1",              "Toggle Guide panel",            true },
+    { "F2",              "Toggle Curve Tools panel",      true },
+
+    /* Tunnel / Unhittable Controls */
+    { "LMB Drag",        "Paint Tunnel / Unhittable span", false },
+    { "Checkbox / U",    "Toggle Unhittable track state", false },
+    { "RMB Click",       "Quick toggle Unhittable state", false },
+    { "Shift + RMB",     "Remove Tunnel attribute at cursor", false },
+    { "Ctrl + LMB",      "Switch active path under cursor", false },
+    { "Hover Track",     "Inspect Unhittable tunnel badge", false }
+};
+
+static const GuideRow s_clamp_guide[] = {
+    /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clamp)", true },
+    { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
+    { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
+    { "F1",              "Toggle Guide panel",            true },
+    { "F2",              "Toggle Curve Tools panel",      true },
+
+    /* Clamping & Teleport Controls */
+    { "LMB Drag",        "Paint Clamp/Teleport span on track", false },
+    { "Slider Drag",     "Adjust clamp: -1 tight .. +1 teleport", false },
+    { "Dist Box",        "Type exact ball spacing (>= 0.5 px)", false },
+    { "[-1] Button",     "Instant Clump: -1.00 (0.5 px gap)", false },
+    { "[0] Button",      "Instant Normal: 0.00 (32.0 px gap)", false },
+    { "[1] Button",      "Instant Teleport: +1.00 (Infinity)", false },
+    { "Mouse Wheel",     "Scroll canvas: Clamp +/- 0.05", false },
+    { "+ / - Keys",      "Step clamp value up / down",    false },
+    { "RMB Click",       "Quick reset Clamp to Normal (0.00)", false },
+    { "Shift + RMB",     "Remove Clamp attribute at cursor", false },
+    { "Ctrl + LMB",      "Switch active path under cursor", false },
+    { "Hover Track",     "Inspect Clamp & Spacing badge", false }
+};
+
+static const GuideRow* get_active_curve_guide(int *out_count) {
+    if (g_curve_submode == CURVE_SUBMODE_DRAW) {
+        if (out_count) *out_count = (int)(sizeof(s_draw_guide) / sizeof(s_draw_guide[0]));
+        return s_draw_guide;
+    } else if (g_curve_submode == CURVE_SUBMODE_PRIORITY) {
+        if (out_count) *out_count = (int)(sizeof(s_prio_guide) / sizeof(s_prio_guide[0]));
+        return s_prio_guide;
+    } else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) {
+        if (out_count) *out_count = (int)(sizeof(s_tunnel_guide) / sizeof(s_tunnel_guide[0]));
+        return s_tunnel_guide;
+    } else {
+        if (out_count) *out_count = (int)(sizeof(s_clamp_guide) / sizeof(s_clamp_guide[0]));
+        return s_clamp_guide;
+    }
+}
 
 int get_guide_content_height(void) {
     if (g_hud_shortcuts_collapsed) return 26;
 
-    const GuideRow *cur_guide = (g_curve_submode == CURVE_SUBMODE_DRAW) ? s_draw_guide : s_attr_guide;
-    int count = (g_curve_submode == CURVE_SUBMODE_DRAW) ?
-        (int)(sizeof(s_draw_guide) / sizeof(s_draw_guide[0])) :
-        (int)(sizeof(s_attr_guide) / sizeof(s_attr_guide[0]));
+    int count = 0;
+    const GuideRow *cur_guide = get_active_curve_guide(&count);
 
     int total_h = 28; /* Header & top title bar */
     for (int i = 0; i < count; ++i) {
@@ -144,6 +254,7 @@ bool get_guide_scroll_geometry(int work_h, int *out_track_y, int *out_track_h, i
 
 int get_attr_content_height(void) {
     if (g_hud_mode_collapsed) return 26;
+    if (g_curve_submode == CURVE_SUBMODE_CLAMP) return 152;
     return 104;
 }
 
@@ -241,6 +352,9 @@ static const char *g_overlay_guide_lines[] = {
 int get_overlay_guide_content_height(void) {
     if (g_hud_overlay_guide_collapsed) return 26;
 
+    static int s_cached_overlay_guide_h = 0;
+    if (s_cached_overlay_guide_h > 0) return s_cached_overlay_guide_h;
+
     int num_lines = (int)(sizeof(g_overlay_guide_lines) / sizeof(g_overlay_guide_lines[0]));
     int text_w = 370 - 20;
 
@@ -263,6 +377,7 @@ int get_overlay_guide_content_height(void) {
     }
     ReleaseDC(NULL, screen_dc);
     total_h += 6; /* clean, compact bottom padding */
+    s_cached_overlay_guide_h = total_h;
     return total_h;
 }
 
@@ -620,6 +735,7 @@ void get_top_right_overlay_hud_rect(int client_w, int work_h, RECT *rc) {
 void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const ThemeColors *th) {
     if (!g_mode_curve || !g_has_canvas) {
         if (!g_mode_overlay && g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+        if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
         return;
     }
 
@@ -663,6 +779,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
 
     if (g_hud_mode_collapsed) {
         if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+        if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
         RECT rc_t = { 8, 0, tr_w - 52, tr_h };
@@ -718,39 +835,90 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         SetTextColor(dc_tr, th->text_accent_blue);
         DrawTextA(dc_tr, "Export Path", -1, &rc_btn_exp, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
-        /* Row 2: Segmented Switch Pill (Draw vs Attribute) */
+        /* Row 2: Segmented Switch Pill (Draw vs Priority vs Tunnel vs Clamp) */
         RECT rc_switch_box = { 8, 50 + sy, 228, 72 + sy };
-        RECT rc_sw_draw = { 8, 50 + sy, 118, 72 + sy };
-        RECT rc_sw_var  = { 118, 50 + sy, 228, 72 + sy };
-        bool is_draw = (g_curve_submode == CURVE_SUBMODE_DRAW);
+        RECT rc_sw[4] = {
+            { 8,   50 + sy, 63,  72 + sy },
+            { 63,  50 + sy, 118, 72 + sy },
+            { 118, 50 + sy, 173, 72 + sy },
+            { 173, 50 + sy, 228, 72 + sy }
+        };
+        const char *sw_labels[4] = { "Draw", "Prio", "Tunnel", "Clamp" };
 
-        HBRUSH br_sw_d = CreateSolidBrush(is_draw ? th->text_accent_blue : (is_dark ? RGB(30, 35, 46) : RGB(230, 234, 242)));
-        FillRect(dc_tr, &rc_sw_draw, br_sw_d);
-        DeleteObject(br_sw_d);
+        for (int m = 0; m < 4; ++m) {
+            bool is_active = ((int)g_curve_submode == m);
+            HBRUSH br_sw = CreateSolidBrush(is_active ? th->text_accent_blue : (is_dark ? RGB(30, 35, 46) : RGB(230, 234, 242)));
+            FillRect(dc_tr, &rc_sw[m], br_sw);
+            DeleteObject(br_sw);
 
-        HBRUSH br_sw_v = CreateSolidBrush(!is_draw ? th->text_accent_blue : (is_dark ? RGB(30, 35, 46) : RGB(230, 234, 242)));
-        FillRect(dc_tr, &rc_sw_var, br_sw_v);
-        DeleteObject(br_sw_v);
-
+            SelectObject(dc_tr, is_active ? g_font_primary_bold : g_font_primary_regular);
+            SetTextColor(dc_tr, is_active ? RGB(255, 255, 255) : th->text_secondary);
+            DrawTextA(dc_tr, sw_labels[m], -1, &rc_sw[m], DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        }
         FrameRect(dc_tr, &rc_switch_box, (HBRUSH)GetStockObject(BLACK_BRUSH));
-
-        SelectObject(dc_tr, is_draw ? g_font_primary_bold : g_font_primary_regular);
-        SetTextColor(dc_tr, is_draw ? RGB(255, 255, 255) : th->text_secondary);
-        DrawTextA(dc_tr, "Draw", -1, &rc_sw_draw, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
-
-        SelectObject(dc_tr, !is_draw ? g_font_primary_bold : g_font_primary_regular);
-        SetTextColor(dc_tr, !is_draw ? RGB(255, 255, 255) : th->text_secondary);
-        DrawTextA(dc_tr, "Attribute", -1, &rc_sw_var, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
         if (g_curve_submode == CURVE_SUBMODE_DRAW) {
             if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+            if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
             SelectObject(dc_tr, g_font_mono_regular);
             SetTextColor(dc_tr, is_dark ? RGB(160, 180, 210) : RGB(70, 90, 120));
             RECT rc_sub = { 8, 76 + sy, tr_w - 8, 98 + sy };
             DrawTextA(dc_tr, "Pen Tool: Geometry Active", -1, &rc_sub, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-        } else {
-            /* Interactive Attribute Controls for Attribute Submode */
-            /* Row 3 Left: Boolean Box (Checkbox) for Unhittable */
+        } else if (g_curve_submode == CURVE_SUBMODE_PRIORITY) {
+            /* Interactive Priority Controls */
+            if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
+            RECT rc_prio_lbl = { 10, 76 + sy, 75, 98 + sy };
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_primary);
+            DrawTextA(dc_tr, "Priority:", -1, &rc_prio_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+            RECT rc_prio_frame = { 80, 76 + sy, 136, 98 + sy };
+            HBRUSH br_prio_bg = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
+            FillRect(dc_tr, &rc_prio_frame, br_prio_bg);
+            DeleteObject(br_prio_bg);
+            FrameRect(dc_tr, &rc_prio_frame, (HBRUSH)GetStockObject(BLACK_BRUSH));
+
+            if (g_edit_prio) {
+                int prio_x = rc_tr.left + 80;
+                int prio_y = rc_tr.top + 76 + sy;
+                int prio_w = 56;
+                int prio_h = 22;
+                if (prio_y >= rc_tr.top + 23 && prio_y + prio_h <= rc_tr.bottom) {
+                    SetWindowPos(g_edit_prio, HWND_TOP, prio_x, prio_y, prio_w, prio_h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+                    if (!g_in_prio_update && GetFocus() != g_edit_prio) {
+                        char buf[16];
+                        snprintf(buf, sizeof(buf), "%u", g_var_prio_val);
+                        char cur_txt[16] = {0};
+                        GetWindowTextA(g_edit_prio, cur_txt, sizeof(cur_txt));
+                        if (strcmp(cur_txt, buf) != 0) {
+                            g_in_prio_update = true;
+                            SetWindowTextA(g_edit_prio, buf);
+                            g_in_prio_update = false;
+                        }
+                    }
+                } else {
+                    ShowWindow(g_edit_prio, SW_HIDE);
+                }
+            }
+
+            /* Quick [-] and [+] Buttons */
+            RECT rc_btn_minus = { 142, 76 + sy, 180, 98 + sy };
+            RECT rc_btn_plus  = { 186, 76 + sy, 224, 98 + sy };
+            HBRUSH br_pm = CreateSolidBrush(is_dark ? RGB(45, 52, 68) : RGB(220, 226, 235));
+            FillRect(dc_tr, &rc_btn_minus, br_pm);
+            FillRect(dc_tr, &rc_btn_plus, br_pm);
+            DeleteObject(br_pm);
+            FrameRect(dc_tr, &rc_btn_minus, (HBRUSH)GetStockObject(BLACK_BRUSH));
+            FrameRect(dc_tr, &rc_btn_plus, (HBRUSH)GetStockObject(BLACK_BRUSH));
+
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_primary);
+            DrawTextA(dc_tr, "-", -1, &rc_btn_minus, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+            DrawTextA(dc_tr, "+", -1, &rc_btn_plus, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        } else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) {
+            /* Interactive Tunnel (Unhittable) Controls */
+            if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+            if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
             bool is_unhittable = (g_var_tunnel_val == 1);
             RECT rc_box = { 10, 80 + sy, 24, 94 + sy };
             COLORREF box_bg = is_unhittable ? RGB(220, 90, 40) : (is_dark ? RGB(30, 35, 46) : RGB(255, 255, 255));
@@ -778,44 +946,121 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
                 DeleteObject(chk_pen);
             }
 
-            RECT rc_chk_lbl = { 28, 76 + sy, 110, 98 + sy };
+            RECT rc_chk_lbl = { 28, 76 + sy, tr_w - 8, 98 + sy };
             SelectObject(dc_tr, is_unhittable ? g_font_primary_bold : g_font_primary_regular);
             SetTextColor(dc_tr, is_unhittable ? RGB(255, 140, 50) : th->text_primary);
-            DrawTextA(dc_tr, "Unhittable", -1, &rc_chk_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+            DrawTextA(dc_tr, "Unhittable Track (Tunnel)", -1, &rc_chk_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        } else if (g_curve_submode == CURVE_SUBMODE_CLAMP) {
+            /* Interactive Clamping Controls */
+            if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
 
-            /* Row 3 Right: Numeric Input for Priority */
-            RECT rc_prio_lbl = { 110, 76 + sy, 168, 98 + sy };
-            SelectObject(dc_tr, g_font_primary_regular);
-            SetTextColor(dc_tr, th->text_secondary);
-            DrawTextA(dc_tr, "Priority:", -1, &rc_prio_lbl, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            /* Row 3: Horizontal Slider Track */
+            int trk_x0 = 16, trk_x1 = 220;
+            int trk_y = 84 + sy;
 
-            RECT rc_prio_frame = { 172, 76 + sy, 228, 98 + sy };
-            HBRUSH br_prio_bg = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
-            FillRect(dc_tr, &rc_prio_frame, br_prio_bg);
-            DeleteObject(br_prio_bg);
-            FrameRect(dc_tr, &rc_prio_frame, (HBRUSH)GetStockObject(BLACK_BRUSH));
+            HPEN trk_pen = CreatePen(PS_SOLID, 3, is_dark ? RGB(50, 58, 75) : RGB(200, 208, 220));
+            HPEN old_p = (HPEN)SelectObject(dc_tr, trk_pen);
+            MoveToEx(dc_tr, trk_x0, trk_y, NULL);
+            LineTo(dc_tr, trk_x1, trk_y);
+            SelectObject(dc_tr, old_p);
+            DeleteObject(trk_pen);
 
-            if (g_edit_prio) {
-                int prio_x = rc_tr.left + 172;
-                int prio_y = rc_tr.top + 76 + sy;
-                int prio_w = 56;
-                int prio_h = 22;
-                if (prio_y >= rc_tr.top + 23 && prio_y + prio_h <= rc_tr.bottom) {
-                    SetWindowPos(g_edit_prio, HWND_TOP, prio_x, prio_y, prio_w, prio_h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
-                    if (!g_in_prio_update && GetFocus() != g_edit_prio) {
-                        char buf[16];
-                        snprintf(buf, sizeof(buf), "%u", g_var_prio_val);
-                        char cur_txt[16] = {0};
-                        GetWindowTextA(g_edit_prio, cur_txt, sizeof(cur_txt));
-                        if (strcmp(cur_txt, buf) != 0) {
-                            g_in_prio_update = true;
-                            SetWindowTextA(g_edit_prio, buf);
-                            g_in_prio_update = false;
-                        }
+            /* Center Notch (0.00 Normal) */
+            int mid_x = (trk_x0 + trk_x1) / 2;
+            HPEN notch_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(100, 115, 140) : RGB(140, 150, 170));
+            old_p = (HPEN)SelectObject(dc_tr, notch_pen);
+            MoveToEx(dc_tr, mid_x, trk_y - 4, NULL);
+            LineTo(dc_tr, mid_x, trk_y + 5);
+            SelectObject(dc_tr, old_p);
+            DeleteObject(notch_pen);
+
+            /* Slider Thumb Knob */
+            float ratio = (g_var_clamp_val + 1.0f) * 0.5f;
+            if (ratio < 0.0f) ratio = 0.0f;
+            if (ratio > 1.0f) ratio = 1.0f;
+            int thumb_x = trk_x0 + (int)roundf(ratio * (float)(trk_x1 - trk_x0));
+
+            COLORREF thumb_col;
+            if (g_var_clamp_val >= 0.995f) thumb_col = RGB(255, 255, 255); /* White Portal */
+            else if (g_var_clamp_val < -0.005f) thumb_col = RGB(255, 60, 60); /* Red Clump */
+            else if (fabsf(g_var_clamp_val) < 0.005f) thumb_col = RGB(255, 215, 0); /* Yellow Normal */
+            else thumb_col = RGB(255, 255, 255); /* White Loose */
+
+            HBRUSH th_br = CreateSolidBrush(thumb_col);
+            HPEN th_pen = CreatePen(PS_SOLID, 2, RGB(20, 25, 35));
+            old_p = (HPEN)SelectObject(dc_tr, th_pen);
+            HBRUSH old_b = (HBRUSH)SelectObject(dc_tr, th_br);
+            Ellipse(dc_tr, thumb_x - 6, trk_y - 6, thumb_x + 7, trk_y + 7);
+            SelectObject(dc_tr, old_b);
+            SelectObject(dc_tr, old_p);
+            DeleteObject(th_br);
+            DeleteObject(th_pen);
+
+            /* Row 4: Two-Way Synchronized Dist Edit Box & Status Tag */
+            RECT rc_dist_lbl = { 10, 98 + sy, 76, 118 + sy };
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_primary);
+            DrawTextA(dc_tr, "Dist (px):", -1, &rc_dist_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+            RECT rc_dist_frame = { 78, 98 + sy, 142, 118 + sy };
+            HBRUSH br_dist_bg = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
+            FillRect(dc_tr, &rc_dist_frame, br_dist_bg);
+            DeleteObject(br_dist_bg);
+            FrameRect(dc_tr, &rc_dist_frame, (HBRUSH)GetStockObject(BLACK_BRUSH));
+
+            if (g_edit_clamp_dist) {
+                int dist_x = rc_tr.left + 78;
+                int dist_y = rc_tr.top + 98 + sy;
+                int dist_w = 64;
+                int dist_h = 20;
+                if (dist_y >= rc_tr.top + 23 && dist_y + dist_h <= rc_tr.bottom) {
+                    SetWindowPos(g_edit_clamp_dist, HWND_TOP, dist_x, dist_y, dist_w, dist_h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+                    if (!g_in_clamp_dist_update && GetFocus() != g_edit_clamp_dist) {
+                        sync_clamp_dist_edit_box();
                     }
                 } else {
-                    ShowWindow(g_edit_prio, SW_HIDE);
+                    ShowWindow(g_edit_clamp_dist, SW_HIDE);
                 }
+            }
+
+            const char *status_tag = "";
+            COLORREF tag_col = thumb_col;
+            if (g_var_clamp_val >= 0.995f) {
+                status_tag = "Teleport";
+                tag_col = RGB(255, 255, 255);
+            } else if (fabsf(g_var_clamp_val) < 0.005f) {
+                status_tag = "(Normal)";
+                tag_col = RGB(255, 215, 0);
+            } else if (g_var_clamp_val < -0.005f) {
+                status_tag = "(Clump)";
+                tag_col = RGB(255, 60, 60);
+            } else {
+                status_tag = "(Loose)";
+                tag_col = RGB(255, 255, 255);
+            }
+
+            RECT rc_tag = { 146, 98 + sy, 228, 118 + sy };
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, tag_col);
+            DrawTextA(dc_tr, status_tag, -1, &rc_tag, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+            /* Row 5: Preset Shortcut Buttons [-1] [0] [+1] */
+            RECT rc_presets[3] = {
+                { 10,  124 + sy, 78,  144 + sy },
+                { 85,  124 + sy, 153, 144 + sy },
+                { 160, 124 + sy, 228, 144 + sy }
+            };
+            const char *preset_labels[3] = { "[-1]", "[0]", "[+1]" };
+
+            for (int k = 0; k < 3; ++k) {
+                HBRUSH br_pre = CreateSolidBrush(is_dark ? RGB(38, 44, 56) : RGB(225, 230, 240));
+                FillRect(dc_tr, &rc_presets[k], br_pre);
+                DeleteObject(br_pre);
+                FrameRect(dc_tr, &rc_presets[k], (HBRUSH)GetStockObject(BLACK_BRUSH));
+
+                SelectObject(dc_tr, g_font_mono_bold);
+                SetTextColor(dc_tr, th->text_primary);
+                DrawTextA(dc_tr, preset_labels[k], -1, &rc_presets[k], DT_SINGLELINE | DT_CENTER | DT_VCENTER);
             }
         }
 
@@ -866,9 +1111,14 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
     int tl_w = rc_tl.right - rc_tl.left;
     int tl_h = rc_tl.bottom - rc_tl.top;
 
-    HDC dc_tl = CreateCompatibleDC(mem_dc);
-    HBITMAP bm_tl = CreateCompatibleBitmap(mem_dc, tl_w, tl_h);
-    HBITMAP old_bm_tl = (HBITMAP)SelectObject(dc_tl, bm_tl);
+    BYTE alpha_tl = g_hud_shortcuts_collapsed ? 128 : 255;
+    HDC dc_tl = NULL;
+    if (try_blit_guide_cache(mem_dc, &rc_tl, alpha_tl, 1, (int)g_curve_submode,
+                             g_hud_shortcuts_collapsed, g_hud_guide_scroll_y,
+                             is_dark, (g_is_dragging_guide_thumb || g_is_dragging_guide_bg),
+                             &dc_tl)) {
+        return;
+    }
 
     HBRUSH br_bg_tl = CreateSolidBrush(panel_bg);
     RECT rc_tl_local = { 0, 0, tl_w, tl_h };
@@ -904,7 +1154,10 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         SelectObject(dc_tl, g_font_primary_bold);
         SetTextColor(dc_tl, th->text_primary);
         RECT rc_title = { 8, 4, 160, 22 };
-        const char *hdr = (g_curve_submode == CURVE_SUBMODE_DRAW) ? "Guide: Draw Mode" : "Guide: Attribute Mode";
+        const char *hdr = "Guide: Draw Mode";
+        if (g_curve_submode == CURVE_SUBMODE_PRIORITY) hdr = "Guide: Priority Mode";
+        else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) hdr = "Guide: Tunnel Mode";
+        else if (g_curve_submode == CURVE_SUBMODE_CLAMP) hdr = "Guide: Clamp Mode";
         DrawTextA(dc_tl, hdr, -1, &rc_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         /* Clear small keyboard shortcut hint */
@@ -933,10 +1186,8 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         int cur_y = 28 - g_hud_guide_scroll_y;
         int item_h = 20;
 
-        const GuideRow *cur_guide = (g_curve_submode == CURVE_SUBMODE_DRAW) ? s_draw_guide : s_attr_guide;
-        int count = (g_curve_submode == CURVE_SUBMODE_DRAW) ?
-            (int)(sizeof(s_draw_guide) / sizeof(s_draw_guide[0])) :
-            (int)(sizeof(s_attr_guide) / sizeof(s_attr_guide[0]));
+        int count = 0;
+        const GuideRow *cur_guide = get_active_curve_guide(&count);
 
         for (int i = 0; i < count; ++i) {
             if (cur_guide[i].is_primary) {
@@ -1029,12 +1280,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         }
     }
 
-    BYTE alpha_tl = g_hud_shortcuts_collapsed ? 128 : 255;
     blit_hud_surface(mem_dc, rc_tl.left, rc_tl.top, tl_w, tl_h, dc_tl, alpha_tl);
-
-    SelectObject(dc_tl, old_bm_tl);
-    DeleteObject(bm_tl);
-    DeleteDC(dc_tl);
 }
 
 /* Render Top-Left Floating Overlay Guide HUD (Collapsible with F1) */
@@ -1055,9 +1301,14 @@ void render_overlay_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
     int tl_w = rc_tl.right - rc_tl.left;
     int tl_h = rc_tl.bottom - rc_tl.top;
 
-    HDC dc_tl = CreateCompatibleDC(mem_dc);
-    HBITMAP bm_tl = CreateCompatibleBitmap(mem_dc, tl_w, tl_h);
-    HBITMAP old_bm_tl = (HBITMAP)SelectObject(dc_tl, bm_tl);
+    BYTE alpha_tl = g_hud_overlay_guide_collapsed ? 128 : 255;
+    HDC dc_tl = NULL;
+    if (try_blit_guide_cache(mem_dc, &rc_tl, alpha_tl, 2, 0,
+                             g_hud_overlay_guide_collapsed, g_hud_overlay_guide_scroll_y,
+                             is_dark, (g_is_dragging_ov_guide_thumb || g_is_dragging_ov_guide_bg),
+                             &dc_tl)) {
+        return;
+    }
 
     HBRUSH br_bg_tl = CreateSolidBrush(panel_bg);
     RECT rc_tl_local = { 0, 0, tl_w, tl_h };
@@ -1184,12 +1435,7 @@ void render_overlay_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         }
     }
 
-    BYTE alpha_tl = g_hud_overlay_guide_collapsed ? 128 : 255;
     blit_hud_surface(mem_dc, rc_tl.left, rc_tl.top, tl_w, tl_h, dc_tl, alpha_tl);
-
-    SelectObject(dc_tl, old_bm_tl);
-    DeleteObject(bm_tl);
-    DeleteDC(dc_tl);
 }
 
 /* Render Top-Right Floating Overlay Mode & Tools HUD (Collapsible with F2) */
@@ -1229,6 +1475,7 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
     if (g_hud_overlay_collapsed) {
         if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+        if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
         RECT rc_t = { 8, 0, tr_w - 52, tr_h };
@@ -1527,6 +1774,9 @@ static const char *g_element_guide_lines[] = {
 int get_element_guide_content_height(void) {
     if (g_hud_element_guide_collapsed) return 26;
 
+    static int s_cached_element_guide_h = 0;
+    if (s_cached_element_guide_h > 0) return s_cached_element_guide_h;
+
     int num_lines = (int)(sizeof(g_element_guide_lines) / sizeof(g_element_guide_lines[0]));
     int text_w = 360 - 24;
 
@@ -1546,6 +1796,7 @@ int get_element_guide_content_height(void) {
     }
     ReleaseDC(NULL, screen_dc);
     total_h += 8; /* bottom padding */
+    s_cached_element_guide_h = total_h;
     return total_h;
 }
 
@@ -1618,9 +1869,14 @@ void render_element_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
     int tl_w = rc_tl.right - rc_tl.left;
     int tl_h = rc_tl.bottom - rc_tl.top;
 
-    HDC dc_tl = CreateCompatibleDC(mem_dc);
-    HBITMAP bm_tl = CreateCompatibleBitmap(mem_dc, tl_w, tl_h);
-    HBITMAP old_bm_tl = (HBITMAP)SelectObject(dc_tl, bm_tl);
+    BYTE alpha_tl = g_hud_element_guide_collapsed ? 128 : 255;
+    HDC dc_tl = NULL;
+    if (try_blit_guide_cache(mem_dc, &rc_tl, alpha_tl, 3, 0,
+                             g_hud_element_guide_collapsed, g_hud_element_guide_scroll_y,
+                             is_dark, (g_is_dragging_el_guide_thumb || g_is_dragging_el_guide_bg),
+                             &dc_tl)) {
+        return;
+    }
 
     HBRUSH br_bg_tl = CreateSolidBrush(panel_bg);
     RECT rc_tl_local = { 0, 0, tl_w, tl_h };
@@ -1744,12 +2000,7 @@ void render_element_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         }
     }
 
-    BYTE alpha_tl = g_hud_element_guide_collapsed ? 128 : 255;
     blit_hud_surface(mem_dc, rc_tl.left, rc_tl.top, tl_w, tl_h, dc_tl, alpha_tl);
-
-    SelectObject(dc_tl, old_bm_tl);
-    DeleteObject(bm_tl);
-    DeleteDC(dc_tl);
 }
 
 int get_element_tools_content_height(void) {
@@ -1814,6 +2065,9 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
     if (g_edit_prio && IsWindowVisible(g_edit_prio)) {
         ShowWindow(g_edit_prio, SW_HIDE);
+    }
+    if (g_edit_clamp_dist && IsWindowVisible(g_edit_clamp_dist)) {
+        ShowWindow(g_edit_clamp_dist, SW_HIDE);
     }
 
     bool is_dark = (g_current_theme == THEME_DARK);
@@ -2003,6 +2257,9 @@ static const char *g_canvas_guide_lines[] = {
 int get_canvas_guide_content_height(void) {
     if (g_hud_canvas_guide_collapsed) return 26;
 
+    static int s_cached_canvas_guide_h = 0;
+    if (s_cached_canvas_guide_h > 0) return s_cached_canvas_guide_h;
+
     int num_lines = (int)(sizeof(g_canvas_guide_lines) / sizeof(g_canvas_guide_lines[0]));
     int text_w = 370 - 20;
 
@@ -2023,6 +2280,7 @@ int get_canvas_guide_content_height(void) {
     }
     ReleaseDC(NULL, screen_dc);
     total_h += 6;
+    s_cached_canvas_guide_h = total_h;
     return total_h;
 }
 
@@ -2080,18 +2338,29 @@ void get_top_left_canvas_guide_hud_rect(int work_h, RECT *rc) {
 
 void render_canvas_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *th) {
     (void)client_w;
+    if (!g_mode_canvas || !g_has_canvas) return;
+
+    int max_s = get_canvas_guide_hud_max_scroll(work_h);
+    if (g_hud_canvas_guide_scroll_y > max_s) g_hud_canvas_guide_scroll_y = max_s;
+    if (g_hud_canvas_guide_scroll_y < 0) g_hud_canvas_guide_scroll_y = 0;
+
+    bool is_dark = (g_current_theme == THEME_DARK);
+    COLORREF panel_bg = is_dark ? RGB(22, 26, 36) : RGB(242, 245, 250);
+    COLORREF panel_border = is_dark ? RGB(60, 70, 92) : RGB(190, 198, 212);
+
     RECT rc_tl;
     get_top_left_canvas_guide_hud_rect(work_h, &rc_tl);
     int tl_w = rc_tl.right - rc_tl.left;
     int tl_h = rc_tl.bottom - rc_tl.top;
 
-    HDC dc_tl = CreateCompatibleDC(mem_dc);
-    HBITMAP bm_tl = CreateCompatibleBitmap(mem_dc, tl_w, tl_h);
-    HBITMAP old_bm_tl = (HBITMAP)SelectObject(dc_tl, bm_tl);
-
-    bool is_dark = (g_current_theme == THEME_DARK);
-    COLORREF panel_bg = is_dark ? RGB(22, 26, 36) : RGB(242, 245, 250);
-    COLORREF panel_border = is_dark ? RGB(60, 70, 92) : RGB(190, 198, 212);
+    BYTE alpha_tl = g_hud_canvas_guide_collapsed ? 128 : 255;
+    HDC dc_tl = NULL;
+    if (try_blit_guide_cache(mem_dc, &rc_tl, alpha_tl, 4, 0,
+                             g_hud_canvas_guide_collapsed, g_hud_canvas_guide_scroll_y,
+                             is_dark, (g_is_dragging_cv_guide_thumb || g_is_dragging_cv_guide_bg),
+                             &dc_tl)) {
+        return;
+    }
 
     HBRUSH br_bg_tl = CreateSolidBrush(panel_bg);
     RECT rc_tl_local = { 0, 0, tl_w, tl_h };
@@ -2217,11 +2486,7 @@ void render_canvas_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeCo
         }
     }
 
-    BYTE alpha_tl = g_hud_canvas_guide_collapsed ? 128 : 255;
     blit_hud_surface(mem_dc, rc_tl.left, rc_tl.top, tl_w, tl_h, dc_tl, alpha_tl);
-    SelectObject(dc_tl, old_bm_tl);
-    DeleteObject(bm_tl);
-    DeleteDC(dc_tl);
 }
 
 int get_canvas_tools_content_height(void) {
@@ -2724,6 +2989,9 @@ static const char *g_preview_guide_lines[] = {
 int get_preview_guide_content_height(void) {
     if (g_hud_preview_guide_collapsed) return 26;
 
+    static int s_cached_preview_guide_h = 0;
+    if (s_cached_preview_guide_h > 0) return s_cached_preview_guide_h;
+
     int num_lines = (int)(sizeof(g_preview_guide_lines) / sizeof(g_preview_guide_lines[0]));
     int text_w = 370 - 24;
 
@@ -2755,6 +3023,7 @@ int get_preview_guide_content_height(void) {
     }
     ReleaseDC(NULL, screen_dc);
     total_h += 12; /* bottom padding */
+    s_cached_preview_guide_h = total_h;
     return total_h;
 }
 
@@ -2812,18 +3081,28 @@ void get_top_left_preview_guide_hud_rect(int work_h, RECT *rc) {
 
 void render_preview_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *th) {
     (void)client_w;
+
+    int max_s = get_preview_guide_hud_max_scroll(work_h);
+    if (g_hud_preview_guide_scroll_y > max_s) g_hud_preview_guide_scroll_y = max_s;
+    if (g_hud_preview_guide_scroll_y < 0) g_hud_preview_guide_scroll_y = 0;
+
+    bool is_dark = (g_current_theme == THEME_DARK);
+    COLORREF panel_bg = is_dark ? RGB(22, 26, 36) : RGB(242, 245, 250);
+    COLORREF panel_border = is_dark ? RGB(60, 70, 92) : RGB(190, 198, 212);
+
     RECT rc_tl;
     get_top_left_preview_guide_hud_rect(work_h, &rc_tl);
     int tl_w = rc_tl.right - rc_tl.left;
     int tl_h = rc_tl.bottom - rc_tl.top;
 
-    HDC dc_tl = CreateCompatibleDC(mem_dc);
-    HBITMAP bm_tl = CreateCompatibleBitmap(mem_dc, tl_w, tl_h);
-    HBITMAP old_bm_tl = (HBITMAP)SelectObject(dc_tl, bm_tl);
-
-    bool is_dark = (g_current_theme == THEME_DARK);
-    COLORREF panel_bg = is_dark ? RGB(22, 26, 36) : RGB(242, 245, 250);
-    COLORREF panel_border = is_dark ? RGB(60, 70, 92) : RGB(190, 198, 212);
+    BYTE alpha_tl = g_hud_preview_guide_collapsed ? 128 : 255;
+    HDC dc_tl = NULL;
+    if (try_blit_guide_cache(mem_dc, &rc_tl, alpha_tl, 5, 0,
+                             g_hud_preview_guide_collapsed, g_hud_preview_guide_scroll_y,
+                             is_dark, (g_is_dragging_prev_guide_thumb || g_is_dragging_prev_guide_bg),
+                             &dc_tl)) {
+        return;
+    }
 
     HBRUSH br_bg_tl = CreateSolidBrush(panel_bg);
     RECT rc_tl_local = { 0, 0, tl_w, tl_h };
@@ -2964,11 +3243,7 @@ void render_preview_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         }
     }
 
-    BYTE alpha_tl = g_hud_preview_guide_collapsed ? 128 : 255;
     blit_hud_surface(mem_dc, rc_tl.left, rc_tl.top, tl_w, tl_h, dc_tl, alpha_tl);
-    SelectObject(dc_tl, old_bm_tl);
-    DeleteObject(bm_tl);
-    DeleteDC(dc_tl);
 }
 
 /* Map Attribute HUD (Preview Mode) Geometry & Layout Calculation */

@@ -15,16 +15,16 @@ void handle_import_path(HWND hwnd) {
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd;
     ofn.lpstrFilter =
-        "All Supported Curve Paths (*.dat;*.svg;*.ai;*.eps;*.psd;*.pdf;*.af;*.afdesign)\0*.dat;*.svg;*.ai;*.eps;*.psd;*.pdf;*.af;*.afdesign\0"
+        "All Supported Curve Paths (*.dat;*.svg;*.ai;*.eps;*.psd;*.pdf;*.af)\0*.dat;*.svg;*.ai;*.eps;*.psd;*.pdf;*.af;*.afdesign\0"
         "Adobe Illustrator Path (*.ai;*.eps)\0*.ai;*.eps\0"
         "Photoshop Document with Paths (*.psd)\0*.psd\0"
-        "Affinity Vector Design (*.af;*.afdesign)\0*.af;*.afdesign\0"
+        "Affinity (*.af)\0*.af;*.afdesign\0"
         "Scalable Vector Graphics (*.svg)\0*.svg\0"
         "Zuma Deluxe Path (*.dat)\0*.dat\0"
         "All Files (*.*)\0*.*\0";
     ofn.lpstrFile = file_buf;
     ofn.nMaxFile = sizeof(file_buf);
-    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     ofn.lpstrTitle = "Import Curve Path";
 
     if (!GetOpenFileNameA(&ofn)) return;
@@ -211,7 +211,7 @@ void handle_import_path(HWND hwnd) {
                 "  - Adobe Illustrator (.ai, .eps, including Photoshop 'Paths to Illustrator')\n"
                 "  - Adobe Photoshop Document (.psd workpaths & vector masks)\n"
                 "  - Scalable Vector Graphics (.svg)\n"
-                "  - Affinity (.af, .afdesign with vector streams)",
+                "  - Affinity (.af with vector streams)",
                 fmt_name, file_buf);
         }
         show_themed_notice_dialog(
@@ -393,7 +393,7 @@ void handle_export_path(HWND hwnd) {
     ofn.lpstrFile = file_buf;
     ofn.nMaxFile = sizeof(file_buf);
     ofn.lpstrDefExt = "dat";
-    ofn.Flags = OFN_PATHMUSTEXIST;
+    ofn.Flags = OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     ofn.lpstrTitle = "Export Curve Path";
 
     if (!GetSaveFileNameA(&ofn)) return;

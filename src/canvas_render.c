@@ -666,19 +666,31 @@ static MAYBE_UNUSED COLORREF hsv_to_rgb(float h, float s, float v) {
     return RGB(ir, ig, ib);
 }
 
-/* Priority Base Full Colors:
- * 0 = Yellow (RGB(255, 215, 0))
+/* Priority Base Full Colors (10-color cycle):
+ * 0 = Yellow / Kuning (RGB(255, 215, 0))
  * 1 = Hijau muda (RGB(65, 215, 75))
  * 2 = Hijau tua (RGB(20, 130, 40))
  * 3 = Biru muda (RGB(55, 180, 255))
- * >=4 = Biru tua (RGB(15, 60, 195))
+ * 4 = Biru tua (RGB(15, 60, 195))
+ * 5 = Ungu muda (RGB(180, 95, 255))
+ * 6 = Ungu tua (RGB(105, 20, 155))
+ * 7 = Ungu jambon muda (RGB(240, 105, 205))
+ * 8 = Ungu jambon tua (RGB(155, 20, 115))
+ * 9 = Abu-abu (RGB(165, 170, 180))
  */
 static COLORREF get_priority_full_color(int prio) {
-    switch (prio) {
-        case 1:  return RGB(65, 215, 75);   /* Hijau muda (vibrant light green) */
-        case 2:  return RGB(20, 130, 40);   /* Hijau tua (rich dark green) */
-        case 3:  return RGB(55, 180, 255);  /* Biru muda (sky light blue) */
-        default: return RGB(15, 60, 195);   /* Biru tua (deep dark blue, prio >= 4) */
+    int color_idx = prio % 10;
+    switch (color_idx) {
+        case 0:  return RGB(255, 215, 0);   /* Kuning (Yellow) */
+        case 1:  return RGB(65, 215, 75);   /* Hijau muda (Vibrant light green) */
+        case 2:  return RGB(20, 130, 40);   /* Hijau tua (Rich dark green) */
+        case 3:  return RGB(55, 180, 255);  /* Biru muda (Sky light blue) */
+        case 4:  return RGB(15, 60, 195);   /* Biru tua (Deep dark blue) */
+        case 5:  return RGB(180, 95, 255);  /* Ungu muda (Vibrant light violet / lavender) */
+        case 6:  return RGB(105, 20, 155);  /* Ungu tua (Deep rich purple) */
+        case 7:  return RGB(240, 105, 205); /* Ungu jambon muda (Light magenta / orchid) */
+        case 8:  return RGB(155, 20, 115);  /* Ungu jambon tua (Dark magenta / deep plum) */
+        default: return RGB(165, 170, 180); /* Abu-abu (Crisp neutral grey, idx 9) */
     }
 }
 
@@ -689,7 +701,7 @@ static COLORREF get_priority_full_color(int prio) {
  *               prio == 0 stays base_col (neutral grey)
  */
 static COLORREF get_priority_mixed_color(COLORREF base_col, int prio) {
-    if (prio <= 0) return base_col;
+    if (prio == 0) return base_col;
 
     COLORREF c_full = get_priority_full_color(prio);
 
@@ -714,6 +726,20 @@ static COLORREF get_priority_mixed_color(COLORREF base_col, int prio) {
     }
 }
 
+/* Priority Stroke Thickness Addition Rule:
+ * - prio 0..9: Base width (e.g. 2 px for active path)
+ * - prio >= 10: Cycles back to yellow, but stroke width increases by 1.5x of base width.
+ * - Each subsequent cycle of 10 priorities adds the exact same addition linearly (additive, not multiply).
+ *   Formula: width = base_width + cycle * round(base_width * 0.5)
+ */
+static int get_priority_pen_width(int base_width, int prio) {
+    if (prio < 10) return base_width;
+    int cycle = prio / 10;
+    int step = (int)roundf((float)base_width * 0.5f);
+    if (step < 1) step = 1;
+    return base_width + cycle * step;
+}
+
 /* Render genuine circular dotted line (titik-titik bukan putus) for unhittable tunnel sections */
 static void draw_curve_span_dots(HDC hdc, BezierPath *bp, const RECT *rc_canvas, double s_start, double s_end, COLORREF col, int pen_width) {
     if (!bp || s_start >= s_end) return;
@@ -722,10 +748,12 @@ static void draw_curve_span_dots(HDC hdc, BezierPath *bp, const RECT *rc_canvas,
     const PathCache *c = &bp->cache;
     if (c->count < 2 || !c->S || !c->x || !c->y) return;
 
-    /* Radius strictly matches regular path stroke radius on screen (always constant regardless of zoom) */
-    int r = (pen_width >= 2) ? 1 : 1;
+    /* Dot diameter and interval scale proportionally with pen_width across priority cycles */
+    int d = (pen_width >= 2) ? (pen_width + 1) : 2;
+    int half_l = d / 2;
+    int half_r = d - half_l;
 
-    double screen_spacing = 6.0; /* Constant screen pixels interval between dots */
+    double screen_spacing = (double)d * 2.0; /* Maintain clean 1-diameter gap between dots */
     double spacing = screen_spacing / (g_zoom > 0.01f ? g_zoom : 1.0f);
     if (spacing < 0.5) spacing = 0.5;
 
@@ -748,7 +776,7 @@ static void draw_curve_span_dots(HDC hdc, BezierPath *bp, const RECT *rc_canvas,
         int sx = rc_canvas->left + (int)roundf(px * g_zoom);
         int sy = rc_canvas->top + (int)roundf(py * g_zoom);
 
-        Ellipse(hdc, sx - r, sy - r, sx + r + 1, sy + r + 1);
+        Ellipse(hdc, sx - half_l, sy - half_l, sx + half_r, sy + half_r);
 
         if (s >= s_end) break;
         s += spacing;
@@ -763,12 +791,262 @@ static void draw_curve_span_dots(HDC hdc, BezierPath *bp, const RECT *rc_canvas,
     DeleteObject(dot_pen);
 }
 
+/* Helper to evaluate screen point at arc-length s */
+static bool get_curve_screen_point_at_s(BezierPath *bp, const RECT *rc_canvas, double s, POINT *out_pt) {
+    if (!bp || !rc_canvas || !out_pt) return false;
+    if (bp->cache.is_dirty) path_cache_update(bp);
+    const PathCache *c = &bp->cache;
+    if (c->count < 2 || !c->S || !c->x || !c->y) return false;
+    if (s <= 0.0) {
+        out_pt->x = rc_canvas->left + (int)roundf(c->x[0] * g_zoom);
+        out_pt->y = rc_canvas->top + (int)roundf(c->y[0] * g_zoom);
+        return true;
+    }
+    if (s >= c->total_length) {
+        out_pt->x = rc_canvas->left + (int)roundf(c->x[c->count - 1] * g_zoom);
+        out_pt->y = rc_canvas->top + (int)roundf(c->y[c->count - 1] * g_zoom);
+        return true;
+    }
+    int i = 0;
+    while (i < c->count - 1 && c->S[i + 1] < s) i++;
+    double t = (c->S[i + 1] > c->S[i]) ? (s - c->S[i]) / (c->S[i + 1] - c->S[i]) : 0.0;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    float wx = (float)((1.0 - t) * c->x[i] + t * c->x[i + 1]);
+    float wy = (float)((1.0 - t) * c->y[i] + t * c->y[i + 1]);
+    out_pt->x = rc_canvas->left + (int)roundf(wx * g_zoom);
+    out_pt->y = rc_canvas->top + (int)roundf(wy * g_zoom);
+    return true;
+}
+
+/* Helper to render semi-transparent outer stroke (halo) around curve trajectory for Clamping/Loose */
+static void draw_curve_span_halo(HDC hdc, BezierPath *bp, const RECT *rc_canvas, double s_start, double s_end, COLORREF halo_col, float opacity, int halo_width) {
+    if (!bp || s_start >= s_end || opacity <= 0.005f) return;
+    if (bp->cache.is_dirty) path_cache_update(bp);
+    const PathCache *c = &bp->cache;
+    if (c->count < 2 || !c->S || !c->x || !c->y) return;
+
+    /* Start vertex */
+    int i0 = 0;
+    while (i0 < c->count - 1 && c->S[i0 + 1] < s_start) i0++;
+    double t0 = (c->S[i0 + 1] > c->S[i0]) ? (s_start - c->S[i0]) / (c->S[i0 + 1] - c->S[i0]) : 0.0;
+    if (t0 < 0.0) t0 = 0.0;
+    if (t0 > 1.0) t0 = 1.0;
+    float start_x = (float)((1.0 - t0) * c->x[i0] + t0 * c->x[i0 + 1]);
+    float start_y = (float)((1.0 - t0) * c->y[i0] + t0 * c->y[i0 + 1]);
+
+    int sx = rc_canvas->left + (int)roundf(start_x * g_zoom);
+    int sy = rc_canvas->top + (int)roundf(start_y * g_zoom);
+
+    int max_pts = (c->count - i0) + 8;
+    if (max_pts < 32) max_pts = 32;
+    POINT stack_pts[512];
+    POINT *pts = (max_pts <= 512) ? stack_pts : (POINT *)malloc(max_pts * sizeof(POINT));
+    if (!pts) return;
+
+    int n_pts = 0;
+    pts[n_pts].x = sx;
+    pts[n_pts].y = sy;
+    n_pts++;
+
+    int min_x = sx, max_x = sx;
+    int min_y = sy, max_y = sy;
+
+    /* Intermediate vertices */
+    for (int i = i0 + 1; i < c->count; ++i) {
+        if (c->S[i] >= s_end) break;
+        int vx = rc_canvas->left + (int)roundf(c->x[i] * g_zoom);
+        int vy = rc_canvas->top + (int)roundf(c->y[i] * g_zoom);
+        pts[n_pts].x = vx;
+        pts[n_pts].y = vy;
+        n_pts++;
+        if (vx < min_x) min_x = vx;
+        if (vx > max_x) max_x = vx;
+        if (vy < min_y) min_y = vy;
+        if (vy > max_y) max_y = vy;
+    }
+
+    /* End vertex */
+    int i1 = i0;
+    while (i1 < c->count - 1 && c->S[i1 + 1] < s_end) i1++;
+    double t1 = (c->S[i1 + 1] > c->S[i1]) ? (s_end - c->S[i1]) / (c->S[i1 + 1] - c->S[i1]) : 0.0;
+    if (t1 < 0.0) t1 = 0.0;
+    if (t1 > 1.0) t1 = 1.0;
+    float end_x = (float)((1.0 - t1) * c->x[i1] + t1 * c->x[i1 + 1]);
+    float end_y = (float)((1.0 - t1) * c->y[i1] + t1 * c->y[i1 + 1]);
+
+    int ex = rc_canvas->left + (int)roundf(end_x * g_zoom);
+    int ey = rc_canvas->top + (int)roundf(end_y * g_zoom);
+    pts[n_pts].x = ex;
+    pts[n_pts].y = ey;
+    n_pts++;
+    if (ex < min_x) min_x = ex;
+    if (ex > max_x) max_x = ex;
+    if (ey < min_y) min_y = ey;
+    if (ey > max_y) max_y = ey;
+
+    if (n_pts < 2) {
+        if (pts != stack_pts) free(pts);
+        return;
+    }
+
+    /* Bounding box with margin for halo width */
+    int margin = halo_width + 4;
+    int bb_l = min_x - margin;
+    int bb_t = min_y - margin;
+    int bb_r = max_x + margin;
+    int bb_b = max_y + margin;
+
+    int w = bb_r - bb_l;
+    int h = bb_b - bb_t;
+
+    if (w <= 0 || h <= 0) {
+        if (pts != stack_pts) free(pts);
+        return;
+    }
+
+    /* Clip against canvas bounds and HDC viewport */
+    int clip_l = (bb_l < rc_canvas->left) ? rc_canvas->left : bb_l;
+    int clip_t = (bb_t < rc_canvas->top) ? rc_canvas->top : bb_t;
+    int clip_r = (bb_r > rc_canvas->right) ? rc_canvas->right : bb_r;
+    int clip_b = (bb_b > rc_canvas->bottom) ? rc_canvas->bottom : bb_b;
+
+    RECT rc_hdc_clip;
+    if (GetClipBox(hdc, &rc_hdc_clip) != ERROR) {
+        if (clip_l < rc_hdc_clip.left)   clip_l = rc_hdc_clip.left;
+        if (clip_t < rc_hdc_clip.top)    clip_t = rc_hdc_clip.top;
+        if (clip_r > rc_hdc_clip.right)  clip_r = rc_hdc_clip.right;
+        if (clip_b > rc_hdc_clip.bottom) clip_b = rc_hdc_clip.bottom;
+    }
+
+    int cw = clip_r - clip_l;
+    int ch = clip_b - clip_t;
+    if (cw <= 0 || ch <= 0) {
+        if (pts != stack_pts) free(pts);
+        return;
+    }
+
+    /* Static reusable 32-bit DIB section sized to clipped region */
+    static HDC s_halo_dc = NULL;
+    static HBITMAP s_halo_hbm = NULL;
+    static HBITMAP s_halo_old_bm = NULL;
+    static uint32_t *s_halo_bits = NULL;
+    static int s_halo_cap_w = 0, s_halo_cap_h = 0;
+
+    if (cw > s_halo_cap_w || ch > s_halo_cap_h || !s_halo_dc) {
+        if (s_halo_dc && s_halo_old_bm) {
+            SelectObject(s_halo_dc, s_halo_old_bm);
+            s_halo_old_bm = NULL;
+        }
+        if (s_halo_dc) {
+            DeleteDC(s_halo_dc);
+            s_halo_dc = NULL;
+        }
+        if (s_halo_hbm) {
+            DeleteObject(s_halo_hbm);
+            s_halo_hbm = NULL;
+            s_halo_bits = NULL;
+        }
+
+        int new_w = (cw + 128 > s_halo_cap_w) ? (cw + 128) : s_halo_cap_w;
+        int new_h = (ch + 128 > s_halo_cap_h) ? (ch + 128) : s_halo_cap_h;
+        if (new_w < 256) new_w = 256;
+        if (new_h < 256) new_h = 256;
+
+        BITMAPINFO bmi;
+        memset(&bmi, 0, sizeof(bmi));
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = new_w;
+        bmi.bmiHeader.biHeight = -new_h; /* top-down */
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        s_halo_dc = CreateCompatibleDC(NULL);
+        if (s_halo_dc) {
+            s_halo_hbm = CreateDIBSection(s_halo_dc, &bmi, DIB_RGB_COLORS, (void**)&s_halo_bits, NULL, 0);
+            if (s_halo_hbm && s_halo_bits) {
+                s_halo_old_bm = (HBITMAP)SelectObject(s_halo_dc, s_halo_hbm);
+                s_halo_cap_w = new_w;
+                s_halo_cap_h = new_h;
+            } else {
+                if (s_halo_hbm) DeleteObject(s_halo_hbm);
+                DeleteDC(s_halo_dc);
+                s_halo_dc = NULL;
+                s_halo_hbm = NULL;
+                s_halo_bits = NULL;
+                s_halo_cap_w = 0;
+                s_halo_cap_h = 0;
+            }
+        }
+    }
+
+    if (s_halo_dc && s_halo_bits && s_halo_cap_w >= cw && s_halo_cap_h >= ch) {
+        /* Clear working sub-rectangle to 0 (fully transparent) */
+        for (int y = 0; y < ch; ++y) {
+            memset(s_halo_bits + y * s_halo_cap_w, 0, cw * sizeof(uint32_t));
+        }
+
+        /* Offset points to local clipped DIB coordinates */
+        for (int i = 0; i < n_pts; ++i) {
+            pts[i].x -= clip_l;
+            pts[i].y -= clip_t;
+        }
+
+        /* Draw thick stroke into the DIB */
+        HPEN h_pen = CreatePen(PS_SOLID, halo_width, RGB(255, 255, 255));
+        HPEN old_pen = (HPEN)SelectObject(s_halo_dc, h_pen);
+        Polyline(s_halo_dc, pts, n_pts);
+        SelectObject(s_halo_dc, old_pen);
+        DeleteObject(h_pen);
+
+        /* Convert drawn pixels into premultiplied alpha with exact opacity */
+        float clamped_op = fminf(1.0f, fmaxf(0.0f, opacity));
+        BYTE a = (BYTE)roundf(clamped_op * 255.0f);
+        if (a > 0) {
+            DWORD hr = GetRValue(halo_col);
+            DWORD hg = GetGValue(halo_col);
+            DWORD hb = GetBValue(halo_col);
+            DWORD pr = (hr * a) / 255;
+            DWORD pg = (hg * a) / 255;
+            DWORD pb = (hb * a) / 255;
+            DWORD premult_px = ((DWORD)a << 24) | (pr << 16) | (pg << 8) | pb;
+
+            for (int y = 0; y < ch; ++y) {
+                uint32_t *row = s_halo_bits + y * s_halo_cap_w;
+                for (int x = 0; x < cw; ++x) {
+                    if (row[x] != 0) {
+                        row[x] = premult_px;
+                    }
+                }
+            }
+
+            BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+            GdiAlphaBlend(hdc, clip_l, clip_t, cw, ch, s_halo_dc, 0, 0, cw, ch, bf);
+        }
+    }
+
+    if (pts != stack_pts) free(pts);
+}
+
+/* Render teleport portal span: jump bridge with specified color (overrides priority & tunnel) */
+static void draw_curve_span_teleport(HDC hdc, BezierPath *bp, const RECT *rc_canvas, double s_start, double s_end, int pen_width, COLORREF tp_col) {
+    if (!bp || s_start >= s_end) return;
+
+    HPEN tp_pen = CreatePen(PS_SOLID, pen_width + 1, tp_col);
+    draw_curve_span_arc(hdc, bp, rc_canvas, s_start, s_end, tp_pen);
+    DeleteObject(tp_pen);
+}
+
 /* Render full trajectory partitioned by attribute spans:
  * - Tunnel (Unhittable): Genuine Dotted Line (titik-titik)
  * - Hittable: Solid Line
- * - Priority: Blended with pure blue (0..10 -> 0%..100% blue)
+ * - Priority: Base full color (0=Yellow, 1=Light Green, 2=Dark Green, 3=Light Blue, 4=Dark Blue, 5=Light Violet, 6=Deep Purple)
+ * - Clamping (cl < 0): Red outer stroke with opacity 0% to 100% (-cl)
+ * - Loose (cl > 0): White outer stroke with opacity 0% to 100% (cl)
+ * - Infinity (cl = +1): Solid Pure White overriding priority & tunnel
  */
-static void render_path_trajectory_with_spans(HDC hdc, BezierPath *bp, const RECT *rc_canvas, COLORREF curve_col, int pen_width) {
+static void render_path_trajectory_with_spans(HDC hdc, BezierPath *bp, const RECT *rc_canvas, COLORREF curve_col, int pen_width, int select_state) {
     if (!bp || bp->node_count < 2) return;
     if (bp->cache.is_dirty) path_cache_update(bp);
     const PathCache *c = &bp->cache;
@@ -793,12 +1071,15 @@ static void render_path_trajectory_with_spans(HDC hdc, BezierPath *bp, const REC
     }
 
     /* Collect all boundary points along the arc */
-    double boundaries[128];
+    int max_bounds = (int)c->baked_span_count * 2 + 4;
+    if (max_bounds < 128) max_bounds = 128;
+    double *boundaries = (double*)malloc(max_bounds * sizeof(double));
+    if (!boundaries) return;
     int b_count = 0;
     boundaries[b_count++] = 0.0;
     boundaries[b_count++] = c->total_length;
 
-    for (int i = 0; i < c->baked_span_count && b_count < 120; ++i) {
+    for (int i = 0; i < c->baked_span_count; ++i) {
         const BakedSpan *b = &c->baked_spans[i];
         if (!b->active) continue;
         double sc = fmax(0.0, fmin(c->total_length, b->s_c));
@@ -828,7 +1109,7 @@ static void render_path_trajectory_with_spans(HDC hdc, BezierPath *bp, const REC
         }
     }
 
-    /* Render each partition */
+    /* PASS 1: Render Outer Strokes (Halos for Clamp and Loose) */
     for (int i = 0; i < unique_count - 1; ++i) {
         double s_a = boundaries[i];
         double s_b = boundaries[i + 1];
@@ -836,26 +1117,212 @@ static void render_path_trajectory_with_spans(HDC hdc, BezierPath *bp, const REC
 
         double s_mid = (s_a + s_b) * 0.5;
         uint8_t tun = 0, prio = 0;
-        bezier_path_cache_attrs_at(c, s_mid, &tun, &prio);
+        float cl = 0.0f;
+        bezier_path_cache_attrs_ex(c, s_mid, &tun, &prio, &cl);
 
-        COLORREF seg_col = get_priority_mixed_color(curve_col, prio);
+        /* Teleport spans (Infinity) turn completely solid white in Pass 2 */
+        if (cl >= 0.995f) continue;
 
-        if (tun == 1) {
-            /* Tunnel (Unhittable): Genuine Dotted Points */
-            draw_curve_span_dots(hdc, bp, rc_canvas, s_a, s_b, seg_col, pen_width);
-        } else {
-            /* Hittable Track: Solid Line */
-            HPEN seg_pen = CreatePen(PS_SOLID, pen_width, seg_col);
-            draw_curve_span_arc(hdc, bp, rc_canvas, s_a, s_b, seg_pen);
-            DeleteObject(seg_pen);
+        int seg_pen_width = get_priority_pen_width(pen_width, prio);
+        int halo_extra = (select_state == 2) ? 4 : ((select_state == 1) ? 3 : 2);
+        int halo_width = seg_pen_width + halo_extra;
+        float state_op_scale = (select_state == 2) ? 1.0f : ((select_state == 1) ? 0.65f : 0.35f);
+
+        if (cl < -0.005f) {
+            /* Clamping: Active = Vibrant Red, Selected = Warm Red, Unselected = Muted Dusty Red */
+            COLORREF clamp_col = (select_state == 2) ? RGB(255, 30, 30)
+                               : ((select_state == 1) ? RGB(205, 55, 55) : RGB(155, 65, 68));
+            float op = fminf(1.0f, -cl) * state_op_scale;
+            draw_curve_span_halo(hdc, bp, rc_canvas, s_a, s_b, clamp_col, op, halo_width);
+        } else if (cl > 0.005f) {
+            /* Loose: Active = Pure White, Selected = Soft White, Unselected = Muted Silver-Gray */
+            COLORREF loose_col = (select_state == 2) ? RGB(255, 255, 255)
+                               : ((select_state == 1) ? RGB(215, 215, 222) : RGB(165, 172, 184));
+            float op = fminf(1.0f, cl) * state_op_scale;
+            draw_curve_span_halo(hdc, bp, rc_canvas, s_a, s_b, loose_col, op, halo_width);
         }
+    }
+
+    /* PASS 2: Render Core Lines (Priority + Tunnel style, or Infinity Teleport) */
+    for (int i = 0; i < unique_count - 1; ++i) {
+        double s_a = boundaries[i];
+        double s_b = boundaries[i + 1];
+        if (s_b - s_a < 0.1) continue;
+
+        double s_mid = (s_a + s_b) * 0.5;
+        uint8_t tun = 0, prio = 0;
+        float cl = 0.0f;
+        bezier_path_cache_attrs_ex(c, s_mid, &tun, &prio, &cl);
+
+        int seg_pen_width = get_priority_pen_width(pen_width, prio);
+
+        if (cl >= 0.995f) {
+            /* Teleport Jump (Infinity): Active = Pure White, Selected/Unselected = Muted Tone */
+            COLORREF tp_col = (select_state == 2) ? RGB(255, 255, 255)
+                            : ((select_state == 1) ? RGB(205, 210, 218)
+                            : ((g_current_theme == THEME_DARK) ? RGB(155, 162, 172) : RGB(175, 180, 190)));
+            draw_curve_span_teleport(hdc, bp, rc_canvas, s_a, s_b, seg_pen_width, tp_col);
+        } else {
+            /* Core Line: Displays Priority mixed color */
+            COLORREF seg_col = get_priority_mixed_color(curve_col, prio);
+
+            if (tun == 1) {
+                /* Tunnel (Unhittable): Genuine Dotted Points */
+                draw_curve_span_dots(hdc, bp, rc_canvas, s_a, s_b, seg_col, seg_pen_width);
+            } else {
+                /* Hittable Track: Solid Line */
+                HPEN seg_pen = CreatePen(PS_SOLID, seg_pen_width, seg_col);
+                draw_curve_span_arc(hdc, bp, rc_canvas, s_a, s_b, seg_pen);
+                DeleteObject(seg_pen);
+            }
+        }
+    }
+
+    /* PASS 3: Render Portal Rings strictly at the true entrance and exit of each active teleport span */
+    COLORREF ring_fill = (select_state == 2) ? RGB(255, 255, 255)
+                       : ((select_state == 1) ? RGB(205, 210, 218) : RGB(150, 156, 166));
+    COLORREF ring_bdr  = (select_state == 2) ? RGB(180, 180, 180)
+                       : ((select_state == 1) ? RGB(140, 145, 155) : RGB(100, 106, 116));
+    int r = (select_state == 2) ? 4 : 3;
+
+    for (int i = 0; i < c->baked_span_count; ++i) {
+        const BakedSpan *b = &c->baked_spans[i];
+        if (b->active && b->has_clamp && b->clamp_val >= 0.995f) {
+            POINT pa, pb;
+            if (get_curve_screen_point_at_s(bp, rc_canvas, b->s_c, &pa) &&
+                get_curve_screen_point_at_s(bp, rc_canvas, b->s_d, &pb)) {
+                HBRUSH port_br = CreateSolidBrush(ring_fill);
+                HPEN port_pen = CreatePen(PS_SOLID, 1, ring_bdr);
+                HBRUSH old_br = (HBRUSH)SelectObject(hdc, port_br);
+                HPEN old_pen = (HPEN)SelectObject(hdc, port_pen);
+                Ellipse(hdc, pa.x - r, pa.y - r, pa.x + r + 1, pa.y + r + 1);
+                Ellipse(hdc, pb.x - r, pb.y - r, pb.x + r + 1, pb.y + r + 1);
+                SelectObject(hdc, old_br);
+                SelectObject(hdc, old_pen);
+                DeleteObject(port_br);
+                DeleteObject(port_pen);
+            }
+        }
+    }
+
+    free(boundaries);
+}
+
+/* Helper to render genuine translucent outer halo stroke around directional arrow with GdiAlphaBlend */
+static void draw_arrow_halo_alpha(HDC hdc, const POINT *pts, int n_pts, bool is_filled, COLORREF halo_col, float opacity, int pen_w) {
+    if (opacity <= 0.005f || n_pts < 3) return;
+
+    int min_x = pts[0].x, max_x = pts[0].x;
+    int min_y = pts[0].y, max_y = pts[0].y;
+    for (int i = 1; i < n_pts; ++i) {
+        if (pts[i].x < min_x) min_x = pts[i].x;
+        if (pts[i].x > max_x) max_x = pts[i].x;
+        if (pts[i].y < min_y) min_y = pts[i].y;
+        if (pts[i].y > max_y) max_y = pts[i].y;
+    }
+    int margin = pen_w + 4;
+    int bb_l = min_x - margin;
+    int bb_t = min_y - margin;
+    int bb_r = max_x + margin;
+    int bb_b = max_y + margin;
+    int w = bb_r - bb_l;
+    int h = bb_b - bb_t;
+    if (w <= 0 || h <= 0) return;
+
+    static HDC s_arr_dc = NULL;
+    static HBITMAP s_arr_hbm = NULL;
+    static HBITMAP s_arr_old_bm = NULL;
+    static uint32_t *s_arr_bits = NULL;
+    static int s_arr_cap = 0;
+
+    int need_dim = (w > h) ? w : h;
+    if (need_dim < 64) need_dim = 64;
+
+    if (!s_arr_dc || need_dim > s_arr_cap) {
+        if (s_arr_dc && s_arr_old_bm) {
+            SelectObject(s_arr_dc, s_arr_old_bm);
+            s_arr_old_bm = NULL;
+        }
+        if (s_arr_dc) DeleteDC(s_arr_dc);
+        if (s_arr_hbm) DeleteObject(s_arr_hbm);
+
+        s_arr_cap = (need_dim + 63) & ~63;
+        BITMAPINFO bmi;
+        memset(&bmi, 0, sizeof(bmi));
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = s_arr_cap;
+        bmi.bmiHeader.biHeight = -s_arr_cap; /* top-down */
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        s_arr_dc = CreateCompatibleDC(NULL);
+        s_arr_hbm = CreateDIBSection(s_arr_dc, &bmi, DIB_RGB_COLORS, (void**)&s_arr_bits, NULL, 0);
+        if (s_arr_dc && s_arr_hbm && s_arr_bits) {
+            s_arr_old_bm = (HBITMAP)SelectObject(s_arr_dc, s_arr_hbm);
+        }
+    }
+
+    if (!s_arr_dc || !s_arr_bits || s_arr_cap < w || s_arr_cap < h) return;
+
+    /* Clear working area to 0 (fully transparent) */
+    for (int y = 0; y < h; ++y) {
+        memset(s_arr_bits + y * s_arr_cap, 0, w * sizeof(uint32_t));
+    }
+
+    /* Local points */
+    POINT local_pts[4];
+    for (int i = 0; i < n_pts; ++i) {
+        local_pts[i].x = pts[i].x - bb_l;
+        local_pts[i].y = pts[i].y - bb_t;
+    }
+
+    HPEN h_pen = CreatePen(PS_SOLID, pen_w, RGB(255, 255, 255));
+    HPEN old_pen = (HPEN)SelectObject(s_arr_dc, h_pen);
+    if (is_filled) {
+        HBRUSH h_br = CreateSolidBrush(RGB(255, 255, 255));
+        HBRUSH old_br = (HBRUSH)SelectObject(s_arr_dc, h_br);
+        Polygon(s_arr_dc, local_pts, n_pts);
+        SelectObject(s_arr_dc, old_br);
+        DeleteObject(h_br);
+    } else {
+        Polyline(s_arr_dc, local_pts, n_pts);
+    }
+    SelectObject(s_arr_dc, old_pen);
+    DeleteObject(h_pen);
+
+    /* Premultiply alpha with exact opacity (transparency: 0% = invisible, 100% = full color) */
+    float clamped_op = fminf(1.0f, fmaxf(0.0f, opacity));
+    BYTE a = (BYTE)roundf(clamped_op * 255.0f);
+    if (a > 0) {
+        DWORD hr = GetRValue(halo_col);
+        DWORD hg = GetGValue(halo_col);
+        DWORD hb = GetBValue(halo_col);
+        DWORD pr = (hr * a) / 255;
+        DWORD pg = (hg * a) / 255;
+        DWORD pb = (hb * a) / 255;
+        DWORD premult = ((DWORD)a << 24) | (pr << 16) | (pg << 8) | pb;
+
+        for (int y = 0; y < h; ++y) {
+            uint32_t *row = s_arr_bits + y * s_arr_cap;
+            for (int x = 0; x < w; ++x) {
+                if (row[x] != 0) {
+                    row[x] = premult;
+                }
+            }
+        }
+
+        BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        GdiAlphaBlend(hdc, bb_l, bb_t, w, h, s_arr_dc, 0, 0, w, h, bf);
     }
 }
 
 /* Helper to render sharp directional chevron arrows along the curve trajectory:
  * - Hittable: Filled triangle
  * - Unhittable (Tunnel): Open V-shaped chevron line
- * - Color: Priority mixed HSV color
+ * - Teleport (Infinity): Pure White Double-V Arrow (>>)
+ * - Clamp/Loose: Translucent outer halo stroke on arrow matching curve halo exactly
+ * - Priority >= 10: Scaled size and stroke thickness
  */
 static void draw_curve_directional_arrows(HDC hdc, BezierPath *bp, const RECT *rc_canvas, COLORREF arrow_col) {
     if (!bp || bp->node_count < 2) return;
@@ -897,40 +1364,91 @@ static void draw_curve_directional_arrows(HDC hdc, BezierPath *bp, const RECT *r
             float scx = (float)rc_canvas->left + px * g_zoom;
             float scy = (float)rc_canvas->top + py * g_zoom;
 
-            float tip_len = 6.0f;
-            float wing_w  = 4.5f;
-
-            POINT pts[3];
-            pts[0].x = (LONG)roundf(scx + tx * tip_len);
-            pts[0].y = (LONG)roundf(scy + ty * tip_len);
-            pts[1].x = (LONG)roundf(scx - tx * tip_len + nx * wing_w);
-            pts[1].y = (LONG)roundf(scy - ty * tip_len + ny * wing_w);
-            pts[2].x = (LONG)roundf(scx - tx * tip_len - nx * wing_w);
-            pts[2].y = (LONG)roundf(scy - ty * tip_len - ny * wing_w);
-
             uint8_t tun = 0, prio = 0;
-            bezier_path_cache_attrs_at(c, s, &tun, &prio);
-            COLORREF cur_arrow_col = get_priority_mixed_color(arrow_col, prio);
+            float cl = 0.0f;
+            bezier_path_cache_attrs_ex(c, s, &tun, &prio, &cl);
 
-            if (tun == 1) {
-                /* Unhittable: Open V-shaped line arrow */
-                HPEN v_pen = CreatePen(PS_SOLID, 2, cur_arrow_col);
-                HPEN prev_p = (HPEN)SelectObject(hdc, v_pen);
-                POINT v_pts[3] = { pts[1], pts[0], pts[2] };
-                Polyline(hdc, v_pts, 3);
+            /* Scale arrow size and stroke thickness with priority cycle */
+            int cycle = prio / 10;
+            float tip_len = 6.0f + 2.0f * (float)cycle;
+            float wing_w  = 4.5f + 1.5f * (float)cycle;
+            int arrow_pen_w = 2 + cycle;
+
+            if (cl >= 0.995f) {
+                /* Teleport Mode (Infinity): Pure White Double-V Chevron Arrow (>>) */
+                /* Spacious gap so the two chevrons are distinctly separated (>  >) */
+                float gap = 14.0f + 4.0f * (float)cycle;
+
+                /* Front V chevron */
+                float f_cx = scx + tx * (gap * 0.5f);
+                float f_cy = scy + ty * (gap * 0.5f);
+                POINT f_pts[3];
+                f_pts[0].x = (LONG)roundf(f_cx - tx * tip_len + nx * wing_w);
+                f_pts[0].y = (LONG)roundf(f_cy - ty * tip_len + ny * wing_w);
+                f_pts[1].x = (LONG)roundf(f_cx + tx * tip_len);
+                f_pts[1].y = (LONG)roundf(f_cy + ty * tip_len);
+                f_pts[2].x = (LONG)roundf(f_cx - tx * tip_len - nx * wing_w);
+                f_pts[2].y = (LONG)roundf(f_cy - ty * tip_len - ny * wing_w);
+
+                /* Rear V chevron */
+                float r_cx = scx - tx * (gap * 0.5f);
+                float r_cy = scy - ty * (gap * 0.5f);
+                POINT r_pts[3];
+                r_pts[0].x = (LONG)roundf(r_cx - tx * tip_len + nx * wing_w);
+                r_pts[0].y = (LONG)roundf(r_cy - ty * tip_len + ny * wing_w);
+                r_pts[1].x = (LONG)roundf(r_cx + tx * tip_len);
+                r_pts[1].y = (LONG)roundf(r_cy + ty * tip_len);
+                r_pts[2].x = (LONG)roundf(r_cx - tx * tip_len - nx * wing_w);
+                r_pts[2].y = (LONG)roundf(r_cy - ty * tip_len - ny * wing_w);
+
+                HPEN tp_pen = CreatePen(PS_SOLID, arrow_pen_w, RGB(255, 255, 255));
+                HPEN prev_p = (HPEN)SelectObject(hdc, tp_pen);
+                Polyline(hdc, f_pts, 3);
+                Polyline(hdc, r_pts, 3);
                 SelectObject(hdc, prev_p);
-                DeleteObject(v_pen);
+                DeleteObject(tp_pen);
             } else {
-                /* Hittable: Filled triangular arrow */
-                HPEN tri_pen = CreatePen(PS_SOLID, 1, cur_arrow_col);
-                HBRUSH tri_br = CreateSolidBrush(cur_arrow_col);
-                HPEN prev_p = (HPEN)SelectObject(hdc, tri_pen);
-                HBRUSH prev_b = (HBRUSH)SelectObject(hdc, tri_br);
-                Polygon(hdc, pts, 3);
-                SelectObject(hdc, prev_b);
-                SelectObject(hdc, prev_p);
-                DeleteObject(tri_br);
-                DeleteObject(tri_pen);
+                POINT pts[3];
+                pts[0].x = (LONG)roundf(scx + tx * tip_len);
+                pts[0].y = (LONG)roundf(scy + ty * tip_len);
+                pts[1].x = (LONG)roundf(scx - tx * tip_len + nx * wing_w);
+                pts[1].y = (LONG)roundf(scy - ty * tip_len + ny * wing_w);
+                pts[2].x = (LONG)roundf(scx - tx * tip_len - nx * wing_w);
+                pts[2].y = (LONG)roundf(scy - ty * tip_len - ny * wing_w);
+
+                COLORREF cur_arrow_col = get_priority_mixed_color(arrow_col, prio);
+
+                /* Translucent outer stroke for Clamping (Red) / Loose (White) */
+                bool has_halo = (cl < -0.005f || cl > 0.005f);
+                COLORREF halo_col = (cl < -0.005f) ? RGB(255, 30, 30) : RGB(255, 255, 255);
+                float halo_op = has_halo ? fminf(1.0f, fabsf(cl)) : 0.0f;
+
+                if (tun == 1) {
+                    /* Unhittable (Tunnel): Open V-shaped line arrow */
+                    POINT v_pts[3] = { pts[1], pts[0], pts[2] };
+                    if (has_halo) {
+                        draw_arrow_halo_alpha(hdc, v_pts, 3, false, halo_col, halo_op, arrow_pen_w + 4);
+                    }
+                    HPEN v_pen = CreatePen(PS_SOLID, arrow_pen_w, cur_arrow_col);
+                    HPEN prev_p = (HPEN)SelectObject(hdc, v_pen);
+                    Polyline(hdc, v_pts, 3);
+                    SelectObject(hdc, prev_p);
+                    DeleteObject(v_pen);
+                } else {
+                    /* Hittable: Filled triangular arrow */
+                    if (has_halo) {
+                        draw_arrow_halo_alpha(hdc, pts, 3, true, halo_col, halo_op, 4 + cycle * 2);
+                    }
+                    HPEN tri_pen = CreatePen(PS_SOLID, 1 + cycle, cur_arrow_col);
+                    HBRUSH tri_br = CreateSolidBrush(cur_arrow_col);
+                    HPEN prev_p = (HPEN)SelectObject(hdc, tri_pen);
+                    HBRUSH prev_b = (HBRUSH)SelectObject(hdc, tri_br);
+                    Polygon(hdc, pts, 3);
+                    SelectObject(hdc, prev_b);
+                    SelectObject(hdc, prev_p);
+                    DeleteObject(tri_br);
+                    DeleteObject(tri_pen);
+                }
             }
         }
 
@@ -1861,31 +2379,49 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
         if (p > max_pri) max_pri = p;
     }
 
-    const double ball_spacing = 32.0;
-    const double wave_gap = 256.0;
-    const double wave_period = (double)LEVEL_PREVIEW_BALL_COLORS * ball_spacing + wave_gap;
+    const double ball_wp_spacing = 32.0; /* 32 waypoints per ball in Zuma Deluxe */
+    const double wave_wp_gap = 256.0;
+    const double wave_wp_period = (double)LEVEL_PREVIEW_BALL_COLORS * ball_wp_spacing + wave_wp_gap;
 
     for (int p = 0; p < g_path_count; ++p) {
-        const BezierPath *bp = &g_paths[p];
-        if (bp->node_count < 1 || bp->cache.total_length < 1.0) continue;
+        BezierPath *bp = &g_paths[p];
+        if (bp->node_count < 2) continue;
+        if (bp->cache.is_dirty) path_cache_update(bp);
 
-        double total_len = bp->cache.total_length;
-        double max_sim_dist = (double)g_preview_anim_distance;
+        const ResampledPathPoint *pts = bp->cache.resampled_pts;
+        int wp_count = bp->cache.resampled_count;
+        if (!pts || wp_count < 2) continue;
 
-        int k_min = (int)floor((max_sim_dist - total_len - wave_period) / wave_period);
+        double max_wp = (double)(wp_count - 1);
+        double max_sim_wp = (double)g_preview_anim_distance;
+
+        int k_min = (int)floor((max_sim_wp - max_wp - wave_wp_period) / wave_wp_period);
         if (k_min < 0) k_min = 0;
-        int k_max = (int)ceil(max_sim_dist / wave_period) + 1;
+        int k_max = (int)ceil(max_sim_wp / wave_wp_period) + 1;
 
         for (int k = k_min; k <= k_max; ++k) {
-            double leader_s = max_sim_dist - (double)k * wave_period;
+            double leader_w = max_sim_wp - (double)k * wave_wp_period;
 
-            /* Strict 11 ball colors:
-             * 0: Blue, 1: Yellow, 2: Red, 3: Green, 4: Purple, 5: White,
-             * 6: Orange, 7: Navy, 8: Cyan, 9: Black, 10: Cream
-             */
             for (int b = 0; b < LEVEL_PREVIEW_BALL_COLORS; ++b) {
-                double ball_s = leader_s - (double)b * ball_spacing;
-                if (ball_s >= 0.0 && ball_s <= total_len) {
+                double ball_w = leader_w - (double)b * ball_wp_spacing;
+                if (ball_w >= 0.0 && ball_w <= max_wp) {
+                    int i0 = (int)floor(ball_w);
+                    if (i0 < 0) i0 = 0;
+                    if (i0 >= wp_count - 1) i0 = wp_count - 2;
+                    int i1 = i0 + 1;
+                    double frac = ball_w - (double)i0;
+                    if (frac < 0.0) frac = 0.0;
+                    if (frac > 1.0) frac = 1.0;
+
+                    double ball_s;
+                    if (pts[i1].is_teleport_bridge) {
+                        /* Instant portal jump across teleport span */
+                        ball_s = (frac < 0.5) ? (double)pts[i0].arc_s : (double)pts[i1].arc_s;
+                    } else {
+                        /* Smooth sub-waypoint arc-length interpolation */
+                        ball_s = (1.0 - frac) * (double)pts[i0].arc_s + frac * (double)pts[i1].arc_s;
+                    }
+
                     float bx, by, b_angle;
                     uint8_t tun = 0, prio = 0;
                     if (sample_path_point_and_tangent(bp, ball_s, &bx, &by, &b_angle, &tun, &prio)) {
@@ -2035,21 +2571,66 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
         HPEN anchor_pen = CreatePen(PS_SOLID, 1, RGB(30, 35, 45));
 
         /* A. Render curve segments with attribute spans & priority color mixing */
-        render_path_trajectory_with_spans(mem_dc, bp, rc_canvas, curve_col, pen_width);
+        int select_state = is_active_path ? 2 : (is_selected_path ? 1 : 0);
+        render_path_trajectory_with_spans(mem_dc, bp, rc_canvas, curve_col, pen_width, select_state);
 
         /* A1. Render Real-time Directional Flow Arrows */
         draw_curve_directional_arrows(mem_dc, bp, rc_canvas, arrow_col);
 
-        /* A2. Render Active Variable Drag Preview */
-        if (is_active_path && g_var_dragging && g_curve_submode == CURVE_SUBMODE_VARIABLE) {
+        /* A2. Render Active Attribute Drag Preview */
+        if (is_active_path && g_var_dragging && g_curve_submode != CURVE_SUBMODE_DRAW) {
             double s_min = (g_var_drag_s_start < g_var_drag_s_cur) ? g_var_drag_s_start : g_var_drag_s_cur;
             double s_max = (g_var_drag_s_start > g_var_drag_s_cur) ? g_var_drag_s_start : g_var_drag_s_cur;
             if (s_max > s_min + 0.5) {
-                COLORREF drag_col = get_priority_mixed_color(RGB(255, 230, 40), g_var_prio_val);
-                if (g_var_tunnel_val == 1) {
-                    draw_curve_span_dots(mem_dc, bp, rc_canvas, s_min, s_max, drag_col, pen_width);
+                if (g_curve_submode == CURVE_SUBMODE_CLAMP) {
+                    if (g_var_clamp_val >= 0.995f) {
+                        draw_curve_span_teleport(mem_dc, bp, rc_canvas, s_min, s_max, pen_width, RGB(255, 255, 255));
+                        POINT pa, pb;
+                        if (get_curve_screen_point_at_s(bp, rc_canvas, s_min, &pa) &&
+                            get_curve_screen_point_at_s(bp, rc_canvas, s_max, &pb)) {
+                            HBRUSH port_br = CreateSolidBrush(RGB(255, 255, 255));
+                            HPEN port_pen = CreatePen(PS_SOLID, 1, RGB(180, 180, 180));
+                            HBRUSH old_br = (HBRUSH)SelectObject(mem_dc, port_br);
+                            HPEN old_pen = (HPEN)SelectObject(mem_dc, port_pen);
+                            int r = 4;
+                            Ellipse(mem_dc, pa.x - r, pa.y - r, pa.x + r + 1, pa.y + r + 1);
+                            Ellipse(mem_dc, pb.x - r, pb.y - r, pb.x + r + 1, pb.y + r + 1);
+                            SelectObject(mem_dc, old_br);
+                            SelectObject(mem_dc, old_pen);
+                            DeleteObject(port_br);
+                            DeleteObject(port_pen);
+                        }
+                    } else if (g_var_clamp_val < -0.005f) {
+                        float op = fminf(1.0f, -g_var_clamp_val);
+                        draw_curve_span_halo(mem_dc, bp, rc_canvas, s_min, s_max, RGB(255, 30, 30), op, pen_width + 4);
+                        HPEN drag_pen = CreatePen(PS_SOLID, pen_width, RGB(255, 215, 0));
+                        draw_curve_span_arc(mem_dc, bp, rc_canvas, s_min, s_max, drag_pen);
+                        DeleteObject(drag_pen);
+                    } else if (g_var_clamp_val > 0.005f) {
+                        float op = fminf(1.0f, g_var_clamp_val);
+                        draw_curve_span_halo(mem_dc, bp, rc_canvas, s_min, s_max, RGB(255, 255, 255), op, pen_width + 4);
+                        HPEN drag_pen = CreatePen(PS_SOLID, pen_width, RGB(255, 215, 0));
+                        draw_curve_span_arc(mem_dc, bp, rc_canvas, s_min, s_max, drag_pen);
+                        DeleteObject(drag_pen);
+                    } else {
+                        /* Normal spacing (0.0): Core yellow active curve */
+                        HPEN drag_pen = CreatePen(PS_SOLID, pen_width, RGB(255, 215, 0));
+                        draw_curve_span_arc(mem_dc, bp, rc_canvas, s_min, s_max, drag_pen);
+                        DeleteObject(drag_pen);
+                    }
+                } else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) {
+                    COLORREF drag_col = (g_var_tunnel_val == 1) ? RGB(255, 140, 40) : RGB(80, 200, 255);
+                    if (g_var_tunnel_val == 1) {
+                        draw_curve_span_dots(mem_dc, bp, rc_canvas, s_min, s_max, drag_col, pen_width);
+                    } else {
+                        HPEN drag_pen = CreatePen(PS_SOLID, pen_width, drag_col);
+                        draw_curve_span_arc(mem_dc, bp, rc_canvas, s_min, s_max, drag_pen);
+                        DeleteObject(drag_pen);
+                    }
                 } else {
-                    HPEN drag_pen = CreatePen(PS_SOLID, 3, drag_col);
+                    COLORREF drag_col = get_priority_full_color(g_var_prio_val);
+                    int drag_pen_w = get_priority_pen_width(pen_width, g_var_prio_val);
+                    HPEN drag_pen = CreatePen(PS_SOLID, drag_pen_w, drag_col);
                     draw_curve_span_arc(mem_dc, bp, rc_canvas, s_min, s_max, drag_pen);
                     DeleteObject(drag_pen);
                 }
@@ -2434,25 +3015,58 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
         }
     }
 
-    /* F. Real-time Curve Attribute Tooltip Badge (Variable Mode) */
-    if (g_mode_curve && g_curve_submode == CURVE_SUBMODE_VARIABLE && !g_var_dragging) {
+    /* F. Real-time Curve Attribute Tooltip Badge */
+    if (g_mode_curve && g_curve_submode != CURVE_SUBMODE_DRAW && !g_var_dragging) {
         if (g_var_hover_active) {
             char badge_txt[128];
-            const char *tun_str = g_var_hover_tun ? "Unhittable" : "Hittable";
-            snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | %s | Prio: %u",
-                     g_active_path_idx + 1, g_var_hover_s, tun_str, g_var_hover_prio);
+            const char *tun_str = g_var_hover_tun ? "Unhittable (Tunnel)" : "Hittable";
+            COLORREF badge_border;
+            COLORREF pt_col;
+
+            if (g_curve_submode == CURVE_SUBMODE_CLAMP) {
+                float sp_px = clamp_to_pixel_spacing(g_var_hover_clamp);
+                if (g_var_hover_clamp >= 0.995f) {
+                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clamp: +1.00 (Infinity - Teleport)",
+                             g_active_path_idx + 1, g_var_hover_s);
+                    badge_border = RGB(255, 255, 255);
+                    pt_col = RGB(255, 255, 255);
+                } else if (g_var_hover_clamp < -0.005f) {
+                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clamp: %+.2f (%.1f px Clump)",
+                             g_active_path_idx + 1, g_var_hover_s, g_var_hover_clamp, sp_px);
+                    badge_border = RGB(255, 60, 60);
+                    pt_col = RGB(255, 60, 60);
+                } else if (g_var_hover_clamp > 0.005f) {
+                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clamp: %+.2f (%.1f px Loose)",
+                             g_active_path_idx + 1, g_var_hover_s, g_var_hover_clamp, sp_px);
+                    badge_border = RGB(255, 255, 255);
+                    pt_col = RGB(255, 255, 255);
+                } else {
+                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clamp: 0.00 (Normal - 32 px)",
+                             g_active_path_idx + 1, g_var_hover_s);
+                    badge_border = RGB(255, 215, 0); /* Kuning (Normal 0.00) */
+                    pt_col = RGB(255, 215, 0);
+                }
+            } else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) {
+                snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | %s",
+                         g_active_path_idx + 1, g_var_hover_s, tun_str);
+                badge_border = g_var_hover_tun ? RGB(255, 140, 40) : th->text_accent_blue;
+                pt_col = g_var_hover_tun ? RGB(255, 140, 40) : RGB(80, 200, 255);
+            } else {
+                snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Priority: %u",
+                         g_active_path_idx + 1, g_var_hover_s, g_var_hover_prio);
+                badge_border = get_priority_full_color(g_var_hover_prio);
+                pt_col = get_priority_full_color(g_var_hover_prio);
+            }
 
             int center_sx = rc_canvas->left + (int)roundf(g_var_hover_x * g_zoom);
             int badge_y = rc_canvas->top + (int)roundf(g_var_hover_y * g_zoom) - 28;
             if (badge_y < rc_canvas->top + 4) badge_y = rc_canvas->top + (int)roundf(g_var_hover_y * g_zoom) + 14;
 
-            COLORREF badge_border = g_var_hover_tun ? RGB(255, 140, 40) : (g_var_hover_prio > 0 ? get_priority_mixed_color(RGB(255, 215, 0), g_var_hover_prio) : th->text_accent_blue);
             render_coord_badge_alpha(mem_dc, center_sx, badge_y, badge_txt, th, badge_border, th->text_primary, 128); /* 50% opacity */
 
             /* Highlight point on curve */
             int cx_pt = center_sx;
             int cy_pt = rc_canvas->top + (int)roundf(g_var_hover_y * g_zoom);
-            COLORREF pt_col = g_var_hover_tun ? RGB(255, 140, 40) : (g_var_hover_prio > 0 ? get_priority_mixed_color(RGB(255, 215, 0), g_var_hover_prio) : RGB(255, 230, 40));
             HPEN pt_pen = CreatePen(PS_SOLID, 1, pt_col);
             HPEN old_pt_pen = (HPEN)SelectObject(mem_dc, pt_pen);
             HBRUSH pt_br = CreateSolidBrush(pt_col);
@@ -2475,14 +3089,35 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
                              g_mouse_screen_y >= rc_tl.top && g_mouse_screen_y <= rc_tl.bottom);
             if (!over_hud) {
                 char badge_txt[128];
-                const char *tun_str = (g_var_tunnel_val == 1) ? "Unhittable" : "Hittable";
-                snprintf(badge_txt, sizeof(badge_txt), "Brush | %s | Prio: %u", tun_str, g_var_prio_val);
+                COLORREF badge_border;
+                if (g_curve_submode == CURVE_SUBMODE_CLAMP) {
+                    float sp_px = clamp_to_pixel_spacing(g_var_clamp_val);
+                    if (g_var_clamp_val >= 0.995f) {
+                        snprintf(badge_txt, sizeof(badge_txt), "Clamp Brush | +1.00 (Infinity - Teleport)");
+                        badge_border = RGB(255, 255, 255);
+                    } else if (g_var_clamp_val < -0.005f) {
+                        snprintf(badge_txt, sizeof(badge_txt), "Clamp Brush | %+.2f (%.1f px Clump)", g_var_clamp_val, sp_px);
+                        badge_border = RGB(255, 60, 60);
+                    } else if (g_var_clamp_val > 0.005f) {
+                        snprintf(badge_txt, sizeof(badge_txt), "Clamp Brush | %+.2f (%.1f px Loose)", g_var_clamp_val, sp_px);
+                        badge_border = RGB(255, 255, 255);
+                    } else {
+                        snprintf(badge_txt, sizeof(badge_txt), "Clamp Brush | 0.00 (Normal - 32 px)");
+                        badge_border = RGB(255, 215, 0); /* Kuning (Normal 0.00) */
+                    }
+                } else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) {
+                    const char *tun_str = (g_var_tunnel_val == 1) ? "Unhittable" : "Hittable";
+                    snprintf(badge_txt, sizeof(badge_txt), "Tunnel Brush | %s", tun_str);
+                    badge_border = (g_var_tunnel_val == 1) ? RGB(255, 140, 40) : th->text_accent_blue;
+                } else {
+                    snprintf(badge_txt, sizeof(badge_txt), "Priority Brush | Prio: %u", g_var_prio_val);
+                    badge_border = get_priority_full_color(g_var_prio_val);
+                }
 
                 int center_sx = rc_canvas->left + (int)roundf(g_canvas_mouse_x * g_zoom);
                 int badge_y = rc_canvas->top + (int)roundf(g_canvas_mouse_y * g_zoom) - 28;
                 if (badge_y < rc_canvas->top + 4) badge_y = rc_canvas->top + (int)roundf(g_canvas_mouse_y * g_zoom) + 14;
 
-                COLORREF badge_border = (g_var_tunnel_val == 1) ? RGB(255, 140, 40) : (g_var_prio_val > 0 ? get_priority_mixed_color(RGB(255, 215, 0), g_var_prio_val) : th->text_accent_blue);
                 render_coord_badge_alpha(mem_dc, center_sx, badge_y, badge_txt, th, badge_border, th->text_primary, 128); /* 50% opacity */
             }
         }
@@ -3169,9 +3804,25 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
     const ThemeColors *th = get_theme();
     int work_h = get_workspace_height(hwnd);
 
-    HDC mem_dc = CreateCompatibleDC(hdc);
-    HBITMAP mem_bm = CreateCompatibleBitmap(hdc, client_w, client_h);
-    HBITMAP old_bm = (HBITMAP)SelectObject(mem_dc, mem_bm);
+    static HDC s_scene_dc = NULL;
+    static HBITMAP s_scene_bm = NULL;
+    static HBITMAP s_scene_old_bm = NULL;
+    static int s_scene_w = 0, s_scene_h = 0;
+
+    if (!s_scene_dc) {
+        s_scene_dc = CreateCompatibleDC(hdc);
+    }
+    if (!s_scene_bm || s_scene_w != client_w || s_scene_h != client_h) {
+        if (s_scene_bm) {
+            SelectObject(s_scene_dc, s_scene_old_bm);
+            DeleteObject(s_scene_bm);
+        }
+        s_scene_bm = CreateCompatibleBitmap(hdc, client_w, client_h);
+        s_scene_old_bm = (HBITMAP)SelectObject(s_scene_dc, s_scene_bm);
+        s_scene_w = client_w;
+        s_scene_h = client_h;
+    }
+    HDC mem_dc = s_scene_dc;
 
     /* 1. Workspace Background */
     RECT rc_work = {0, TOOLBAR_HEIGHT, client_w, TOOLBAR_HEIGHT + work_h};
@@ -3199,9 +3850,6 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
         SelectObject(mem_dc, old_f);
 
         BitBlt(hdc, 0, TOOLBAR_HEIGHT, client_w, work_h, mem_dc, 0, TOOLBAR_HEIGHT, SRCCOPY);
-        SelectObject(mem_dc, old_bm);
-        DeleteObject(mem_bm);
-        DeleteDC(mem_dc);
         return;
     }
 
@@ -3754,11 +4402,16 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
     }
 
     /* 9.5 Floating Workspace HUD Panels (Canvas Mode vs Curve Mode vs Overlay Mode vs Element Mode vs Preview Mode) */
-    bool need_prio_edit = (g_mode_curve && g_curve_submode == CURVE_SUBMODE_VARIABLE && !g_hud_mode_collapsed) ||
+    bool need_prio_edit = (g_mode_curve && g_curve_submode == CURVE_SUBMODE_PRIORITY && !g_hud_mode_collapsed) ||
                           (g_mode_overlay && g_has_canvas && !g_hud_overlay_collapsed &&
                            (get_active_selected_cutout_idx() >= 0 || get_active_selected_sprite_idx() >= 0));
     if (!need_prio_edit && g_edit_prio && IsWindowVisible(g_edit_prio)) {
         ShowWindow(g_edit_prio, SW_HIDE);
+    }
+
+    bool need_clamp_edit = (g_mode_curve && g_curve_submode == CURVE_SUBMODE_CLAMP && !g_hud_mode_collapsed);
+    if (!need_clamp_edit && g_edit_clamp_dist && IsWindowVisible(g_edit_clamp_dist)) {
+        ShowWindow(g_edit_clamp_dist, SW_HIDE);
     }
 
     bool need_cv_edit = (g_mode_canvas && g_has_canvas && !g_hud_canvas_collapsed);
@@ -3795,9 +4448,5 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
 
     /* 10. BitBlt Workspace Only (Toolbar handled cleanly by child viewports) */
     BitBlt(hdc, 0, TOOLBAR_HEIGHT, client_w, work_h, mem_dc, 0, TOOLBAR_HEIGHT, SRCCOPY);
-
-    SelectObject(mem_dc, old_bm);
-    DeleteObject(mem_bm);
-    DeleteDC(mem_dc);
 }
 

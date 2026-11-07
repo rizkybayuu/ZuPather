@@ -5,6 +5,42 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4] - 2026-11-07
+
+Major performance and architecture milestone introducing the **Viewport GPU Acceleration & 60+ FPS Surface Caching Engine**, **Canvas & Bezier Coordinate Clamping Safeguards**, dedicated **Settings & Preferences (`Ctrl+,`)**, **In-App Asynchronous Update Checker**, a redesigned symmetrical **About ZuPather Modal Dialog**, and cross-platform **macOS Cocoa/CoreGraphics parity**.
+
+### Added
+- **Viewport GPU Acceleration & 60+ FPS Surface Caching Engine (`src/canvas_render.c`, `src/hud_overlay.c`, `src/zupather_state.c`)**:
+  - *Direct Blit Fast-Path (`g_perf_direct_blit`)*: Implemented hardware block transfer (`BitBlt`) bypassing CPU-bound `AlphaBlend` loops on fully opaque HUDs and overlays.
+  - *Offscreen HUD Surface Caching (`g_perf_hud_cache`)*: Dedicated DIB offscreen caching for rendered HUD elements, eliminating repetitive CPU rasterization cycles and achieving sustained zero-lag 60+ FPS viewport panning and zooming.
+  - *Smooth Mouse Wheel & Precision Event Coalescing (`g_perf_smooth_scroll`)*: High-frequency scroll wheel event coalescing smoothly absorbing precision ticks from gaming mice and macOS touchpads.
+- **Dedicated Settings & Preferences Modal (`Ctrl+,`, `src/dialog_modals.c`)**:
+  - Modern, dark-themed 3-section dialog (`528 x 532 px`) providing live toggleable control over:
+    - *Performance & GPU Acceleration*: Direct Blit, HUD Caching, and Smooth Mouse Wheel.
+    - *Action History*: Configurable in-memory undo/redo snapshot capacity (10 to 256 actions, default: 64).
+    - *Workspace & Environment*: Three-way runtime theme selector (`Light`, `Dark`, `Use System Default`), Auto-Update policy (`Off`, `Always Ask`, `Update Automatically`), Canvas Coordinate Grid toggle, and Linked Zuma Assets synchronization.
+- **In-App Asynchronous Update Checker (`src/dialog_modals.c`, `src/zupather_ui.c`)**:
+  - Non-blocking background worker thread (`UpdateCheckThreadProc`) querying GitHub Releases API via WinINet on Windows and `curl` on macOS.
+  - Smart platform asset selector matching official versioned packages (`ZuPather-*-windows.zip` on Windows and `ZuPather-*-macos.zip` on macOS).
+  - Pure native C in-memory ZIP extractor with DEFLATE decompression, CRC-32 integrity verification, and PE signature validation.
+  - Kernel-level NTFS atomic self-swap (`MoveFileExA`) with instant automated rollback protection, completely eliminating external `.bat` files and PowerShell execution.
+- **Redesigned About ZuPather Modal Dialog (`src/dialog_modals.c`)**:
+  - Redesigned 520x372 px modal with strictly symmetrical 18 px outer margins on all four sides.
+  - 7-row *Software Information* card detailing Author, Target Game, Curve & Vector formats (`Zuma .dat, SVG, AI, EPS, PSD, PDF, Affinity (.af)`), Image Formats (`PNG, JPG, WebP, GIF, BMP, TIFF, ICO, PopCap .img`), Video & Config (`MP4, MKV, WebM, AVI, MOV, WMV, levels.xml`), MIT License, and Copyright.
+  - Dynamic architecture label indicating platform runtime (`(32-bit x86)`, `(64-bit x64)`, `(macOS ARM64)`, or `(macOS x86_64)`).
+  - Quick action buttons: *Check for Updates*, *Buy Me a Coffee*, *GitHub*, and *Close*.
+- **Cross-Platform macOS Parity (`src/compat/`)**:
+  - Added `DrawIconEx`, `LoadIconA`, and `DestroyIcon` emulation in `win32_macos_gdi.m` with cached `.ico` bundle decoding.
+  - Implemented full `BS_AUTOCHECKBOX` custom rendering, theme-adaptive `Edit` control rendering with `ES_CENTER` alignment, and themed `ComboBox` drawing with native arrow indicators in `win32_macos_user.m`.
+  - Added checkbox click toggle handling in `win32_macos_user.m` and `SettingsModalWndProc` for macOS.
+
+### Changed
+- **Canvas & Bezier Coordinate Clamping Safeguards (`src/bezier_path.c`, `src/canvas_render.c`, `src/zupather_ui.c`)**:
+  - Enforced strict coordinate bounding and boundary clamping when manipulating Bezier anchor nodes, tangent control handles, Frog pad anchors, Treasure Point coins, and Cutout/Sprite/BackgroundAlpha layers to prevent out-of-canvas coordinate drift and rendering anomalies.
+- **Build Pipelines & Version Metadata**:
+  - Bumped version to `v0.4` across Windows PE resource descriptors (`res/zupather.rc`), macOS bundle definitions (`build_macos.command`), and CMake targets (`CMakeLists.txt`).
+  - Added `wininet` link dependency in `build_windows.bat` and `CMakeLists.txt`.
+
 ## [0.3.0.2] - 2026-11-03
 
 Maintenance update enforcing pure static linking across all build toolchains (MinGW & Apple Clang) to completely eliminate external DLL/dylib runtime dependencies, preventing `libwebpdemux-2.dll` missing errors on Windows and dylib missing errors on macOS.

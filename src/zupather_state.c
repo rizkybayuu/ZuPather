@@ -61,6 +61,7 @@ const ThemeColors g_theme_dark = {
 /* Active Application State */
 AppThemePreference g_theme_preference = THEME_PREF_DARK;
 AppTheme g_current_theme = THEME_DARK;
+AutoUpdateMode g_auto_update_mode = AUTO_UPDATE_ASK; /* Default: Always Ask */
 
 /* Canvas State (Initial launch has NO canvas) */
 bool        g_has_canvas       = false;
@@ -206,11 +207,13 @@ CurveSubMode g_curve_submode           = CURVE_SUBMODE_DRAW;
 bool         g_hud_mode_collapsed      = false;
 bool         g_hud_shortcuts_collapsed = false;
 
-/* Variable Mode Attributes & Dragging State */
+/* Variable / Attribute Mode Attributes & Dragging State */
 bool         g_var_write_tunnel        = true;
 uint8_t      g_var_tunnel_val          = 0; /* Default 0 (false / hittable) */
 bool         g_var_write_prio          = true;
 uint8_t      g_var_prio_val            = 0; /* Default 0 (surface / baseline) */
+bool         g_var_write_clamp         = true;
+float        g_var_clamp_val           = 0.0f; /* Default 0.0 (32px standard Zuma spacing) */
 bool         g_var_dragging            = false;
 double       g_var_drag_s_start        = 0.0;
 double       g_var_drag_s_cur          = 0.0;
@@ -220,6 +223,8 @@ float        g_var_hover_x             = 0.0f;
 float        g_var_hover_y             = 0.0f;
 uint8_t      g_var_hover_tun           = 0;
 uint8_t      g_var_hover_prio          = 1;
+float        g_var_hover_clamp         = 0.0f;
+bool         g_is_dragging_clamp_slider= false;
 
 int          g_hovered_curve_seg_path  = -1;
 int          g_hovered_curve_seg_idx   = -1;
@@ -276,6 +281,44 @@ HWND g_edit_cv_w          = NULL;
 HWND g_edit_cv_h          = NULL;
 HWND g_edit_prio          = NULL;
 bool g_in_prio_update     = false;
+HWND g_edit_clamp_dist    = NULL;
+bool g_in_clamp_dist_update = false;
+
+void sync_clamp_dist_edit_box(void) {
+    if (!g_edit_clamp_dist || !IsWindow(g_edit_clamp_dist)) return;
+    char buf[32];
+    if (g_var_clamp_val >= 0.995f) {
+        snprintf(buf, sizeof(buf), "Inf");
+    } else {
+        float d = clamp_to_pixel_spacing(g_var_clamp_val);
+        snprintf(buf, sizeof(buf), "%.1f", d);
+    }
+    char cur_txt[32] = {0};
+    GetWindowTextA(g_edit_clamp_dist, cur_txt, sizeof(cur_txt));
+    if (strcmp(cur_txt, buf) != 0) {
+        g_in_clamp_dist_update = true;
+        SetWindowTextA(g_edit_clamp_dist, buf);
+        g_in_clamp_dist_update = false;
+    }
+}
+
+void sync_active_clamp_span_value(float new_val) {
+    g_var_clamp_val = new_val;
+    g_var_write_clamp = true;
+    sync_clamp_dist_edit_box();
+}
+
+void sync_active_prio_span_value(uint8_t new_val) {
+    g_var_prio_val = new_val;
+    g_var_write_prio = true;
+    if (g_edit_prio) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%u", g_var_prio_val);
+        g_in_prio_update = true;
+        SetWindowTextA(g_edit_prio, buf);
+        g_in_prio_update = false;
+    }
+}
 
 /* Toolbar Scroll & Dragging State */
 int  g_tb_scroll_x              = 0;
@@ -2141,7 +2184,7 @@ void trigger_add_cutout(HWND hwnd) {
     ofn.lpstrFilter = ZUPATHER_MEDIA_FILTER;
     ofn.lpstrFile   = filepath;
     ofn.nMaxFile    = sizeof(filepath);
-    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     ofn.lpstrTitle  = "Select Cutout Image (Overlay Mask)";
 
     if (!GetOpenFileNameA(&ofn)) {
@@ -2249,7 +2292,7 @@ void trigger_add_sprite(HWND hwnd) {
     ofn.lpstrFilter = ZUPATHER_MEDIA_FILTER;
     ofn.lpstrFile   = filepath;
     ofn.nMaxFile    = sizeof(filepath);
-    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     ofn.lpstrTitle  = "Select Sprite Image (Decoration)";
 
     if (!GetOpenFileNameA(&ofn)) {
@@ -2353,7 +2396,7 @@ void trigger_add_bgalpha(HWND hwnd) {
     ofn.lpstrFilter = ZUPATHER_MEDIA_FILTER;
     ofn.lpstrFile   = filepath;
     ofn.nMaxFile    = sizeof(filepath);
-    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
     ofn.lpstrTitle  = "Select BackgroundAlpha Image (Level Transition)";
 
     if (!GetOpenFileNameA(&ofn)) {
@@ -2549,7 +2592,10 @@ void update_status_bar(void) {
 
     static char buf_info[256];
     if (g_mode_curve) {
-        const char *sub_name = (g_curve_submode == CURVE_SUBMODE_DRAW) ? "Draw Mode" : "Attribute Mode";
+        const char *sub_name = "Draw Mode";
+        if (g_curve_submode == CURVE_SUBMODE_PRIORITY) sub_name = "Priority Mode";
+        else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) sub_name = "Tunnel Mode";
+        else if (g_curve_submode == CURVE_SUBMODE_CLAMP) sub_name = "Clamp Mode";
         int sel_node_cnt = 0;
         for (int p = 0; p < g_path_count; ++p) {
             for (int i = 0; i < g_paths[p].node_count; ++i) {
@@ -2569,6 +2615,16 @@ void update_status_bar(void) {
                 snprintf(buf_info, sizeof(buf_info),
                          "Curve [%s] | Path #%d [%s]: %d nodes | LMB: Continue Path | RMB: Finish Curve | Ctrl+Click: Select Point",
                          sub_name, g_active_path_idx + 1, g_paths[g_active_path_idx].name, g_paths[g_active_path_idx].node_count);
+            } else if (g_curve_submode == CURVE_SUBMODE_CLAMP) {
+                float sp_px = clamp_to_pixel_spacing(g_var_clamp_val);
+                if (sp_px == (float)INFINITY) {
+                    snprintf(buf_info, sizeof(buf_info),
+                             "Curve [Clamp Mode] | Value: +1.00 (Infinity - Teleport) | LMB Drag: Paint Portal Teleport Span");
+                } else {
+                    snprintf(buf_info, sizeof(buf_info),
+                             "Curve [Clamp Mode] | Value: %+.2f (Spacing: %.1f px) | LMB Drag: Paint Clamping Span",
+                             g_var_clamp_val, sp_px);
+                }
             } else {
                 snprintf(buf_info, sizeof(buf_info),
                          "Curve [%s] | Path #%d [%s]: %d nodes | LMB: Paint Attribute Span | Ctrl+Click: Select Point",
@@ -3375,14 +3431,14 @@ void toggle_element_mode(HWND hwnd) {
 void update_window_title(void) {
     if (!g_hwnd_main) return;
     if (!g_has_canvas) {
-        SetWindowTextA(g_hwnd_main, "ZuPather - Zuma Path Editor");
+        SetWindowTextA(g_hwnd_main, "ZuPather");
         return;
     }
     char title_buf[256];
     if (g_canvas_title[0] && _stricmp(g_canvas_title, g_canvas_name) != 0) {
-        snprintf(title_buf, sizeof(title_buf), "ZuPather - Zuma Path Editor - [%s (%s)]", g_canvas_name, g_canvas_title);
+        snprintf(title_buf, sizeof(title_buf), "ZuPather - [%s (%s)]", g_canvas_name, g_canvas_title);
     } else {
-        snprintf(title_buf, sizeof(title_buf), "ZuPather - Zuma Path Editor - [%s]", g_canvas_name);
+        snprintf(title_buf, sizeof(title_buf), "ZuPather - [%s]", g_canvas_name);
     }
     SetWindowTextA(g_hwnd_main, title_buf);
 }
@@ -3493,6 +3549,14 @@ void load_zuma_config(void) {
     /* Load Use Zuma Assets preference (default 1 / checked) */
     int assets_val = GetPrivateProfileIntA("Preferences", "UseZumaAssets", 1, ini_path);
     g_use_zuma_assets = (assets_val != 0);
+
+    /* Load Auto-Update Mode (0=Off, 1=Ask [Default], 2=Silent) */
+    int auto_upd_val = GetPrivateProfileIntA("Preferences", "AutoUpdateMode", (int)AUTO_UPDATE_ASK, ini_path);
+    if (auto_upd_val >= (int)AUTO_UPDATE_OFF && auto_upd_val <= (int)AUTO_UPDATE_SILENT) {
+        g_auto_update_mode = (AutoUpdateMode)auto_upd_val;
+    } else {
+        g_auto_update_mode = AUTO_UPDATE_ASK;
+    }
 }
 
 void save_zuma_config(void) {
@@ -3507,6 +3571,9 @@ void save_zuma_config(void) {
     WritePrivateProfileStringA("Preferences", "Theme", pref_str, ini_path);
     WritePrivateProfileStringA("Preferences", "Grid", g_show_grid ? "1" : "0", ini_path);
     WritePrivateProfileStringA("Preferences", "UseZumaAssets", g_use_zuma_assets ? "1" : "0", ini_path);
+    char auto_upd_buf[16];
+    snprintf(auto_upd_buf, sizeof(auto_upd_buf), "%d", (int)g_auto_update_mode);
+    WritePrivateProfileStringA("Preferences", "AutoUpdateMode", auto_upd_buf, ini_path);
     char num_buf[32];
     WritePrivateProfileStringA("Preferences", "PerformanceDirectBlit", g_perf_direct_blit ? "1" : "0", ini_path);
     WritePrivateProfileStringA("Preferences", "PerformanceHudCache", g_perf_hud_cache ? "1" : "0", ini_path);

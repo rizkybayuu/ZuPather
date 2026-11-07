@@ -4,6 +4,11 @@
 #import <Carbon/Carbon.h>
 #include "win32_macos_shim.h"
 
+#ifndef THEME_DARK
+#define THEME_DARK 0
+#endif
+extern int g_current_theme;
+
 /* =========================================================================
  * 1. Window Class Registry & Menu Structure
  * ========================================================================= */
@@ -180,28 +185,89 @@ static int s_active_cb_selected_index = -1;
                 dis.itemState = (child == g_focus_hwnd) ? ODS_FOCUS : 0;
                 SendMessageA(hwndOwner, WM_DRAWITEM, (WPARAM)child->idCtrl, (LPARAM)&dis);
             } else if (strcasecmp(child->className, "Button") == 0) {
-                /* Built-in pushbutton / checkbox */
-                HBRUSH br = CreateSolidBrush(0x00333333);
-                FillRect(hdc, &rcChild, br);
-                DeleteObject(br);
-                SetTextColor(hdc, 0x00FFFFFF);
-                SetBkMode(hdc, TRANSPARENT);
-                DrawTextA(hdc, child->windowText, -1, &rcChild, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                if (child->style & BS_AUTOCHECKBOX) {
+                    bool is_dark = (g_current_theme == THEME_DARK);
+                    bool is_checked = child->userData ? (*(bool*)child->userData) : (child->checkState != 0);
+                    int box_dim = 14;
+                    int box_x = rcChild.left + 1;
+                    int box_y = rcChild.top + (child->h - box_dim) / 2;
+                    RECT rcBox = { box_x, box_y, box_x + box_dim, box_y + box_dim };
+
+                    COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
+                    COLORREF bg_col = is_checked
+                        ? (is_dark ? RGB(20, 85, 160) : RGB(0, 120, 215))
+                        : (is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
+
+                    HBRUSH bg_br = CreateSolidBrush(bg_col);
+                    FillRect(hdc, &rcBox, bg_br);
+                    DeleteObject(bg_br);
+
+                    HPEN pen = CreatePen(PS_SOLID, 1, bd_col);
+                    HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+                    HBRUSH old_br = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                    Rectangle(hdc, rcBox.left, rcBox.top, rcBox.right, rcBox.bottom);
+                    SelectObject(hdc, old_br);
+                    SelectObject(hdc, old_pen);
+                    DeleteObject(pen);
+
+                    if (is_checked) {
+                        HPEN chk_pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+                        HPEN old_cp = (HPEN)SelectObject(hdc, chk_pen);
+                        MoveToEx(hdc, box_x + 3, box_y + 7, NULL);
+                        LineTo(hdc, box_x + 6, box_y + 11);
+                        LineTo(hdc, box_x + 11, box_y + 3);
+                        SelectObject(hdc, old_cp);
+                        DeleteObject(chk_pen);
+                    }
+
+                    RECT rcText = rcChild;
+                    rcText.left = box_x + box_dim + 7;
+                    SetTextColor(hdc, is_dark ? RGB(225, 230, 240) : RGB(30, 35, 45));
+                    SetBkMode(hdc, TRANSPARENT);
+                    HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
+                    DrawTextA(hdc, child->windowText, -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                    if (old_f) SelectObject(hdc, old_f);
+                } else {
+                    /* Built-in pushbutton */
+                    HBRUSH br = CreateSolidBrush(0x00333333);
+                    FillRect(hdc, &rcChild, br);
+                    DeleteObject(br);
+                    SetTextColor(hdc, 0x00FFFFFF);
+                    SetBkMode(hdc, TRANSPARENT);
+                    DrawTextA(hdc, child->windowText, -1, &rcChild, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                }
             } else if (strcasecmp(child->className, "Static") == 0) {
                 /* Static text label */
                 SetTextColor(hdc, 0x00D0D0D0);
                 SetBkMode(hdc, TRANSPARENT);
                 DrawTextA(hdc, child->windowText, -1, &rcChild, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
             } else if (strcasecmp(child->className, "Edit") == 0) {
-                /* Edit box */
-                HBRUSH br = CreateSolidBrush(0x00222222);
+                bool is_dark = (g_current_theme == THEME_DARK);
+                COLORREF bg_col = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
+                COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
+                COLORREF txt_col = is_dark ? RGB(220, 225, 235) : RGB(20, 24, 32);
+
+                HBRUSH br = CreateSolidBrush(bg_col);
                 FillRect(hdc, &rcChild, br);
                 DeleteObject(br);
-                SetTextColor(hdc, 0x0000FF00);
+
+                HPEN pen = CreatePen(PS_SOLID, 1, bd_col);
+                HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+                HBRUSH old_br = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                Rectangle(hdc, rcChild.left, rcChild.top, rcChild.right, rcChild.bottom);
+                SelectObject(hdc, old_br);
+                SelectObject(hdc, old_pen);
+                DeleteObject(pen);
+
+                SetTextColor(hdc, txt_col);
                 SetBkMode(hdc, TRANSPARENT);
                 RECT rcTxt = rcChild;
                 rcTxt.left += 4;
-                DrawTextA(hdc, child->windowText, -1, &rcTxt, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                rcTxt.right -= 4;
+                UINT fmt = (child->style & ES_CENTER) ? (DT_CENTER | DT_VCENTER | DT_SINGLELINE) : (DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
+                DrawTextA(hdc, child->windowText, -1, &rcTxt, fmt);
+                if (old_f) SelectObject(hdc, old_f);
             } else if (strcasecmp(child->className, STATUSCLASSNAME) == 0) {
                 /* Status Bar */
                 HBRUSH br = CreateSolidBrush(0x00202020);
@@ -250,11 +316,17 @@ static int s_active_cb_selected_index = -1;
                     curY += itemH;
                 }
             } else if (strcasecmp(child->className, "ComboBox") == 0) {
-                /* ComboBox rendering */
-                HBRUSH bgBr = CreateSolidBrush(0x002B2B2B);
+                bool is_dark = (g_current_theme == THEME_DARK);
+                COLORREF bg_col = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
+                COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
+                COLORREF txt_col = is_dark ? RGB(222, 226, 235) : RGB(32, 36, 44);
+                COLORREF arrow_col = is_dark ? RGB(160, 168, 182) : RGB(85, 92, 105);
+
+                HBRUSH bgBr = CreateSolidBrush(bg_col);
                 FillRect(hdc, &rcChild, bgBr);
                 DeleteObject(bgBr);
-                HPEN borderPen = CreatePen(PS_SOLID, 1, 0x00555555);
+
+                HPEN borderPen = CreatePen(PS_SOLID, 1, bd_col);
                 HPEN oldPen = (HPEN)SelectObject(hdc, borderPen);
                 HBRUSH oldBrush = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
                 Rectangle(hdc, rcChild.left, rcChild.top, rcChild.right, rcChild.bottom);
@@ -262,18 +334,41 @@ static int s_active_cb_selected_index = -1;
                 SelectObject(hdc, oldBrush);
                 DeleteObject(borderPen);
 
-                SetTextColor(hdc, 0x00FFFFFF);
+                int btn_w = 16;
+                HPEN sep_pen = CreatePen(PS_SOLID, 1, bd_col);
+                oldPen = (HPEN)SelectObject(hdc, sep_pen);
+                MoveToEx(hdc, rcChild.right - btn_w, rcChild.top + 3, NULL);
+                LineTo(hdc, rcChild.right - btn_w, rcChild.bottom - 3);
+                SelectObject(hdc, oldPen);
+                DeleteObject(sep_pen);
+
+                SetTextColor(hdc, txt_col);
                 SetBkMode(hdc, TRANSPARENT);
                 RECT rcText = rcChild;
                 rcText.left += 6;
-                rcText.right -= 20;
+                rcText.right -= btn_w + 4;
                 const char *cbTxt = (child->selIndex >= 0 && child->selIndex < child->listCount && child->listItems[child->selIndex])
                                     ? child->listItems[child->selIndex] : child->windowText;
+                HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
                 DrawTextA(hdc, cbTxt, -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                if (old_f) SelectObject(hdc, old_f);
 
-                RECT rcArrow = { rcChild.right - 18, rcChild.top + 2, rcChild.right - 2, rcChild.bottom - 2 };
-                SetTextColor(hdc, 0x00AAAAAA);
-                DrawTextA(hdc, "v", -1, &rcArrow, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                int arrow_cx = rcChild.right - btn_w / 2;
+                int arrow_cy = (rcChild.bottom + rcChild.top) / 2;
+                POINT pts[3];
+                pts[0].x = arrow_cx - 3; pts[0].y = arrow_cy - 2;
+                pts[1].x = arrow_cx + 3; pts[1].y = arrow_cy - 2;
+                pts[2].x = arrow_cx;     pts[2].y = arrow_cy + 2;
+
+                HBRUSH ar_br = CreateSolidBrush(arrow_col);
+                HPEN ar_pen = CreatePen(PS_SOLID, 1, arrow_col);
+                oldPen = (HPEN)SelectObject(hdc, ar_pen);
+                oldBrush = (HBRUSH)SelectObject(hdc, ar_br);
+                Polygon(hdc, pts, 3);
+                SelectObject(hdc, oldBrush);
+                SelectObject(hdc, oldPen);
+                DeleteObject(ar_br);
+                DeleteObject(ar_pen);
             } else if (child->wndProc) {
                 child->wndProc(child, WM_PAINT, (WPARAM)hdc, 0);
             }
@@ -310,6 +405,13 @@ static int s_active_cb_selected_index = -1;
                 p.y >= child->y && p.y < child->y + child->h) {
                 SetFocus(child);
                 if (strcasecmp(child->className, "Button") == 0 || (child->style & BS_OWNERDRAW)) {
+                    if (child->style & BS_AUTOCHECKBOX) {
+                        if (child->userData) {
+                            bool *pVal = (bool*)child->userData;
+                            *pVal = !(*pVal);
+                        }
+                        child->checkState = !child->checkState;
+                    }
                     SendMessageA(hwndOwner, WM_COMMAND, MAKEWPARAM(child->idCtrl, BN_CLICKED), (LPARAM)child);
                 } else if (strcasecmp(child->className, "ListBox") == 0) {
                     int itemHeight = 18;

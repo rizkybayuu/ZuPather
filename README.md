@@ -1,6 +1,6 @@
-# ZuPather (v0.3.0.2)
+# ZuPather (v0.4)
 
-> **Version:** 0.3.0.2 (Cross-Platform Windows & macOS Native Release, Cocoa/CoreGraphics Subsystem)  
+> **Version:** 0.4 (Cross-Platform Windows & macOS Native Release, Cocoa/CoreGraphics Subsystem)  
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 & *ZuCompleluxe* Multi-Curve Framework  
 > **Project Scope:** High-Precision Vector Path Editor, Asset Composer & Direct-to-Engine Exporter  
 > **Core Language:** Pure C (C99 / Win32 API)  
@@ -69,7 +69,7 @@ In the *Zuma Deluxe* engine, rolling balls must traverse paths at a strictly uni
 - **Universal Vector Exchange & Headless CLI**:
   - Full SVG import/export compatibility with vector design suites (Affinity, Canva, Adobe Illustrator, Inkscape).
   - **Hierarchical SVG Transform Engine**: 2D affine matrix stack parsing (`matrix`, `translate`, `scale`, `rotate`, `skewX`, `skewY`) supporting deeply nested `<g transform="...">` groups, artboard offsets, and multi-track rotational patterns without curve stacking.
-  - **Native Serif Affinity Compound Document Ingestion**: Ingests vector curves directly from `.af`, `.afdesign`, `.afphoto`, and `.afpub` files with embedded Zstandard DOM decompression, Artboard dimension deduction, and row-major 2D affine transform matrix application.
+  - **Native Affinity Compound Document Ingestion**: Ingests vector curves directly from Affinity (`.af`) files with embedded Zstandard DOM decompression, Artboard dimension deduction, and row-major 2D affine transform matrix application.
   - **Adobe Illustrator (.ai, .eps) & Photoshop Paths-to-Illustrator Ingestion**: Parses PostScript Bézier paths (`m`, `l`, `c`, `v`, `y`, `cm`), bounding boxes (`%%BoundingBox`), and coordinate normalization directly into curves.
   - **Adobe Photoshop Document (.psd) WorkPath Knot Extraction**: Scans Image Resource Blocks for IDs 2000-2998 and extracts high-precision 32-bit fixed-point Bézier WorkPaths and Vector Masks.
   - **Direct Adobe Illustrator (.ai) Curve Export**: Exports level trajectories directly to Adobe Illustrator PostScript format for seamless vector graphic manipulation.
@@ -125,7 +125,7 @@ ZuPather/
 │   │   ├── win32_macos_io.m      # ImageIO asset decoder/encoder & resource resolver
 │   │   ├── win32_macos_shim.h    # Win32 API translation headers for macOS
 │   │   └── win32_macos_user.m    # Cocoa windowing, NSView & event loop message translation
-│   ├── ai_psd_path.c / .h        # Serif Affinity, Adobe AI/EPS & Photoshop PSD vector parser/exporter
+│   ├── ai_psd_path.c / .h        # Affinity, Adobe AI/EPS & Photoshop PSD vector parser/exporter
 │   ├── bezier_path.c / .h        # Bézier math, arc-length integration & delta quantization
 │   ├── canvas_render.c / .h      # High-performance GDI canvas renderer, double-buffer & 33 blend modes
 │   ├── dialog_modals.c / .h      # Themed modal dialogues, map manager & export workflows
@@ -278,7 +278,7 @@ ZuPather links and utilizes the following verified open-source libraries and typ
 - **[Google libwebp (v1.4.0)](https://github.com/webmproject/libwebp)**: Developed by Google LLC and the WebM Project. Licensed under the [BSD 3-Clause License](https://github.com/webmproject/libwebp/blob/main/COPYING). Provides high-performance hardware/software decoding and animation demuxing (`libwebpdemux`, `libwebpmux`, `libsharpyuv`) for animated WebP overlays in ZuCompleluxe.
   - **Official Google WebM Distribution URL**: [`https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.4.0-windows-x64.zip`](https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.4.0-windows-x64.zip)
   - **Linking Architecture**: Statically compiled directly into the binary on both Windows (`ZuPather.exe`) and macOS (`ZuPather.app`) to guarantee 100% standalone execution without external DLL/dylib requirements. When packaged in CI distribution archives, official Google WebM binary libraries are dynamically downloaded directly from the verified Google WebM Project URL.
-- **[Zstandard (zstd)](https://github.com/facebook/zstd)**: Developed by Yann Collet and Meta Platforms, Inc. Licensed under the [BSD 3-Clause License](https://github.com/facebook/zstd/blob/dev/LICENSE). Statically linked (`libzstd`) for fast decompression of Serif Affinity binary chunk streams with zero runtime DLL footprint.
+- **[Zstandard (zstd)](https://github.com/facebook/zstd)**: Developed by Yann Collet and Meta Platforms, Inc. Licensed under the [BSD 3-Clause License](https://github.com/facebook/zstd/blob/dev/LICENSE). Statically linked (`libzstd`) for fast decompression of Affinity binary chunk streams with zero runtime DLL footprint.
   - **Official Meta GitHub Release URL**: [`https://github.com/facebook/zstd/releases`](https://github.com/facebook/zstd/releases)
 - **[Atkinson Hyperlegible](https://fonts.google.com/specimen/Atkinson+Hyperlegible)**: Copyright (c) 2020-2021, Braille Institute of America, Inc., with Reserved Font Name "Atkinson Hyperlegible". Licensed under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). Engineered to provide maximum character distinction for UI labels, menus, and viewport controls.
 - **[JetBrains Mono](https://www.jetbrains.com/lp/mono/)**: Copyright (c) 2020 JetBrains s.r.o., with Reserved Font Name "JetBrains Mono". Licensed under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). Utilized for monospace coordinate readouts, attribute inspector tables, and numerical telemetry.
