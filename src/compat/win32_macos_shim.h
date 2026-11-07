@@ -660,6 +660,7 @@ typedef struct tagOPENFILENAMEA {
 #define OFN_HIDEREADONLY         0x00000004
 #define OFN_OVERWRITEPROMPT      0x00000002
 #define OFN_PATHMUSTEXIST        0x00000800
+#define OFN_NOCHANGEDIR          0x00000008
 
 typedef union _LARGE_INTEGER {
     struct {
