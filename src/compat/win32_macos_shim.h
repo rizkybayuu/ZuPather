@@ -750,6 +750,7 @@ typedef struct _SYSTEMTIME {
 #define WM_PRINTCLIENT           0x0318
 #define WM_THEMECHANGED          0x031A
 #define WM_USER                  0x0400
+#define WM_APP                   0x8000
 
 #define PRF_CHECKVISIBLE         0x00000001L
 #define PRF_NONCLIENT            0x00000002L

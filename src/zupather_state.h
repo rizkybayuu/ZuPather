@@ -141,6 +141,9 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_MENU_HELP_BUY_COFFEE         350
 #define ID_MENU_HELP_ABOUT              351
 
+#ifndef WM_APP
+#define WM_APP                          0x8000
+#endif
 #define WM_APP_UPDATE_CHECK_DONE        (WM_APP + 101)
 #define ID_MENU_VIEW_ZOOMIN       301
 #define ID_MENU_VIEW_ZOOMOUT      302
