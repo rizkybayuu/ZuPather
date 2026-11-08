@@ -855,3 +855,381 @@ bool zupather_clay_layout_update_status(
     out_layout->dialog_height = total_h;
     return true;
 }
+
+
+/* ========================================================================= */
+/* Declarative Map Manager Dialog Layout via Clay                            */
+/* ========================================================================= */
+bool zupather_clay_layout_map_manager(
+    int width,
+    int height,
+    int top_offset,
+    ZupatherClayMapManagerLayout *out_layout
+) {
+    if (!out_layout) return false;
+    if (width <= 0) width = 760;
+    if (height <= 0) height = 550;
+
+    if (!s_clay_initialized) zupather_clay_init();
+
+    Clay_SetLayoutDimensions((Clay_Dimensions){ (float)width, (float)height });
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("MapManagerRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() },
+            .padding = { 24, 24, (uint16_t)(16 + top_offset), 24 },
+            .childGap = 12
+        }
+    }) {
+        /* Header Banner: Title (24px) + Subtitle (20px) */
+        CLAY(CLAY_ID("MapManagerHeader"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .childGap = 2
+            }
+        }) {
+            CLAY(CLAY_ID("MapManagerTitle"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } }
+            }) {}
+            CLAY(CLAY_ID("MapManagerSub"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+            }) {}
+        }
+
+        /* Top Card: Zuma Folder Configuration (h = 76) */
+        CLAY(CLAY_ID("MapManagerCardFolder"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(76) },
+                .padding = { 16, 16, 10, 10 },
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            /* Left side: Label (18px) + Status (20px) + Hint (18px) */
+            CLAY(CLAY_ID("MapManagerFolderTextStack"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                    .childGap = 0
+                }
+            }) {
+                CLAY(CLAY_ID("MapManagerFolderLabel"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("MapManagerFolderStatus"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                }) {}
+                CLAY(CLAY_ID("MapManagerFolderHint"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+            }
+            CLAY(CLAY_ID("MapManagerBtnSetFolder"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(164), CLAY_SIZING_FIXED(34) } }
+            }) {}
+        }
+
+        /* Two Split Columns: Zuma Maps (Left) & Canvas Projects (Right) */
+        CLAY(CLAY_ID("MapManagerColumnsRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() },
+                .childGap = 20
+            }
+        }) {
+            /* Left Column: Zuma Maps */
+            CLAY(CLAY_ID("MapManagerColLeft"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() },
+                    .childGap = 8
+                }
+            }) {
+                CLAY(CLAY_ID("MapManagerHdrZuma"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                }) {}
+                CLAY(CLAY_ID("MapManagerListZuma"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() } }
+                }) {}
+                CLAY(CLAY_ID("MapManagerBtnImport"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(32) } }
+                }) {}
+            }
+
+            /* Right Column: Canvas Projects */
+            CLAY(CLAY_ID("MapManagerColRight"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() },
+                    .childGap = 8
+                }
+            }) {
+                CLAY(CLAY_ID("MapManagerHdrCanvas"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                }) {}
+                CLAY(CLAY_ID("MapManagerListCanvas"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() } }
+                }) {}
+                CLAY(CLAY_ID("MapManagerBtnExport"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(32) } }
+                }) {}
+            }
+        }
+
+        /* Footer Row: Close Button right-aligned */
+        CLAY(CLAY_ID("MapManagerFooterRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(32) },
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            CLAY(CLAY_ID("MapManagerFooterSpacer"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(32) } }
+            }) {}
+            CLAY(CLAY_ID("MapManagerBtnClose"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(116), CLAY_SIZING_FIXED(32) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_MM_RECT(id_str) ({ \
+        Clay_ElementData d = Clay_GetElementData(CLAY_ID(id_str)); \
+        RECT _r = {0}; \
+        if (d.found) { \
+            _r = (RECT){ (int)d.boundingBox.x, (int)d.boundingBox.y, (int)(d.boundingBox.x + d.boundingBox.width), (int)(d.boundingBox.y + d.boundingBox.height) }; \
+        } \
+        _r; \
+    })
+
+    out_layout->rc_header_title = GET_MM_RECT("MapManagerTitle");
+    out_layout->rc_header_sub = GET_MM_RECT("MapManagerSub");
+    out_layout->rc_card_folder = GET_MM_RECT("MapManagerCardFolder");
+    out_layout->rc_folder_label = GET_MM_RECT("MapManagerFolderLabel");
+    out_layout->rc_folder_status = GET_MM_RECT("MapManagerFolderStatus");
+    out_layout->rc_folder_hint = GET_MM_RECT("MapManagerFolderHint");
+    out_layout->rc_btn_set_folder = GET_MM_RECT("MapManagerBtnSetFolder");
+    out_layout->rc_hdr_zuma = GET_MM_RECT("MapManagerHdrZuma");
+    out_layout->rc_list_zuma = GET_MM_RECT("MapManagerListZuma");
+    out_layout->rc_btn_import = GET_MM_RECT("MapManagerBtnImport");
+    out_layout->rc_hdr_canvas = GET_MM_RECT("MapManagerHdrCanvas");
+    out_layout->rc_list_canvas = GET_MM_RECT("MapManagerListCanvas");
+    out_layout->rc_btn_export = GET_MM_RECT("MapManagerBtnExport");
+    out_layout->rc_btn_close = GET_MM_RECT("MapManagerBtnClose");
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = height;
+
+    #undef GET_MM_RECT
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative About Modal Layout via Clay                                   */
+/* ========================================================================= */
+bool zupather_clay_layout_about(
+    int width,
+    int top_offset,
+    ZupatherClayAboutLayout *out_layout
+) {
+    if (!out_layout) return false;
+    if (width <= 0) width = 520;
+
+    if (!s_clay_initialized) zupather_clay_init();
+
+    Clay_SetLayoutDimensions((Clay_Dimensions){ (float)width, 420.0f });
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("AboutRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+            .padding = { 18, 18, (uint16_t)(16 + top_offset), 16 },
+            .childGap = 10
+        }
+    }) {
+        /* Header identity: Icon (48x48) + Text Stack (Title 22px, Subtitle 18px, Version 18px) */
+        CLAY(CLAY_ID("AboutHeaderRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(58) },
+                .childGap = 12,
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            CLAY(CLAY_ID("AboutIcon"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(48), CLAY_SIZING_FIXED(48) } }
+            }) {}
+            CLAY(CLAY_ID("AboutHeaderStack"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                    .childGap = 1
+                }
+            }) {
+                CLAY(CLAY_ID("AboutTitle"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                }) {}
+                CLAY(CLAY_ID("AboutSubtitle"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("AboutVersion"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+            }
+        }
+
+        /* 2-Line Summary Description (34px) */
+        CLAY(CLAY_ID("AboutDesc"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(34) } }
+        }) {}
+
+        /* Software Information Card (Card with 7 rows, 19px per row) */
+        CLAY(CLAY_ID("AboutCardInfo"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .padding = { 12, 12, 34, 8 },
+                .childGap = 1
+            }
+        }) {
+            #define DECLARE_ABOUT_ROW(n) \
+                CLAY(CLAY_ID("AboutInfoRow" #n), { \
+                    .layout = { \
+                        .layoutDirection = CLAY_LEFT_TO_RIGHT, \
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(19) }, \
+                        .childGap = 4, \
+                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER } \
+                    } \
+                }) { \
+                    CLAY(CLAY_ID("AboutInfoLbl" #n), { \
+                        .layout = { .sizing = { CLAY_SIZING_FIXED(116), CLAY_SIZING_FIXED(19) } } \
+                    }) {} \
+                    CLAY(CLAY_ID("AboutInfoVal" #n), { \
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(19) } } \
+                    }) {} \
+                }
+
+            DECLARE_ABOUT_ROW(0)
+            DECLARE_ABOUT_ROW(1)
+            DECLARE_ABOUT_ROW(2)
+            DECLARE_ABOUT_ROW(3)
+            DECLARE_ABOUT_ROW(4)
+            DECLARE_ABOUT_ROW(5)
+            DECLARE_ABOUT_ROW(6)
+
+            #undef DECLARE_ABOUT_ROW
+        }
+
+        /* Bottom Action Buttons: Check for Updates + Coffee + GitHub + Close */
+        CLAY(CLAY_ID("AboutBottomButtons"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(30) },
+                .childGap = 8,
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            CLAY(CLAY_ID("AboutBtnCheckUpdates"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(136), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("AboutBtnBuyCoffee"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(136), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("AboutBtnSpacer"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("AboutBtnGitHub"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(91), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("AboutBtnClose"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(91), CLAY_SIZING_FIXED(30) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_AB_RECT(id_str) ({ \
+        Clay_ElementData d = Clay_GetElementData(CLAY_ID(id_str)); \
+        RECT _r = {0}; \
+        if (d.found) { \
+            _r = (RECT){ (int)d.boundingBox.x, (int)d.boundingBox.y, (int)(d.boundingBox.x + d.boundingBox.width), (int)(d.boundingBox.y + d.boundingBox.height) }; \
+        } \
+        _r; \
+    })
+
+    out_layout->rc_icon = GET_AB_RECT("AboutIcon");
+    out_layout->rc_title = GET_AB_RECT("AboutTitle");
+    out_layout->rc_subtitle = GET_AB_RECT("AboutSubtitle");
+    out_layout->rc_version = GET_AB_RECT("AboutVersion");
+    out_layout->rc_desc = GET_AB_RECT("AboutDesc");
+    out_layout->rc_card_info = GET_AB_RECT("AboutCardInfo");
+
+    #define GET_ABOUT_ROW(n) do { \
+        out_layout->rc_info_row_lbl[n] = GET_AB_RECT("AboutInfoLbl" #n); \
+        out_layout->rc_info_row_val[n] = GET_AB_RECT("AboutInfoVal" #n); \
+    } while(0)
+
+    GET_ABOUT_ROW(0);
+    GET_ABOUT_ROW(1);
+    GET_ABOUT_ROW(2);
+    GET_ABOUT_ROW(3);
+    GET_ABOUT_ROW(4);
+    GET_ABOUT_ROW(5);
+    GET_ABOUT_ROW(6);
+
+    #undef GET_ABOUT_ROW
+
+    out_layout->rc_btn_check_updates = GET_AB_RECT("AboutBtnCheckUpdates");
+    out_layout->rc_btn_buy_coffee = GET_AB_RECT("AboutBtnBuyCoffee");
+    out_layout->rc_btn_github = GET_AB_RECT("AboutBtnGitHub");
+    out_layout->rc_btn_close = GET_AB_RECT("AboutBtnClose");
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = out_layout->rc_btn_close.bottom + 16;
+
+    #undef GET_AB_RECT
+    return true;
+}
+
+/* ========================================================================= */
+/* Universal Sharp Vector Chevron / Triangle Renderer                        */
+/* ========================================================================= */
+void draw_ui_chevron_triangle(HDC hdc, RECT rc, ChevronDirection dir, COLORREF color) {
+    int cx = rc.left + (rc.right - rc.left) / 2;
+    int cy = rc.top + (rc.bottom - rc.top) / 2;
+    POINT pts[3];
+    switch (dir) {
+        case CHEVRON_DOWN:
+            pts[0] = (POINT){ cx - 4, cy - 2 };
+            pts[1] = (POINT){ cx + 4, cy - 2 };
+            pts[2] = (POINT){ cx,     cy + 3 };
+            break;
+        case CHEVRON_UP:
+            pts[0] = (POINT){ cx - 4, cy + 2 };
+            pts[1] = (POINT){ cx + 4, cy + 2 };
+            pts[2] = (POINT){ cx,     cy - 3 };
+            break;
+        case CHEVRON_RIGHT:
+            pts[0] = (POINT){ cx - 2, cy - 4 };
+            pts[1] = (POINT){ cx - 2, cy + 4 };
+            pts[2] = (POINT){ cx + 3, cy     };
+            break;
+        case CHEVRON_LEFT:
+            pts[0] = (POINT){ cx + 2, cy - 4 };
+            pts[1] = (POINT){ cx + 2, cy + 4 };
+            pts[2] = (POINT){ cx - 3, cy     };
+            break;
+    }
+    HBRUSH br = CreateSolidBrush(color);
+    HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
+    HPEN old_pen = (HPEN)SelectObject(hdc, GetStockObject(NULL_PEN));
+    Polygon(hdc, pts, 3);
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_br);
+    DeleteObject(br);
+}

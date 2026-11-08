@@ -138,6 +138,67 @@ bool zupather_clay_layout_update_status(
     ZupatherClayUpdateStatusLayout *out_layout
 );
 
+/* Declarative Map Manager Dialog Layout via Clay */
+typedef struct {
+    RECT rc_header_title;
+    RECT rc_header_sub;
+    RECT rc_card_folder;
+    RECT rc_folder_label;
+    RECT rc_folder_status;
+    RECT rc_folder_hint;
+    RECT rc_btn_set_folder;
+    RECT rc_hdr_zuma;
+    RECT rc_list_zuma;
+    RECT rc_btn_import;
+    RECT rc_hdr_canvas;
+    RECT rc_list_canvas;
+    RECT rc_btn_export;
+    RECT rc_btn_close;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayMapManagerLayout;
+
+bool zupather_clay_layout_map_manager(
+    int width,
+    int height,
+    int top_offset,
+    ZupatherClayMapManagerLayout *out_layout
+);
+
+/* Declarative About Modal Layout via Clay */
+typedef struct {
+    RECT rc_icon;
+    RECT rc_title;
+    RECT rc_subtitle;
+    RECT rc_version;
+    RECT rc_desc;
+    RECT rc_card_info;
+    RECT rc_info_row_lbl[7];
+    RECT rc_info_row_val[7];
+    RECT rc_btn_check_updates;
+    RECT rc_btn_buy_coffee;
+    RECT rc_btn_github;
+    RECT rc_btn_close;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayAboutLayout;
+
+bool zupather_clay_layout_about(
+    int width,
+    int top_offset,
+    ZupatherClayAboutLayout *out_layout
+);
+
+/* Universal Sharp Vector Chevron / Triangle Renderer */
+typedef enum {
+    CHEVRON_DOWN = 0,
+    CHEVRON_UP,
+    CHEVRON_RIGHT,
+    CHEVRON_LEFT
+} ChevronDirection;
+
+void draw_ui_chevron_triangle(HDC hdc, RECT rc, ChevronDirection dir, COLORREF color);
+
 /* GDI Rendering Backend */
 void zupather_clay_render_gdi(HDC hdc, Clay_RenderCommandArray commands);
 

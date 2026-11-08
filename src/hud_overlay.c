@@ -1,3 +1,4 @@
+#include "ui/zupather_clay.h"
 #include "hud_overlay.h"
 #include "undo_redo.h"
 
@@ -794,7 +795,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_primary);
         RECT rc_chev = { tr_w - 20, 0, tr_w - 4, tr_h };
-        DrawTextA(dc_tr, "v", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_primary);
@@ -809,7 +810,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_secondary);
         RECT rc_chev = { tr_w - 20, 4, tr_w - 4, 20 };
-        DrawTextA(dc_tr, "^", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_UP, th->text_secondary);
 
         /* Clip content area below header */
         HRGN clip_tr = CreateRectRgn(1, 23, tr_w - 1, tr_h - 1);
@@ -1153,7 +1154,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         SelectObject(dc_tl, g_font_primary_regular);
         SetTextColor(dc_tl, th->text_primary);
         RECT rc_chev = { tl_w - 20, 0, tl_w - 4, tl_h };
-        DrawTextA(dc_tl, "v", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tl, rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         SelectObject(dc_tl, g_font_primary_bold);
         SetTextColor(dc_tl, th->text_primary);
@@ -1173,7 +1174,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         SelectObject(dc_tl, g_font_primary_regular);
         SetTextColor(dc_tl, th->text_secondary);
         RECT rc_chev = { tl_w - 20, 4, tl_w - 4, 22 };
-        DrawTextA(dc_tl, "^", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tl, rc_chev, CHEVRON_UP, th->text_secondary);
 
         /* Separator line below title */
         HPEN sep_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
@@ -1342,7 +1343,7 @@ void render_overlay_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         SelectObject(dc_tl, g_font_primary_regular);
         SetTextColor(dc_tl, th->text_primary);
         RECT rc_chev = { tl_w - 20, 0, tl_w - 4, tl_h };
-        DrawTextA(dc_tl, "v", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tl, rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         SelectObject(dc_tl, g_font_primary_bold);
         SetTextColor(dc_tl, th->text_primary);
@@ -1357,7 +1358,7 @@ void render_overlay_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         SelectObject(dc_tl, g_font_primary_regular);
         SetTextColor(dc_tl, th->text_secondary);
         RECT rc_chev = { tl_w - 20, 4, tl_w - 4, 22 };
-        DrawTextA(dc_tl, "^", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tl, rc_chev, CHEVRON_UP, th->text_secondary);
 
         /* Separator line below title */
         HPEN sep_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
@@ -1493,7 +1494,7 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_primary);
         RECT rc_chev = { tr_w - 20, 0, tr_w - 4, tr_h };
-        DrawTextA(dc_tr, "v", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         /* Header */
         SelectObject(dc_tr, g_font_primary_bold);
@@ -1509,7 +1510,7 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_secondary);
         RECT rc_chev = { tr_w - 20, 4, tr_w - 4, 20 };
-        DrawTextA(dc_tr, "^", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_UP, th->text_secondary);
 
         /* Clip content area below header */
         HRGN clip_tr = CreateRectRgn(1, 23, tr_w - 1, tr_h - 1);
@@ -1660,9 +1661,7 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
                 DrawTextA(dc_tr, b_txt, -1, &rc_b_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 
                 RECT rc_b_arr = { rc_blend_btn.right - 18, rc_blend_btn.top, rc_blend_btn.right - 4, rc_blend_btn.bottom };
-                SelectObject(dc_tr, g_font_primary_regular);
-                SetTextColor(dc_tr, th->text_secondary);
-                DrawTextA(dc_tr, "v", -1, &rc_b_arr, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+                draw_ui_chevron_triangle(dc_tr, rc_b_arr, CHEVRON_DOWN, th->text_secondary);
             }
         } else if (has_sel_ba) {
             if (g_edit_prio && IsWindowVisible(g_edit_prio)) {
@@ -1910,7 +1909,7 @@ void render_element_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         SelectObject(dc_tl, g_font_primary_regular);
         SetTextColor(dc_tl, th->text_primary);
         RECT rc_chev = { tl_w - 20, 0, tl_w - 4, tl_h };
-        DrawTextA(dc_tl, "v", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tl, rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         SelectObject(dc_tl, g_font_primary_bold);
         SetTextColor(dc_tl, th->text_primary);
@@ -1925,7 +1924,7 @@ void render_element_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         SelectObject(dc_tl, g_font_primary_regular);
         SetTextColor(dc_tl, th->text_secondary);
         RECT rc_chev = { tl_w - 20, 4, tl_w - 4, 22 };
-        DrawTextA(dc_tl, "^", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tl, rc_chev, CHEVRON_UP, th->text_secondary);
 
         /* Separator line below title */
         HPEN sep_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
@@ -2119,7 +2118,7 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_primary);
         RECT rc_chev = { tr_w - 20, 0, tr_w - 4, tr_h };
-        DrawTextA(dc_tr, "v", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         /* Header */
         SelectObject(dc_tr, g_font_primary_bold);
@@ -2135,7 +2134,7 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_secondary);
         RECT rc_chev = { tr_w - 20, 4, tr_w - 4, 20 };
-        DrawTextA(dc_tr, "^", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_UP, th->text_secondary);
 
         /* Clip content area below header */
         HRGN clip_tr = CreateRectRgn(1, 23, tr_w - 1, tr_h - 1);
@@ -2394,7 +2393,7 @@ void render_canvas_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeCo
         SelectObject(dc_tl, g_font_primary_regular);
         SetTextColor(dc_tl, th->text_primary);
         RECT rc_chev = { tl_w - 20, 0, tl_w - 4, tl_h };
-        DrawTextA(dc_tl, "v", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tl, rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         SelectObject(dc_tl, g_font_primary_bold);
         SetTextColor(dc_tl, th->text_primary);
@@ -2409,7 +2408,7 @@ void render_canvas_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeCo
         SelectObject(dc_tl, g_font_primary_regular);
         SetTextColor(dc_tl, th->text_secondary);
         RECT rc_chev = { tl_w - 20, 4, tl_w - 4, 22 };
-        DrawTextA(dc_tl, "^", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tl, rc_chev, CHEVRON_UP, th->text_secondary);
 
         /* Separator line below title */
         HPEN sep_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
@@ -2595,7 +2594,7 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_primary);
         RECT rc_chev = { tr_w - 20, 0, tr_w - 4, tr_h };
-        DrawTextA(dc_tr, "v", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_primary);
@@ -2610,7 +2609,7 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_secondary);
         RECT rc_chev = { tr_w - 20, 4, tr_w - 4, 20 };
-        DrawTextA(dc_tr, "^", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_UP, th->text_secondary);
 
         HRGN clip_tr = CreateRectRgn(1, 23, tr_w - 1, tr_h - 1);
         SelectClipRgn(dc_tr, clip_tr);
@@ -2890,9 +2889,13 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
             FrameRect(dc_tr, &rc_cb, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
             if (is_act) {
-                SelectObject(dc_tr, g_font_mono_bold);
-                SetTextColor(dc_tr, RGB(255, 255, 255));
-                DrawTextA(dc_tr, "v", -1, &rc_cb, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+                HPEN chk_p = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+                HPEN old_chk_p = (HPEN)SelectObject(dc_tr, chk_p);
+                MoveToEx(dc_tr, rc_cb.left + 3, rc_cb.top + 7, NULL);
+                LineTo(dc_tr, rc_cb.left + 6, rc_cb.top + 11);
+                LineTo(dc_tr, rc_cb.left + 11, rc_cb.top + 4);
+                SelectObject(dc_tr, old_chk_p);
+                DeleteObject(chk_p);
             }
 
             /* Label */
@@ -3136,7 +3139,7 @@ void render_preview_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         SelectObject(dc_tl, g_font_primary_regular);
         SetTextColor(dc_tl, th->text_primary);
         RECT rc_chev = { tl_w - 20, 0, tl_w - 4, tl_h };
-        DrawTextA(dc_tl, "v", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tl, rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         SelectObject(dc_tl, g_font_primary_bold);
         SetTextColor(dc_tl, th->text_primary);
@@ -3151,7 +3154,7 @@ void render_preview_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         SelectObject(dc_tl, g_font_primary_regular);
         SetTextColor(dc_tl, th->text_secondary);
         RECT rc_chev = { tl_w - 20, 4, tl_w - 4, 22 };
-        DrawTextA(dc_tl, "^", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tl, rc_chev, CHEVRON_UP, th->text_secondary);
 
         /* Separator line below title */
         HPEN sep_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
@@ -3567,7 +3570,7 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_primary);
         RECT rc_chev = { tr_w - 20, 0, tr_w - 4, tr_h };
-        DrawTextA(dc_tr, "v", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_primary);
@@ -3582,7 +3585,7 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_secondary);
         RECT rc_chev = { tr_w - 20, 4, tr_w - 4, 20 };
-        DrawTextA(dc_tr, "^", -1, &rc_chev, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_UP, th->text_secondary);
 
         HRGN clip_tr = CreateRectRgn(1, 23, tr_w - 1, tr_h - 1);
         SelectClipRgn(dc_tr, clip_tr);

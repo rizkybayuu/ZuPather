@@ -11282,87 +11282,76 @@ static LRESULT CALLBACK ManageLevelsModalProc(HWND hwnd, UINT msg, WPARAM wParam
 
             SetBkMode(hdc, TRANSPARENT);
 
+            /* Declarative layout computed 100% via Clay Flexbox Engine */
+            ZupatherClayMapManagerLayout clay;
+            zupather_clay_layout_map_manager(rc.right, rc.bottom, 0, &clay);
+
             /* 1. Header Title & Subtitle */
             SetTextColor(hdc, th->text_primary);
             SelectObject(hdc, g_font_primary_bold);
-            RECT rc_title = {24, 16, rc.right - 24, 40};
-            DrawTextA(hdc, "Map Manager", -1, &rc_title, DT_SINGLELINE | DT_LEFT | DT_TOP);
+            DrawTextA(hdc, "Map Manager", -1, &clay.rc_header_title, DT_SINGLELINE | DT_LEFT | DT_TOP);
 
             SetTextColor(hdc, th->text_secondary);
             SelectObject(hdc, g_font_primary_regular);
-            RECT rc_sub = {24, 42, rc.right - 24, 62};
-            DrawTextA(hdc, "Bridge Zuma Deluxe maps with ZuPather canvas projects (Import & Export)", -1, &rc_sub, DT_SINGLELINE | DT_LEFT | DT_TOP);
+            DrawTextA(hdc, "Bridge Zuma Deluxe maps with ZuPather canvas projects (Import & Export)", -1, &clay.rc_header_sub, DT_SINGLELINE | DT_LEFT | DT_TOP);
 
-            /* 2. Top Card: Zuma Folder Configuration */
-            RECT rc_folder_card = {24, 66, rc.right - 24, 142};
+            /* 2. Top Card: Zuma Folder Configuration (Clay Layout) */
             COLORREF card_bg_col = (g_current_theme == THEME_DARK) ? RGB(30, 34, 42) : RGB(246, 248, 251);
             HBRUSH card_br = CreateSolidBrush(card_bg_col);
-            FillRect(hdc, &rc_folder_card, card_br);
+            FillRect(hdc, &clay.rc_card_folder, card_br);
             DeleteObject(card_br);
 
             HPEN card_pen = CreatePen(PS_SOLID, 1, th->bar_border);
             SelectObject(hdc, card_pen);
-            Rectangle(hdc, rc_folder_card.left, rc_folder_card.top, rc_folder_card.right, rc_folder_card.bottom);
+            Rectangle(hdc, clay.rc_card_folder.left, clay.rc_card_folder.top, clay.rc_card_folder.right, clay.rc_card_folder.bottom);
             DeleteObject(card_pen);
 
             /* Card Content: Left side text */
             SelectObject(hdc, g_font_primary_bold);
             SetTextColor(hdc, th->text_primary);
-            RECT rc_lbl_cfg = {rc_folder_card.left + 16, rc_folder_card.top + 10, rc_folder_card.right - 180, rc_folder_card.top + 28};
-            DrawTextA(hdc, "Zuma Deluxe Folder:", -1, &rc_lbl_cfg, DT_SINGLELINE | DT_LEFT | DT_TOP);
+            DrawTextA(hdc, "Zuma Deluxe Folder:", -1, &clay.rc_folder_label, DT_SINGLELINE | DT_LEFT | DT_TOP);
 
             if (!g_has_zuma_dir || g_zuma_levels_dir[0] == '\0') {
                 COLORREF warn_col = (g_current_theme == THEME_DARK) ? RGB(245, 175, 45) : RGB(195, 105, 0);
                 SetTextColor(hdc, warn_col);
                 SelectObject(hdc, g_font_primary_bold);
-                RECT rc_status = {rc_folder_card.left + 16, rc_folder_card.top + 30, rc_folder_card.right - 180, rc_folder_card.top + 50};
-                DrawTextA(hdc, "[!] Zuma folder is not set.", -1, &rc_status, DT_SINGLELINE | DT_LEFT | DT_TOP);
+                DrawTextA(hdc, "[!] Zuma folder is not set.", -1, &clay.rc_folder_status, DT_SINGLELINE | DT_LEFT | DT_TOP);
 
                 SetTextColor(hdc, th->text_dim);
                 SelectObject(hdc, g_font_primary_regular);
-                RECT rc_hint = {rc_folder_card.left + 16, rc_folder_card.top + 50, rc_folder_card.right - 180, rc_folder_card.top + 70};
-                DrawTextA(hdc, "Click 'Set Zuma Folder' to link your Zuma game directory and enable import/export.", -1, &rc_hint, DT_SINGLELINE | DT_LEFT | DT_TOP);
+                DrawTextA(hdc, "Click 'Set Zuma Folder' to link your Zuma game directory and enable import/export.", -1, &clay.rc_folder_hint, DT_SINGLELINE | DT_LEFT | DT_TOP);
             } else {
                 COLORREF ok_col = (g_current_theme == THEME_DARK) ? RGB(80, 215, 130) : RGB(20, 145, 60);
                 SetTextColor(hdc, ok_col);
                 SelectObject(hdc, g_font_primary_bold);
-                RECT rc_status = {rc_folder_card.left + 16, rc_folder_card.top + 30, rc_folder_card.right - 180, rc_folder_card.top + 50};
                 char buf_ok[512];
                 snprintf(buf_ok, sizeof(buf_ok), "Linked: %s", g_zuma_levels_dir);
-                DrawTextA(hdc, buf_ok, -1, &rc_status, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_END_ELLIPSIS);
+                DrawTextA(hdc, buf_ok, -1, &clay.rc_folder_status, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_END_ELLIPSIS);
 
                 SetTextColor(hdc, th->text_secondary);
                 SelectObject(hdc, g_font_primary_regular);
-                RECT rc_hint = {rc_folder_card.left + 16, rc_folder_card.top + 50, rc_folder_card.right - 180, rc_folder_card.top + 70};
                 char buf_cnt[128];
                 snprintf(buf_cnt, sizeof(buf_cnt), "Verified levels.xml (%d map definitions active)", g_manage_dlg_data ? g_manage_dlg_data->zuma_level_count : 0);
-                DrawTextA(hdc, buf_cnt, -1, &rc_hint, DT_SINGLELINE | DT_LEFT | DT_TOP);
+                DrawTextA(hdc, buf_cnt, -1, &clay.rc_folder_hint, DT_SINGLELINE | DT_LEFT | DT_TOP);
             }
 
-            /* 3. Column Headers */
-            int col_w = 346;
-            int left_x = 24;
-            int right_x = rc.right - 24 - col_w;
-
+            /* 3. Column Headers (Clay Layout) */
             SelectObject(hdc, g_font_primary_bold);
             SetTextColor(hdc, th->text_primary);
-            RECT rc_hdr_left = {left_x, 152, left_x + col_w, 172};
             char hdr_left_txt[128];
             if (g_has_zuma_dir && g_manage_dlg_data && g_manage_dlg_data->zuma_level_count > 0) {
                 snprintf(hdr_left_txt, sizeof(hdr_left_txt), "Zuma Deluxe Maps (%d)", g_manage_dlg_data->zuma_level_count);
             } else {
                 snprintf(hdr_left_txt, sizeof(hdr_left_txt), "Zuma Deluxe Maps");
             }
-            DrawTextA(hdc, hdr_left_txt, -1, &rc_hdr_left, DT_SINGLELINE | DT_LEFT | DT_TOP);
-
-            RECT rc_hdr_right = {right_x, 152, right_x + col_w, 172};
+            DrawTextA(hdc, hdr_left_txt, -1, &clay.rc_hdr_zuma, DT_SINGLELINE | DT_LEFT | DT_TOP);
             char hdr_right_txt[128];
             snprintf(hdr_right_txt, sizeof(hdr_right_txt), "Canvas Projects (%d in ./canvas/)", g_manage_dlg_data ? g_manage_dlg_data->canvas_count : 0);
-            DrawTextA(hdc, hdr_right_txt, -1, &rc_hdr_right, DT_SINGLELINE | DT_LEFT | DT_TOP);
+            DrawTextA(hdc, hdr_right_txt, -1, &clay.rc_hdr_canvas, DT_SINGLELINE | DT_LEFT | DT_TOP);
 
             /* 4. Left Box 50% Opacity Card when Zuma Folder NOT set */
             if (!g_has_zuma_dir || g_zuma_levels_dir[0] == '\0') {
-                RECT rc_dimmed = {left_x, 176, left_x + col_w, 416};
+                RECT rc_dimmed = clay.rc_list_zuma;
 
                 COLORREF dim_bg = (g_current_theme == THEME_DARK) ? RGB(22, 25, 30) : RGB(236, 239, 243);
                 HBRUSH dim_br = CreateSolidBrush(dim_bg);
@@ -11392,7 +11381,7 @@ static LRESULT CALLBACK ManageLevelsModalProc(HWND hwnd, UINT msg, WPARAM wParam
                 HPEN box_pen = CreatePen(PS_SOLID, 1, th->bar_border);
                 HPEN old_p = (HPEN)SelectObject(hdc, box_pen);
                 SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                Rectangle(hdc, left_x - 1, 175, left_x + col_w + 1, 176 + 240 + 1);
+                Rectangle(hdc, clay.rc_list_zuma.left - 1, clay.rc_list_zuma.top - 1, clay.rc_list_zuma.right + 1, clay.rc_list_zuma.bottom + 1);
                 SelectObject(hdc, old_p);
                 DeleteObject(box_pen);
             }
@@ -11402,21 +11391,21 @@ static LRESULT CALLBACK ManageLevelsModalProc(HWND hwnd, UINT msg, WPARAM wParam
                 HPEN box_pen = CreatePen(PS_SOLID, 1, th->bar_border);
                 HPEN old_p = (HPEN)SelectObject(hdc, box_pen);
                 SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                Rectangle(hdc, right_x - 1, 175, right_x + col_w + 1, 176 + 240 + 1);
+                Rectangle(hdc, clay.rc_list_canvas.left - 1, clay.rc_list_canvas.top - 1, clay.rc_list_canvas.right + 1, clay.rc_list_canvas.bottom + 1);
                 SelectObject(hdc, old_p);
                 DeleteObject(box_pen);
             }
 
             /* 5. Bottom Separator and Footer */
-            RECT rc_sep = {24, 468, rc.right - 24, 469};
+            RECT rc_sep = {clay.rc_header_title.left, clay.rc_btn_close.top - 8, rc.right - clay.rc_header_title.left, clay.rc_btn_close.top - 7};
             HBRUSH sep_br = CreateSolidBrush(th->bar_border);
             FillRect(hdc, &rc_sep, sep_br);
             DeleteObject(sep_br);
 
             SetTextColor(hdc, th->text_dim);
             SelectObject(hdc, g_font_primary_regular);
-            RECT rc_tip = {24, 480, rc.right - 130, 506};
-            DrawTextA(hdc, "Select a Zuma map on the left to import, or select a canvas project on the right to export.", -1, &rc_tip, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+            RECT rc_tip = {clay.rc_header_title.left, clay.rc_btn_close.top, clay.rc_btn_close.left - 12, clay.rc_btn_close.bottom};
+            DrawTextA(hdc, "Select a Zuma map on the left to import, or select a canvas project on the right to export.", -1, &rc_tip, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOCLIP);
 
             SelectObject(hdc, old_pen);
             DeleteObject(border_pen);
@@ -11746,21 +11735,27 @@ void show_manage_levels_dialog(HWND parent_hwnd) {
     g_manage_dlg_data->hwnd_dlg = hwnd_dlg;
     EnableWindow(parent_hwnd, FALSE);
 
+    /* Declarative layout computed 100% via Clay Flexbox Engine */
+    ZupatherClayMapManagerLayout clay;
+    zupather_clay_layout_map_manager(dlg_w, dlg_h, 0, &clay);
+
     /* 1. Button: Set Zuma Folder */
     g_manage_dlg_data->hwnd_btn_set_folder = CreateWindowA(
         "BUTTON", "Set Zuma Folder...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        556, 86, 164, 34, hwnd_dlg, (HMENU)ID_MANAGE_BTN_SET_FOLDER, hinst, NULL
+        clay.rc_btn_set_folder.left, clay.rc_btn_set_folder.top,
+        clay.rc_btn_set_folder.right - clay.rc_btn_set_folder.left,
+        clay.rc_btn_set_folder.bottom - clay.rc_btn_set_folder.top,
+        hwnd_dlg, (HMENU)ID_MANAGE_BTN_SET_FOLDER, hinst, NULL
     );
 
-    int col_w = 346;
-    int left_x = 24;
-    int right_x = 390;
-
-    /* 2. Left ListBox: Zuma Maps (0 extended style, ownerdrawn, themed dark scrollbar) */
+    /* 2. Left ListBox: Zuma Maps */
     g_manage_dlg_data->hwnd_list_zuma = CreateWindowExA(
         0, "LISTBOX", NULL,
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
-        left_x, 176, col_w, 240, hwnd_dlg, (HMENU)ID_MANAGE_LIST_ZUMA_LEVELS, hinst, NULL
+        clay.rc_list_zuma.left, clay.rc_list_zuma.top,
+        clay.rc_list_zuma.right - clay.rc_list_zuma.left,
+        clay.rc_list_zuma.bottom - clay.rc_list_zuma.top,
+        hwnd_dlg, (HMENU)ID_MANAGE_LIST_ZUMA_LEVELS, hinst, NULL
     );
     SendMessage(g_manage_dlg_data->hwnd_list_zuma, LB_SETITEMHEIGHT, 0, 20);
     apply_control_dark_mode(g_manage_dlg_data->hwnd_list_zuma, g_current_theme == THEME_DARK);
@@ -11768,14 +11763,20 @@ void show_manage_levels_dialog(HWND parent_hwnd) {
     /* 3. Left Action Button: Import to Canvas */
     g_manage_dlg_data->hwnd_btn_import = CreateWindowA(
         "BUTTON", "Import to Canvas", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        left_x, 426, col_w, 32, hwnd_dlg, (HMENU)ID_MANAGE_BTN_IMPORT, hinst, NULL
+        clay.rc_btn_import.left, clay.rc_btn_import.top,
+        clay.rc_btn_import.right - clay.rc_btn_import.left,
+        clay.rc_btn_import.bottom - clay.rc_btn_import.top,
+        hwnd_dlg, (HMENU)ID_MANAGE_BTN_IMPORT, hinst, NULL
     );
 
-    /* 4. Right ListBox: Canvas Projects (0 extended style, ownerdrawn, themed dark scrollbar) */
+    /* 4. Right ListBox: Canvas Projects */
     g_manage_dlg_data->hwnd_list_canvases = CreateWindowExA(
         0, "LISTBOX", NULL,
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP | LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS,
-        right_x, 176, col_w, 240, hwnd_dlg, (HMENU)ID_MANAGE_LIST_CANVASES, hinst, NULL
+        clay.rc_list_canvas.left, clay.rc_list_canvas.top,
+        clay.rc_list_canvas.right - clay.rc_list_canvas.left,
+        clay.rc_list_canvas.bottom - clay.rc_list_canvas.top,
+        hwnd_dlg, (HMENU)ID_MANAGE_LIST_CANVASES, hinst, NULL
     );
     SendMessage(g_manage_dlg_data->hwnd_list_canvases, LB_SETITEMHEIGHT, 0, 20);
     apply_control_dark_mode(g_manage_dlg_data->hwnd_list_canvases, g_current_theme == THEME_DARK);
@@ -11783,13 +11784,19 @@ void show_manage_levels_dialog(HWND parent_hwnd) {
     /* 5. Right Action Button: Export to Maps */
     g_manage_dlg_data->hwnd_btn_export = CreateWindowA(
         "BUTTON", "Export to Maps", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        right_x, 426, col_w, 32, hwnd_dlg, (HMENU)ID_MANAGE_BTN_EXPORT, hinst, NULL
+        clay.rc_btn_export.left, clay.rc_btn_export.top,
+        clay.rc_btn_export.right - clay.rc_btn_export.left,
+        clay.rc_btn_export.bottom - clay.rc_btn_export.top,
+        hwnd_dlg, (HMENU)ID_MANAGE_BTN_EXPORT, hinst, NULL
     );
 
     /* 6. Close Button */
     g_manage_dlg_data->hwnd_btn_close = CreateWindowA(
         "BUTTON", "Close", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
-        dlg_w - 24 - 116, 476, 96, 30, hwnd_dlg, (HMENU)ID_MANAGE_BTN_CLOSE, hinst, NULL
+        clay.rc_btn_close.left, clay.rc_btn_close.top,
+        clay.rc_btn_close.right - clay.rc_btn_close.left,
+        clay.rc_btn_close.bottom - clay.rc_btn_close.top,
+        hwnd_dlg, (HMENU)ID_MANAGE_BTN_CLOSE, hinst, NULL
     );
 
     /* Subclass both listboxes for context menus & hover tooltips */
@@ -14140,21 +14147,36 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             data->hwnd_dlg = hwnd;
             HINSTANCE hinst = GetModuleHandle(NULL);
 
+            ZupatherClayAboutLayout clay;
+            zupather_clay_layout_about(520, 0, &clay);
+
             data->hwnd_btn_check = CreateWindowA(
                 "BUTTON", "Check for Updates", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                18, 324, 136, 30, hwnd, (HMENU)ID_ABOUT_BTN_CHECK_UPDATES, hinst, NULL
+                clay.rc_btn_check_updates.left, clay.rc_btn_check_updates.top,
+                clay.rc_btn_check_updates.right - clay.rc_btn_check_updates.left,
+                clay.rc_btn_check_updates.bottom - clay.rc_btn_check_updates.top,
+                hwnd, (HMENU)ID_ABOUT_BTN_CHECK_UPDATES, hinst, NULL
             );
             data->hwnd_btn_kofi = CreateWindowA(
                 "BUTTON", "Buy Me a Coffee", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                164, 324, 136, 30, hwnd, (HMENU)ID_ABOUT_BTN_BUY_COFFEE, hinst, NULL
+                clay.rc_btn_buy_coffee.left, clay.rc_btn_buy_coffee.top,
+                clay.rc_btn_buy_coffee.right - clay.rc_btn_buy_coffee.left,
+                clay.rc_btn_buy_coffee.bottom - clay.rc_btn_buy_coffee.top,
+                hwnd, (HMENU)ID_ABOUT_BTN_BUY_COFFEE, hinst, NULL
             );
             data->hwnd_btn_github = CreateWindowA(
                 "BUTTON", "GitHub", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                310, 324, 91, 30, hwnd, (HMENU)ID_ABOUT_BTN_GITHUB, hinst, NULL
+                clay.rc_btn_github.left, clay.rc_btn_github.top,
+                clay.rc_btn_github.right - clay.rc_btn_github.left,
+                clay.rc_btn_github.bottom - clay.rc_btn_github.top,
+                hwnd, (HMENU)ID_ABOUT_BTN_GITHUB, hinst, NULL
             );
             data->hwnd_btn_close = CreateWindowA(
                 "BUTTON", "Close", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                411, 324, 91, 30, hwnd, (HMENU)ID_ABOUT_BTN_CLOSE, hinst, NULL
+                clay.rc_btn_close.left, clay.rc_btn_close.top,
+                clay.rc_btn_close.right - clay.rc_btn_close.left,
+                clay.rc_btn_close.bottom - clay.rc_btn_close.top,
+                hwnd, (HMENU)ID_ABOUT_BTN_CLOSE, hinst, NULL
             );
             return 0;
         }
@@ -14179,27 +14201,28 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
 
             SetBkMode(mem_dc, TRANSPARENT);
 
-            /* 2. Application Icon (48x48 at x=18, y=18) */
+            /* Declarative layout computed 100% via Clay Flexbox Engine */
+            ZupatherClayAboutLayout clay;
+            zupather_clay_layout_about(rc.right, 0, &clay);
+
+            /* 2. Application Icon */
             HINSTANCE hinst = GetModuleHandle(NULL);
             HICON hAppIcon = (HICON)LoadImageA(hinst, MAKEINTRESOURCEA(1), IMAGE_ICON, 48, 48, LR_DEFAULTCOLOR);
             if (!hAppIcon) hAppIcon = LoadIconA(hinst, MAKEINTRESOURCEA(1));
             if (hAppIcon) {
-                DrawIconEx(mem_dc, 18, 18, hAppIcon, 48, 48, 0, NULL, DI_NORMAL);
+                DrawIconEx(mem_dc, clay.rc_icon.left, clay.rc_icon.top, hAppIcon, 48, 48, 0, NULL, DI_NORMAL);
                 DestroyIcon(hAppIcon);
             }
 
             /* 3. Header Identity beside Icon */
-            RECT rc_title = { 78, 16, rc.right - 18, 38 };
             SetTextColor(mem_dc, th->text_accent_blue);
             SelectObject(mem_dc, g_font_title_bold);
-            DrawTextA(mem_dc, "ZuPather", -1, &rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "ZuPather", -1, &clay.rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_sub = { 78, 38, rc.right - 18, 56 };
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_bold);
-            DrawTextA(mem_dc, "Zuma Deluxe Path & Level Progression Editor", -1, &rc_sub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Zuma Deluxe Path & Level Progression Editor", -1, &clay.rc_subtitle, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_ver = { 78, 56, rc.right - 18, 74 };
             SetTextColor(mem_dc, th->text_accent_green);
             SelectObject(mem_dc, g_font_mono_bold);
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -14211,25 +14234,22 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
 #else
 #define ZUPATHER_ARCH_LABEL " (32-bit x86)"
 #endif
-            DrawTextA(mem_dc, "Version " ZUPATHER_VERSION_STR ZUPATHER_ARCH_LABEL, -1, &rc_ver, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Version " ZUPATHER_VERSION_STR ZUPATHER_ARCH_LABEL, -1, &clay.rc_version, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 #undef ZUPATHER_ARCH_LABEL
 
-            /* 4. Concise 2-Line Summary (x=18..502, y=88..122) */
-            RECT rc_desc = { 18, 88, rc.right - 18, 122 };
+            /* 4. Concise 2-Line Summary (Clay Layout) */
             SetTextColor(mem_dc, th->text_secondary);
             SelectObject(mem_dc, g_font_primary_regular);
             DrawTextA(mem_dc,
                 "A modding utility for authoring custom Bezier ball tracks (.dat), curve "
                 "spans, stage overlays, and levels.xml progressions for Zuma Deluxe.",
-                -1, &rc_desc, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
+                -1, &clay.rc_desc, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
 
-            /* 5. Software Information Card (x=18..502, y=134..310, w=484, h=176) */
-            int card_x = 18;
-            int card_y = 134;
-            int card_w = rc.right - 36;
-            int card_h = 176;
-
-            draw_settings_card(mem_dc, card_x, card_y, card_w, card_h, "SOFTWARE INFORMATION", th, is_dark);
+            /* 5. Software Information Card (Clay Layout) */
+            draw_settings_card(mem_dc, clay.rc_card_info.left, clay.rc_card_info.top,
+                               clay.rc_card_info.right - clay.rc_card_info.left,
+                               clay.rc_card_info.bottom - clay.rc_card_info.top,
+                               "SOFTWARE INFORMATION", th, is_dark);
 
             static const struct {
                 const char *label;
@@ -14244,19 +14264,14 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 { "Copyright:",         "Copyright (c) 2026 Rizky Bayuu. All rights reserved." }
             };
 
-            int row_y = card_y + 36;
             for (int i = 0; i < 7; ++i) {
-                RECT rc_lbl = { card_x + 12, row_y, card_x + 124, row_y + 18 };
                 SetTextColor(mem_dc, th->text_secondary);
                 SelectObject(mem_dc, g_font_primary_bold);
-                DrawTextA(mem_dc, s_info_rows[i].label, -1, &rc_lbl, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+                DrawTextA(mem_dc, s_info_rows[i].label, -1, &clay.rc_info_row_lbl[i], DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
-                RECT rc_val = { card_x + 128, row_y, card_x + card_w - 12, row_y + 18 };
                 SetTextColor(mem_dc, th->text_primary);
                 SelectObject(mem_dc, g_font_primary_regular);
-                DrawTextA(mem_dc, s_info_rows[i].val, -1, &rc_val, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-                row_y += 19;
+                DrawTextA(mem_dc, s_info_rows[i].val, -1, &clay.rc_info_row_val[i], DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
             }
 
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);

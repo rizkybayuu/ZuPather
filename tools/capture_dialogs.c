@@ -106,16 +106,16 @@ static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
     stbi_write_png(path1, w, h, 4, rgba, w * 4);
     stbi_write_png(path2, w, h, 4, rgba, w * 4);
 
-    /* Also write _v044 version to bust any browser webview image caching */
+    /* Also write _v045 version to bust any browser webview image caching */
     char v_name[MAX_PATH];
     char path1_v[MAX_PATH];
     char path2_v[MAX_PATH];
     const char *dot = strrchr(filename, '.');
     if (dot) {
         int base_len = (int)(dot - filename);
-        snprintf(v_name, sizeof(v_name), "%.*s_v044%s", base_len, filename, dot);
+        snprintf(v_name, sizeof(v_name), "%.*s_v045%s", base_len, filename, dot);
     } else {
-        snprintf(v_name, sizeof(v_name), "%s_v044", filename);
+        snprintf(v_name, sizeof(v_name), "%s_v045", filename);
     }
     snprintf(path1_v, sizeof(path1_v), "C:\\Users\\Rizky Bayuu\\.gemini\\antigravity\\brain\\388ab8fd-0878-462a-a68f-59e826fc8485\\%s", v_name);
     snprintf(path2_v, sizeof(path2_v), "docs\\mockups\\%s", v_name);
@@ -746,6 +746,321 @@ static void render_settings_section(const char *filename) {
     DeleteObject(bm);
 }
 
+
+/* ========================================================================= */
+/* Map Manager Modal Offscreen Renderer (100% Clay Flexbox)                 */
+/* ========================================================================= */
+static void render_map_manager_dialog(const char *filename) {
+    int w = 760;
+    int h = 550;
+    int top_offset = 28;
+
+    ZupatherClayMapManagerLayout clay;
+    zupather_clay_layout_map_manager(w, h, top_offset, &clay);
+
+    HBITMAP bm = NULL;
+    uint32_t *bits = NULL;
+    HDC hdc = create_dib_dc(w, h, &bm, &bits);
+
+    RECT rc = { 0, 0, w, h };
+    HBRUSH bg_br = CreateSolidBrush(RGB(22, 26, 33));
+    FillRect(hdc, &rc, bg_br);
+    DeleteObject(bg_br);
+    draw_title_bar(hdc, w, "Map Manager");
+
+    SetBkMode(hdc, TRANSPARENT);
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_bold);
+
+    /* 1. Header Title & Subtitle */
+    SetTextColor(hdc, RGB(240, 243, 246));
+    DrawTextA(hdc, "Map Manager", -1, &clay.rc_header_title, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+
+    SetTextColor(hdc, RGB(160, 172, 190));
+    SelectObject(hdc, s_font_primary_regular);
+    DrawTextA(hdc, "Bridge Zuma Deluxe maps with ZuPather canvas projects (Import & Export)", -1, &clay.rc_header_sub, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+
+    /* 2. Top Card: Zuma Folder Configuration */
+    HBRUSH card_br = CreateSolidBrush(RGB(30, 34, 42));
+    FillRect(hdc, &clay.rc_card_folder, card_br);
+    DeleteObject(card_br);
+
+    HPEN card_pen = CreatePen(PS_SOLID, 1, RGB(55, 62, 75));
+    HPEN old_pen = (HPEN)SelectObject(hdc, card_pen);
+    SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Rectangle(hdc, clay.rc_card_folder.left, clay.rc_card_folder.top, clay.rc_card_folder.right, clay.rc_card_folder.bottom);
+
+    SelectObject(hdc, s_font_primary_bold);
+    SetTextColor(hdc, RGB(220, 228, 242));
+    DrawTextA(hdc, "Zuma Deluxe Folder:", -1, &clay.rc_folder_label, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+
+    SetTextColor(hdc, RGB(80, 215, 130));
+    DrawTextA(hdc, "Linked: C:\\Games\\Zuma Deluxe", -1, &clay.rc_folder_status, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+    SetTextColor(hdc, RGB(140, 150, 165));
+    SelectObject(hdc, s_font_primary_regular);
+    DrawTextA(hdc, "Verified levels.xml (22 map definitions active)", -1, &clay.rc_folder_hint, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+
+    draw_button(hdc, clay.rc_btn_set_folder, "Set Zuma Folder...", false, false);
+
+    /* 3. Left Column: Zuma Maps */
+    SelectObject(hdc, s_font_primary_bold);
+    SetTextColor(hdc, RGB(220, 228, 242));
+    DrawTextA(hdc, "Zuma Deluxe Maps (22)", -1, &clay.rc_hdr_zuma, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+
+    HBRUSH list_br = CreateSolidBrush(RGB(20, 24, 32));
+    FillRect(hdc, &clay.rc_list_zuma, list_br);
+    DeleteObject(list_br);
+    Rectangle(hdc, clay.rc_list_zuma.left - 1, clay.rc_list_zuma.top - 1, clay.rc_list_zuma.right + 1, clay.rc_list_zuma.bottom + 1);
+
+    static const char *s_zuma_items[8] = {
+        "spiral (Spiral of Doom)", "riverbed (Riverbed Inlet)", "volcano (Mount Zuma)",
+        "temple (Temple of Zukulkan)", "claw (Dark Claw Pass)", "serpent (Serpent Caverns)",
+        "pyramid (Pyramid Steps)", "dune (Shifting Dunes)"
+    };
+    SelectObject(hdc, s_font_primary_regular);
+    for (int i = 0; i < 8; ++i) {
+        RECT rc_item = { clay.rc_list_zuma.left + 8, clay.rc_list_zuma.top + 4 + i * 26, clay.rc_list_zuma.right - 8, clay.rc_list_zuma.top + 4 + (i + 1) * 26 };
+        if (i == 0) {
+            HBRUSH sel_br = CreateSolidBrush(RGB(35, 75, 140));
+            FillRect(hdc, &rc_item, sel_br);
+            DeleteObject(sel_br);
+            SetTextColor(hdc, RGB(255, 255, 255));
+        } else {
+            SetTextColor(hdc, RGB(190, 200, 215));
+        }
+        DrawTextA(hdc, s_zuma_items[i], -1, &rc_item, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    }
+    draw_button(hdc, clay.rc_btn_import, "Import to Canvas", false, false);
+
+    /* 4. Right Column: Canvas Projects */
+    SelectObject(hdc, s_font_primary_bold);
+    SetTextColor(hdc, RGB(220, 228, 242));
+    DrawTextA(hdc, "Canvas Projects (6 in ./canvas/)", -1, &clay.rc_hdr_canvas, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+
+    FillRect(hdc, &clay.rc_list_canvas, list_br = CreateSolidBrush(RGB(20, 24, 32)));
+    DeleteObject(list_br);
+    Rectangle(hdc, clay.rc_list_canvas.left - 1, clay.rc_list_canvas.top - 1, clay.rc_list_canvas.right + 1, clay.rc_list_canvas.bottom + 1);
+
+    static const char *s_canvas_items[6] = {
+        "level1_remake.zupath", "volcano_expert.zupath", "serpent_dual_track.zupath",
+        "custom_waterfall.zupath", "retro_space_maze.zupath", "temple_challenge.zupath"
+    };
+    SelectObject(hdc, s_font_primary_regular);
+    for (int i = 0; i < 6; ++i) {
+        RECT rc_item = { clay.rc_list_canvas.left + 8, clay.rc_list_canvas.top + 4 + i * 26, clay.rc_list_canvas.right - 8, clay.rc_list_canvas.top + 4 + (i + 1) * 26 };
+        SetTextColor(hdc, RGB(190, 200, 215));
+        DrawTextA(hdc, s_canvas_items[i], -1, &rc_item, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    }
+    draw_button(hdc, clay.rc_btn_export, "Export to Maps", false, false);
+
+    /* 5. Footer Row */
+    RECT rc_sep = { clay.rc_header_title.left, clay.rc_btn_close.top - 10, w - clay.rc_header_title.left, clay.rc_btn_close.top - 9 };
+    HBRUSH sep_br = CreateSolidBrush(RGB(55, 62, 75));
+    FillRect(hdc, &rc_sep, sep_br);
+    DeleteObject(sep_br);
+
+    RECT rc_tip = { clay.rc_header_title.left, clay.rc_btn_close.top, clay.rc_btn_close.left - 12, clay.rc_btn_close.bottom };
+    SetTextColor(hdc, RGB(130, 140, 155));
+    DrawTextA(hdc, "Select a Zuma map on the left to import, or select a canvas project on the right to export.", -1, &rc_tip, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+
+    draw_button(hdc, clay.rc_btn_close, "Close", false, false);
+
+    SelectObject(hdc, old_pen);
+    DeleteObject(card_pen);
+
+    draw_window_border(hdc, w, h);
+    SelectObject(hdc, old_f);
+    save_png(bits, w, h, filename);
+
+    DeleteDC(hdc);
+    DeleteObject(bm);
+}
+
+/* ========================================================================= */
+/* About ZuPather Modal Offscreen Renderer (100% Clay Flexbox)               */
+/* ========================================================================= */
+static void render_about_dialog(const char *filename) {
+    int w = 520;
+    int top_offset = 28;
+
+    ZupatherClayAboutLayout clay;
+    zupather_clay_layout_about(w, top_offset, &clay);
+
+    int h = clay.dialog_height;
+
+    HBITMAP bm = NULL;
+    uint32_t *bits = NULL;
+    HDC hdc = create_dib_dc(w, h, &bm, &bits);
+
+    RECT rc = { 0, 0, w, h };
+    HBRUSH bg_br = CreateSolidBrush(RGB(22, 26, 33));
+    FillRect(hdc, &rc, bg_br);
+    DeleteObject(bg_br);
+    draw_title_bar(hdc, w, "About ZuPather");
+
+    SetBkMode(hdc, TRANSPARENT);
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_bold);
+
+    /* 1. Header Icon Mockup */
+    HBRUSH icon_br = CreateSolidBrush(RGB(35, 75, 140));
+    FillRect(hdc, &clay.rc_icon, icon_br);
+    DeleteObject(icon_br);
+    HPEN icon_pen = CreatePen(PS_SOLID, 1, RGB(96, 165, 250));
+    HPEN old_pen = (HPEN)SelectObject(hdc, icon_pen);
+    SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Rectangle(hdc, clay.rc_icon.left, clay.rc_icon.top, clay.rc_icon.right, clay.rc_icon.bottom);
+    DeleteObject(icon_pen);
+
+    /* 2. Header Text Identity */
+    SetTextColor(hdc, RGB(96, 165, 250));
+    SelectObject(hdc, s_font_title_bold);
+    DrawTextA(hdc, "ZuPather", -1, &clay.rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    SetTextColor(hdc, RGB(240, 243, 246));
+    SelectObject(hdc, s_font_primary_bold);
+    DrawTextA(hdc, "Zuma Deluxe Path & Level Progression Editor", -1, &clay.rc_subtitle, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    SetTextColor(hdc, RGB(80, 215, 130));
+    SelectObject(hdc, s_font_mono_bold);
+    DrawTextA(hdc, "Version v0.4.2 (32-bit x86)", -1, &clay.rc_version, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    /* 3. Summary Description */
+    SetTextColor(hdc, RGB(160, 172, 190));
+    SelectObject(hdc, s_font_primary_regular);
+    DrawTextA(hdc,
+        "A modding utility for authoring custom Bezier ball tracks (.dat), curve "
+        "spans, stage overlays, and levels.xml progressions for Zuma Deluxe.",
+        -1, &clay.rc_desc, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
+
+    /* 4. Software Information Card */
+    draw_settings_card_box(hdc, clay.rc_card_info.left, clay.rc_card_info.top,
+                           clay.rc_card_info.right - clay.rc_card_info.left,
+                           clay.rc_card_info.bottom - clay.rc_card_info.top,
+                           "SOFTWARE INFORMATION");
+
+    static const struct {
+        const char *label;
+        const char *val;
+    } s_info[7] = {
+        { "Author / Creator:",  "Rizky Bayuu (@rizkybayuu)" },
+        { "Target Game:",       "PopCap Zuma Deluxe (1.0 / 1.1.0.0)" },
+        { "Curve & Vector:",    "Zuma .dat, SVG, AI, EPS, PSD, PDF, Affinity (.af)" },
+        { "Image Formats:",     "PNG, JPG, WebP, GIF, BMP, TIFF, ICO, PopCap .img" },
+        { "Video & Config:",    "MP4, MKV, WebM, AVI, MOV, WMV, levels.xml" },
+        { "Software License:",  "MIT License (Free & Open Source Software)" },
+        { "Copyright:",         "Copyright (c) 2026 Rizky Bayuu. All rights reserved." }
+    };
+
+    for (int i = 0; i < 7; ++i) {
+        SetTextColor(hdc, RGB(140, 150, 165));
+        SelectObject(hdc, s_font_primary_bold);
+        DrawTextA(hdc, s_info[i].label, -1, &clay.rc_info_row_lbl[i], DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+
+        SetTextColor(hdc, RGB(220, 228, 242));
+        SelectObject(hdc, s_font_primary_regular);
+        DrawTextA(hdc, s_info[i].val, -1, &clay.rc_info_row_val[i], DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+    }
+
+    /* 5. Bottom Action Buttons */
+    draw_button(hdc, clay.rc_btn_check_updates, "Check for Updates", false, false);
+    draw_button(hdc, clay.rc_btn_buy_coffee, "Buy Me a Coffee", false, false);
+    draw_button(hdc, clay.rc_btn_github, "GitHub", false, false);
+    draw_button(hdc, clay.rc_btn_close, "Close", false, false);
+
+    SelectObject(hdc, old_pen);
+    draw_window_border(hdc, w, h);
+    SelectObject(hdc, old_f);
+    save_png(bits, w, h, filename);
+
+    DeleteDC(hdc);
+    DeleteObject(bm);
+}
+
+/* ========================================================================= */
+/* HUD Floating Tools & Guide Panels Offscreen Renderer                      */
+/* ========================================================================= */
+static void render_hud_tools_panels(const char *filename) {
+    int w = 580;
+    int h = 320;
+
+    HBITMAP bm = NULL;
+    uint32_t *bits = NULL;
+    HDC hdc = create_dib_dc(w, h, &bm, &bits);
+
+    RECT rc = { 0, 0, w, h };
+    HBRUSH bg_br = CreateSolidBrush(RGB(22, 26, 33));
+    FillRect(hdc, &rc, bg_br);
+    DeleteObject(bg_br);
+    draw_title_bar(hdc, w, "HUD Floating Tools & Guide Panels (Vector Chevrons)");
+
+    SetBkMode(hdc, TRANSPARENT);
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_bold);
+
+    /* Panel 1: Curve Tools Expanded (with Up Vector Triangle) */
+    RECT rc_p1 = { 20, 44, 280, 290 };
+    draw_settings_card_box(hdc, rc_p1.left, rc_p1.top, rc_p1.right - rc_p1.left, rc_p1.bottom - rc_p1.top, "CURVE TOOLS (EXPANDED)");
+
+    RECT rc_up = { rc_p1.right - 24, rc_p1.top + 8, rc_p1.right - 8, rc_p1.top + 24 };
+    draw_ui_chevron_triangle(hdc, rc_up, CHEVRON_UP, RGB(160, 175, 195));
+
+    SelectObject(hdc, s_font_primary_regular);
+    SetTextColor(hdc, RGB(220, 228, 242));
+    RECT rc_r1 = { rc_p1.left + 16, rc_p1.top + 42, rc_p1.right - 16, rc_p1.top + 62 };
+    DrawTextA(hdc, "Sub-mode: Priority (Depth Sorting)", -1, &rc_r1, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+
+    RECT rc_btn_dd = { rc_p1.left + 16, rc_p1.top + 72, rc_p1.right - 16, rc_p1.top + 98 };
+    draw_settings_combobox(hdc, rc_btn_dd, "01: Default Overlap");
+
+    RECT rc_chk1 = { rc_p1.left + 16, rc_p1.top + 112, rc_p1.right - 16, rc_p1.top + 132 };
+    draw_settings_custom_chk_rect(hdc, rc_chk1, "Tunnel Visibility Clip", true, false);
+
+    RECT rc_chk2 = { rc_p1.left + 16, rc_p1.top + 140, rc_p1.right - 16, rc_p1.top + 160 };
+    draw_settings_custom_chk_rect(hdc, rc_chk2, "Auto-Snap Handles (Shift)", true, false);
+
+    /* Panel 2: Collapsed State (with Down Vector Triangle) */
+    RECT rc_p2 = { 300, 44, 560, 84 };
+    draw_settings_card_box(hdc, rc_p2.left, rc_p2.top, rc_p2.right - rc_p2.left, rc_p2.bottom - rc_p2.top, NULL);
+
+    SetTextColor(hdc, RGB(96, 165, 250));
+    SelectObject(hdc, s_font_primary_bold);
+    RECT rc_p2_t = { rc_p2.left + 12, rc_p2.top + 10, rc_p2.right - 40, rc_p2.top + 30 };
+    DrawTextA(hdc, "[?] Guide: Draw Mode", -1, &rc_p2_t, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+
+    RECT rc_down = { rc_p2.right - 24, rc_p2.top + 10, rc_p2.right - 8, rc_p2.top + 26 };
+    draw_ui_chevron_triangle(hdc, rc_down, CHEVRON_DOWN, RGB(160, 175, 195));
+
+    /* Panel 3: Element Tools Collapsed (with Down Vector Triangle) */
+    RECT rc_p3 = { 300, 96, 560, 136 };
+    draw_settings_card_box(hdc, rc_p3.left, rc_p3.top, rc_p3.right - rc_p3.left, rc_p3.bottom - rc_p3.top, NULL);
+
+    SetTextColor(hdc, RGB(220, 228, 242));
+    RECT rc_p3_t = { rc_p3.left + 12, rc_p3.top + 10, rc_p3.right - 40, rc_p3.top + 30 };
+    DrawTextA(hdc, "Element Tools (Frog & Coins)", -1, &rc_p3_t, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+
+    RECT rc_down2 = { rc_p3.right - 24, rc_p3.top + 10, rc_p3.right - 8, rc_p3.top + 26 };
+    draw_ui_chevron_triangle(hdc, rc_down2, CHEVRON_DOWN, RGB(160, 175, 195));
+
+    /* Panel 4: Affinity Blend Modes Dropdown with vector chevrons & vector checkmark */
+    RECT rc_p4 = { 300, 148, 560, 290 };
+    draw_settings_card_box(hdc, rc_p4.left, rc_p4.top, rc_p4.right - rc_p4.left, rc_p4.bottom - rc_p4.top, "AFFINITY BLEND MODES");
+
+    RECT rc_dd_b = { rc_p4.left + 16, rc_p4.top + 42, rc_p4.right - 16, rc_p4.top + 68 };
+    draw_settings_combobox(hdc, rc_dd_b, "04: Screen (Affinity)");
+
+    RECT rc_chk_b1 = { rc_p4.left + 16, rc_p4.top + 80, rc_p4.right - 16, rc_p4.top + 100 };
+    draw_settings_custom_chk_rect(hdc, rc_chk_b1, "Preserve Alpha Gradient", true, false);
+
+    RECT rc_chk_b2 = { rc_p4.left + 16, rc_p4.top + 108, rc_p4.right - 16, rc_p4.top + 128 };
+    draw_settings_custom_chk_rect(hdc, rc_chk_b2, "Color Burn Compensation", false, false);
+
+    draw_window_border(hdc, w, h);
+    SelectObject(hdc, old_f);
+    save_png(bits, w, h, filename);
+
+    DeleteDC(hdc);
+    DeleteObject(bm);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("Starting capture_dialogs...\n");
@@ -917,8 +1232,18 @@ int main(void) {
         480, 3, false, "OK", NULL, false, false, false
     );
 
+    
+    /* 17. Map Manager Modal (100% Clay Flexbox) */
+    render_map_manager_dialog("ui_dialog_map_manager.png");
+
+    /* 18. About ZuPather Modal (100% Clay Flexbox) */
+    render_about_dialog("ui_dialog_about.png");
+
+    /* 19. HUD Floating Tools & Guide Panels (Vector Chevrons) */
+    render_hud_tools_panels("ui_hud_tools_panels.png");
+
     printf("\n=======================================================\n");
-    printf(" [SUCCESS] All 16 Dialog States Successfully Captured! \n");
+    printf(" [SUCCESS] All 19 Dialog States Successfully Captured! \n");
     printf("=======================================================\n");
     return 0;
 }
