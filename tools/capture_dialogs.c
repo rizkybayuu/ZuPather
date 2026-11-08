@@ -1336,8 +1336,8 @@ int main(void) {
         "Teleport Clump Hazard Detected (+1.00)",
         "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Full native instant portal teleportation.\n"
-        " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
+        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Native instant portal teleportation supported.\n"
+        " * Zuma Deluxe Vanilla: Teleportation is not supported. Vanilla Zuma only supports ball spacing up to 40.6 px. Running this path in Vanilla Zuma (or ZuCompleluxe <= v0.6.1.4) will fall back to standard curve movement.\n\n"
         "Do you want to proceed with this extreme teleportation value?",
         600, 1, true, "OK", "Cancel", false, true, false, false
     );
@@ -1347,8 +1347,8 @@ int main(void) {
         "Teleport Clump Hazard Detected (+1.00)",
         "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Full native instant portal teleportation.\n"
-        " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
+        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Native instant portal teleportation supported.\n"
+        " * Zuma Deluxe Vanilla: Teleportation is not supported. Vanilla Zuma only supports ball spacing up to 40.6 px. Running this path in Vanilla Zuma (or ZuCompleluxe <= v0.6.1.4) will fall back to standard curve movement.\n\n"
         "Do you want to proceed with this extreme teleportation value?",
         600, 1, true, "OK", "Cancel", false, true, false, false
     );
@@ -1381,22 +1381,22 @@ int main(void) {
     render_modal_warning(
         "ui_dialog_curve_clamp_loose.png",
         "Curve Clamp Warning - ZuPather",
-        "Extended Loose Spacing (>= 40.7 px)",
-        "Extended loose clump detected (ball spacing >= 40.7 px).\n\n"
+        "Extended Loose Spacing (> 40.6 px)",
+        "Extended loose ball spacing detected (> 40.6 px).\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2+: Extended loose ball dynamics supported natively.\n"
-        " * Zuma Deluxe Vanilla: Maximum supported ball spacing is 40.6 px. Spacing >= 40.7 px will fall back to vanilla clamp limit (~40.6 px) during gameplay.\n\n"
+        " * ZuCompleluxe v0.6.2+: Extended loose ball spacing (> 40.6 px) supported natively.\n"
+        " * Zuma Deluxe Vanilla: Maximum supported ball spacing is 40.6 px (1.27 px x 32 waypoints). Any spacing exceeding 40.6 px will be clamped to the vanilla limit during gameplay.\n\n"
         "Do you want to keep this loose spacing?",
         580, 1, true, "OK", "Cancel", false, true, false, false
     );
     render_modal_warning(
         "ui_dialog_first_clump_loose_draw.png",
         "Curve Clamp Warning - ZuPather",
-        "Extended Loose Spacing (>= 40.7 px)",
-        "Extended loose clump detected (ball spacing >= 40.7 px).\n\n"
+        "Extended Loose Spacing (> 40.6 px)",
+        "Extended loose ball spacing detected (> 40.6 px).\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2+: Extended loose ball dynamics supported natively.\n"
-        " * Zuma Deluxe Vanilla: Maximum supported ball spacing is 40.6 px. Spacing >= 40.7 px will fall back to vanilla clamp limit (~40.6 px) during gameplay.\n\n"
+        " * ZuCompleluxe v0.6.2+: Extended loose ball spacing (> 40.6 px) supported natively.\n"
+        " * Zuma Deluxe Vanilla: Maximum supported ball spacing is 40.6 px (1.27 px x 32 waypoints). Any spacing exceeding 40.6 px will be clamped to the vanilla limit during gameplay.\n\n"
         "Do you want to keep this loose spacing?",
         580, 1, true, "OK", "Cancel", false, true, false, false
     );

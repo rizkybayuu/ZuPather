@@ -6963,8 +6963,8 @@ bool show_teleport_warning_dialog(HWND parent_hwnd) {
     const char *body =
         "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Full native instant portal teleportation.\n"
-        " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
+        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Native instant portal teleportation supported.\n"
+        " * Zuma Deluxe Vanilla: Teleportation is not supported. Vanilla Zuma only supports ball spacing up to 40.6 px. Running this path in Vanilla Zuma (or ZuCompleluxe <= v0.6.1.4) will fall back to standard curve movement.\n\n"
         "Do you want to proceed with this extreme teleportation value?";
 
     bool chk_sess = false, chk_perm = false;
@@ -7013,12 +7013,12 @@ bool show_clump_loose_warning_dialog(HWND parent_hwnd) {
         return true;
     }
     const char *title = "Curve Clamp Warning - ZuPather";
-    const char *header = "Extended Loose Spacing (>= 40.7 px)";
+    const char *header = "Extended Loose Spacing (> 40.6 px)";
     const char *body =
-        "Extended loose clump detected (ball spacing >= 40.7 px).\n\n"
+        "Extended loose ball spacing detected (> 40.6 px).\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2+: Extended loose ball dynamics supported natively.\n"
-        " * Zuma Deluxe Vanilla: Maximum supported ball spacing is 40.6 px. Spacing >= 40.7 px will fall back to vanilla clamp limit (~40.6 px) during gameplay.\n\n"
+        " * ZuCompleluxe v0.6.2+: Extended loose ball spacing (> 40.6 px) supported natively.\n"
+        " * Zuma Deluxe Vanilla: Maximum supported ball spacing is 40.6 px (1.27 px x 32 waypoints). Any spacing exceeding 40.6 px will be clamped to the vanilla limit during gameplay.\n\n"
         "Do you want to keep this loose spacing?";
 
     bool chk_sess = false, chk_perm = false;
@@ -7036,7 +7036,27 @@ bool show_clump_loose_warning_dialog(HWND parent_hwnd) {
 }
 
 void check_first_draw_clamp_warning(HWND hwnd) {
-    if (g_active_path_idx < 0 || g_active_path_idx >= g_path_count) return;
+    if (g_active_path_idx < 0 || g_active_path_idx >= g_path_count) {
+        if (g_path_count > 0) {
+            if (g_var_clamp_val >= 0.995f) {
+                if (!show_teleport_warning_dialog(hwnd)) {
+                    sync_active_clamp_span_value(0.0f);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            } else if (g_var_clamp_val <= -0.995f) {
+                if (!show_clump_trap_warning_dialog(hwnd)) {
+                    sync_active_clamp_span_value(0.0f);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            } else if (clamp_to_pixel_spacing(g_var_clamp_val) >= 40.6f) {
+                if (!show_clump_loose_warning_dialog(hwnd)) {
+                    sync_active_clamp_span_value(0.0f);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                }
+            }
+        }
+        return;
+    }
     BezierPath *bp = &g_paths[g_active_path_idx];
 
     if (g_var_clamp_val >= 0.995f || bezier_path_has_teleport(bp)) {
@@ -12284,7 +12304,7 @@ static LRESULT CALLBACK SettingsUndoEditSubclassProc(HWND hwnd, UINT msg, WPARAM
                 int h = rc.bottom - rc.top;
                 bool has_focus = (GetFocus() == hwnd);
                 COLORREF bd_col = has_focus ? (is_dark ? RGB(56, 189, 248) : RGB(37, 99, 235))
-                                            : (is_dark ? RGB(55, 65, 81) : RGB(200, 206, 218));
+                                            : (is_dark ? RGB(70, 78, 92) : RGB(200, 206, 218));
                 HPEN pen = CreatePen(PS_SOLID, 1, bd_col);
                 HPEN old_pen = (HPEN)SelectObject(hdc, pen);
                 SelectObject(hdc, GetStockObject(NULL_BRUSH));
@@ -12524,15 +12544,17 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                      clay.rc_chk_smooth_scroll, &data->chk_smooth_scroll);
 
             /* Section 2: Action History Edit (Clay Layout) */
+            int edit_w = clay.rc_edit_undo_limit.right - clay.rc_edit_undo_limit.left;
+            int edit_h = 22;
+            int edit_y = clay.rc_edit_undo_limit.top + (clay.rc_edit_undo_limit.bottom - clay.rc_edit_undo_limit.top - edit_h) / 2;
             data->hwnd_edit_undo_limit = CreateWindowExA(
                 0, "EDIT", "64",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_CENTER,
-                clay.rc_edit_undo_limit.left, clay.rc_edit_undo_limit.top,
-                clay.rc_edit_undo_limit.right - clay.rc_edit_undo_limit.left,
-                clay.rc_edit_undo_limit.bottom - clay.rc_edit_undo_limit.top,
+                clay.rc_edit_undo_limit.left, edit_y,
+                edit_w, edit_h,
                 hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
             );
-            SendMessage(data->hwnd_edit_undo_limit, WM_SETFONT, (WPARAM)g_font_mono_bold, TRUE);
+            SendMessage(data->hwnd_edit_undo_limit, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             SendMessage(data->hwnd_edit_undo_limit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(4, 4));
             s_orig_settings_edit_proc = (WNDPROC)SetWindowLongPtrA(data->hwnd_edit_undo_limit, GWLP_WNDPROC, (LONG_PTR)SettingsUndoEditSubclassProc);
             apply_control_dark_mode(data->hwnd_edit_undo_limit, is_dark);

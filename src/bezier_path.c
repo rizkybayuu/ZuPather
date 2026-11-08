@@ -1506,6 +1506,14 @@ bool bezier_path_has_zero_clump_trap(const BezierPath *path) {
             return true;
         }
     }
+    if (path->cache.baked_spans) {
+        for (int k = 0; k < path->cache.baked_span_count; ++k) {
+            const BakedSpan *b = &path->cache.baked_spans[k];
+            if (b->active && b->has_clamp && b->clamp_val <= -0.995f) {
+                return true;
+            }
+        }
+    }
     return false;
 }
 
@@ -1514,6 +1522,14 @@ bool bezier_path_has_teleport(const BezierPath *path) {
     for (int k = 0; k < path->span_count; ++k) {
         if (path->spans[k].has_clamp && path->spans[k].clamp_val >= 0.995f) {
             return true;
+        }
+    }
+    if (path->cache.baked_spans) {
+        for (int k = 0; k < path->cache.baked_span_count; ++k) {
+            const BakedSpan *b = &path->cache.baked_spans[k];
+            if (b->active && b->has_clamp && b->clamp_val >= 0.995f) {
+                return true;
+            }
         }
     }
     return false;
@@ -1525,6 +1541,15 @@ bool bezier_path_has_extended_loose(const BezierPath *path) {
         if (path->spans[k].has_clamp && path->spans[k].clamp_val < 0.995f) {
             float sp = clamp_to_pixel_spacing(path->spans[k].clamp_val);
             if (sp >= 40.6f) return true;
+        }
+    }
+    if (path->cache.baked_spans) {
+        for (int k = 0; k < path->cache.baked_span_count; ++k) {
+            const BakedSpan *b = &path->cache.baked_spans[k];
+            if (b->active && b->has_clamp && b->clamp_val < 0.995f) {
+                float sp = clamp_to_pixel_spacing(b->clamp_val);
+                if (sp >= 40.6f) return true;
+            }
         }
     }
     return false;

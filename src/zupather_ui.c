@@ -1,4 +1,4 @@
-﻿#include "zupather_state.h"
+#include "zupather_state.h"
 #include "hud_overlay.h"
 #include "canvas_render.h"
 #include "level_io.h"
@@ -679,6 +679,7 @@ static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
             if (hwnd == g_edit_clamp_dist) {
                 SetFocus(main_wnd);
                 InvalidateRect(main_wnd, NULL, FALSE);
+                check_first_draw_clamp_warning(main_wnd);
                 return 0;
             }
             if (hwnd == g_edit_preview_title) {
@@ -6891,6 +6892,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                 true, g_var_clamp_val
                             );
                             undo_snapshot_capture("Set Curve Clumping");
+                            check_first_draw_clamp_warning(hwnd);
                         }
                     }
                 }
