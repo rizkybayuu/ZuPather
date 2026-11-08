@@ -1,4 +1,4 @@
-#ifndef ZUPATHER_STATE_H
+﻿#ifndef ZUPATHER_STATE_H
 #define ZUPATHER_STATE_H
 
 #if defined(_WIN32) && !defined(__APPLE__)
@@ -747,6 +747,8 @@ void sync_clamp_dist_edit_box(void);
 void sync_active_clamp_span_value(float new_val);
 void sync_active_prio_span_value(uint8_t new_val);
 bool canvas_has_zero_clump_trap(void);
+bool canvas_has_teleport(void);
+bool canvas_has_extended_loose(void);
 bool canvas_has_full_path_teleport(void);
 
 extern int  g_tb_scroll_x;

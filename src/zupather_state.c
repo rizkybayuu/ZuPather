@@ -1,4 +1,4 @@
-#include "zupather_state.h"
+﻿#include "zupather_state.h"
 #include "dialog_modals.h"
 #include "svg_path.h"
 #include "undo_redo.h"
@@ -331,6 +331,20 @@ bool canvas_has_zero_clump_trap(void) {
 bool canvas_has_full_path_teleport(void) {
     for (int p = 0; p < g_path_count; ++p) {
         if (bezier_path_has_full_path_teleport(&g_paths[p])) return true;
+    }
+    return false;
+}
+
+bool canvas_has_teleport(void) {
+    for (int p = 0; p < g_path_count; ++p) {
+        if (bezier_path_has_teleport(&g_paths[p])) return true;
+    }
+    return false;
+}
+
+bool canvas_has_extended_loose(void) {
+    for (int p = 0; p < g_path_count; ++p) {
+        if (bezier_path_has_extended_loose(&g_paths[p])) return true;
     }
     return false;
 }

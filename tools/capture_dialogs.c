@@ -1,4 +1,4 @@
-#define WIN32_LEAN_AND_MEAN
+﻿#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -106,16 +106,16 @@ static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
     stbi_write_png(path1, w, h, 4, rgba, w * 4);
     stbi_write_png(path2, w, h, 4, rgba, w * 4);
 
-    /* Also write _v047 version to bust any browser webview image caching */
+    /* Also write _v048 version to bust any browser webview image caching */
     char v_name[MAX_PATH];
     char path1_v[MAX_PATH];
     char path2_v[MAX_PATH];
     const char *dot = strrchr(filename, '.');
     if (dot) {
         int base_len = (int)(dot - filename);
-        snprintf(v_name, sizeof(v_name), "%.*s_v047%s", base_len, filename, dot);
+        snprintf(v_name, sizeof(v_name), "%.*s_v048%s", base_len, filename, dot);
     } else {
-        snprintf(v_name, sizeof(v_name), "%s_v047", filename);
+        snprintf(v_name, sizeof(v_name), "%s_v048", filename);
     }
     snprintf(path1_v, sizeof(path1_v), "C:\\Users\\Rizky Bayuu\\.gemini\\antigravity\\brain\\388ab8fd-0878-462a-a68f-59e826fc8485\\%s", v_name);
     snprintf(path2_v, sizeof(path2_v), "docs\\mockups\\%s", v_name);
@@ -535,12 +535,7 @@ static void draw_settings_card_box(HDC hdc, int x, int y, int w, int h, const ch
         DrawTextA(hdc, title, -1, &rc_t, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
         SelectObject(hdc, old_f);
 
-        HPEN sep_pen = CreatePen(PS_SOLID, 1, RGB(45, 52, 66));
-        HPEN old_sep = (HPEN)SelectObject(hdc, sep_pen);
-        MoveToEx(hdc, x + 12, y + 29, NULL);
-        LineTo(hdc, x + w - 12, y + 29);
-        SelectObject(hdc, old_sep);
-        DeleteObject(sep_pen);
+
     }
 }
 
@@ -621,7 +616,7 @@ static void draw_settings_combobox(HDC hdc, RECT rc, const char *text) {
 }
 
 static void draw_settings_sunken_edit(HDC hdc, RECT rc, const char *text) {
-    HBRUSH br = CreateSolidBrush(RGB(36, 40, 48));
+    HBRUSH br = CreateSolidBrush(RGB(24, 28, 36));
     HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 78, 92));
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen);

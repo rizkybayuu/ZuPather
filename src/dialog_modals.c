@@ -1,4 +1,4 @@
-#include "dialog_modals.h"
+﻿#include "dialog_modals.h"
 #if defined(_WIN32) && !defined(__APPLE__)
 #include <wininet.h>
 #include <shellapi.h>
@@ -2781,35 +2781,43 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                     }
                 }
 
-                /* Check extreme ball flow / curve clamp configurations */
-                bool has_trap = canvas_has_zero_clump_trap();
-                bool has_full_tp = canvas_has_full_path_teleport();
-                if (has_trap || has_full_tp) {
-                    if (!is_warning_suppressed_extreme_curve()) {
-                        char warn_body[1024];
-                        snprintf(warn_body, sizeof(warn_body),
-                            "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
-                            "One or more curve paths contain extreme ball flow configurations:\r\n"
-                            "%s%s\r\n"
-                            "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
-                            "not a functional playable game level.\r\n\r\n"
-                            "Do you want to proceed with saving this canvas project?",
-                            has_trap ? " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\r\n" : "",
-                            has_full_tp ? " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n" : "");
-                        bool chk_sess = false;
-                        bool chk_perm = false;
-                        int res = show_themed_choice_dialog_with_checkbox(
-                            hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body,
-                            "Save Anyway", "Cancel", NULL, 620, 0, &chk_sess, &chk_perm
-                        );
-                        if (chk_sess) g_suppress_warn_extreme_curve_session = true;
-                        if (chk_perm) {
-                            g_suppress_warn_extreme_curve_perm = true;
-                            save_zuma_config();
-                        }
-                        if (res != 1) {
-                            break;
-                        }
+                /* Check safeguards: Teleport (+1.00), Clump Trap (-1.00 / 0.0 px), and Extended Loose (> 40.7 px) */
+                if (canvas_has_teleport() && !is_warning_suppressed_teleport()) {
+                    if (!show_teleport_warning_dialog(hwnd)) {
+                        break;
+                    }
+                }
+                if (canvas_has_zero_clump_trap() && !is_warning_suppressed_clump_trap()) {
+                    if (!show_clump_trap_warning_dialog(hwnd)) {
+                        break;
+                    }
+                }
+                if (canvas_has_extended_loose() && !is_warning_suppressed_clump_loose()) {
+                    if (!show_clump_loose_warning_dialog(hwnd)) {
+                        break;
+                    }
+                }
+                if (canvas_has_full_path_teleport() && !is_warning_suppressed_extreme_curve()) {
+                    char warn_body[1024];
+                    snprintf(warn_body, sizeof(warn_body),
+                        "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
+                        "One or more curve paths contain extreme ball flow configurations:\r\n"
+                        " * 100%% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n\r\n"
+                        "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
+                        "not a functional playable game level.\r\n\r\n"
+                        "Do you want to proceed with saving this canvas project?");
+                    bool chk_sess = false, chk_perm = false;
+                    int res = show_themed_choice_dialog_with_checkbox(
+                        hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body,
+                        "Save Anyway", "Cancel", NULL, 620, 0, &chk_sess, &chk_perm
+                    );
+                    if (chk_sess) g_suppress_warn_extreme_curve_session = true;
+                    if (chk_perm) {
+                        g_suppress_warn_extreme_curve_perm = true;
+                        save_zuma_config();
+                    }
+                    if (res != 1) {
+                        break;
                     }
                 }
 
@@ -12193,12 +12201,7 @@ static void draw_settings_card(HDC hdc, int x, int y, int w, int h, const char *
         DrawTextA(hdc, title, -1, &rc_t, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
         SelectObject(hdc, old_f);
 
-        HPEN sep_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 66) : RGB(225, 230, 240));
-        HPEN old_sep = (HPEN)SelectObject(hdc, sep_pen);
-        MoveToEx(hdc, x + 12, y + 29, NULL);
-        LineTo(hdc, x + w - 12, y + 29);
-        SelectObject(hdc, old_sep);
-        DeleteObject(sep_pen);
+
     }
 }
 
@@ -12256,6 +12259,55 @@ static void draw_settings_themed_checkbox(HWND hwnd, HDC hdc, bool is_checked) {
     HFONT old_font = (HFONT)SelectObject(hdc, font);
     DrawTextA(hdc, text, -1, &rc_text, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
     SelectObject(hdc, old_font);
+}
+
+static WNDPROC s_orig_settings_edit_proc = NULL;
+static LRESULT CALLBACK SettingsUndoEditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    WNDPROC orig_proc = s_orig_settings_edit_proc ? s_orig_settings_edit_proc : DefWindowProcA;
+    bool is_dark = (g_current_theme == THEME_DARK);
+    switch (msg) {
+        case WM_NCPAINT: {
+            HDC hdc = GetWindowDC(hwnd);
+            if (hdc) {
+                RECT rc;
+                GetWindowRect(hwnd, &rc);
+                int w = rc.right - rc.left;
+                int h = rc.bottom - rc.top;
+                COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
+                HPEN pen = CreatePen(PS_SOLID, 1, bd_col);
+                HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+                SelectObject(hdc, GetStockObject(NULL_BRUSH));
+                Rectangle(hdc, 0, 0, w, h);
+                SelectObject(hdc, old_pen);
+                DeleteObject(pen);
+                ReleaseDC(hwnd, hdc);
+            }
+            return 0;
+        }
+        case WM_NCCALCSIZE: {
+            if (wParam) {
+                LPNCCALCSIZE_PARAMS params = (LPNCCALCSIZE_PARAMS)lParam;
+                InflateRect(&params->rgrc[0], -1, -1);
+                return WVR_REDRAW;
+            }
+            break;
+        }
+        case WM_MOUSEWHEEL: {
+            int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            int step = (delta > 0) ? 1 : -1;
+            if (GetKeyState(VK_SHIFT) & 0x8000) step *= 5;
+            char buf[32] = {0};
+            GetWindowTextA(hwnd, buf, sizeof(buf));
+            int val = atoi(buf) + step;
+            if (val < 10) val = 10;
+            if (val > MAX_UNDO_STACK) val = MAX_UNDO_STACK;
+            snprintf(buf, sizeof(buf), "%d", val);
+            SetWindowTextA(hwnd, buf);
+            SendMessage(hwnd, EM_SETSEL, 0, -1);
+            return 0;
+        }
+    }
+    return CallWindowProcA(orig_proc, hwnd, msg, wParam, lParam);
 }
 
 static WNDPROC s_orig_settings_chk_proc = NULL;
@@ -12456,7 +12508,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
             /* Section 2: Action History Edit (Clay Layout) */
             data->hwnd_edit_undo_limit = CreateWindowExA(
-                0, "EDIT", "64",
+                WS_EX_CLIENTEDGE, "EDIT", "64",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_CENTER,
                 clay.rc_edit_undo_limit.left, clay.rc_edit_undo_limit.top,
                 clay.rc_edit_undo_limit.right - clay.rc_edit_undo_limit.left,
@@ -12464,6 +12516,9 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
             );
             SendMessage(data->hwnd_edit_undo_limit, WM_SETFONT, (WPARAM)g_font_mono_bold, TRUE);
+            SendMessage(data->hwnd_edit_undo_limit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(4, 4));
+            s_orig_settings_edit_proc = (WNDPROC)SetWindowLongPtrA(data->hwnd_edit_undo_limit, GWLP_WNDPROC, (LONG_PTR)SettingsUndoEditSubclassProc);
+            apply_control_dark_mode(data->hwnd_edit_undo_limit, is_dark);
             char cur_limit_str[32];
             snprintf(cur_limit_str, sizeof(cur_limit_str), "%d", data->undo_limit_val);
             SetWindowTextA(data->hwnd_edit_undo_limit, cur_limit_str);
@@ -12589,8 +12644,8 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_CTLCOLOREDIT: {
             HDC hdc = (HDC)wParam;
-            COLORREF bg = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
-            COLORREF fg = is_dark ? RGB(220, 225, 235) : RGB(20, 24, 32);
+            COLORREF bg = is_dark ? RGB(24, 28, 36) : RGB(255, 255, 255);
+            COLORREF fg = is_dark ? RGB(240, 243, 246) : RGB(20, 24, 32);
             SetBkColor(hdc, bg);
             SetTextColor(hdc, fg);
             static HBRUSH s_edit_brush = NULL;
@@ -12658,19 +12713,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             SelectObject(mem_dc, g_font_primary_regular);
             DrawTextA(mem_dc, "Snapshot History Limit:", -1, &clay.rc_lbl_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            /* Flat themed frame around edit box */
-            COLORREF edit_box_bg = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
-            COLORREF edit_box_bd = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
-            HBRUSH ed_br = CreateSolidBrush(edit_box_bg);
-            HPEN ed_pen = CreatePen(PS_SOLID, 1, edit_box_bd);
-            HPEN old_ed_p = (HPEN)SelectObject(mem_dc, ed_pen);
-            HBRUSH old_ed_b = (HBRUSH)SelectObject(mem_dc, ed_br);
-            Rectangle(mem_dc, clay.rc_edit_undo_limit.left - 4, clay.rc_edit_undo_limit.top - 4,
-                              clay.rc_edit_undo_limit.right + 4, clay.rc_edit_undo_limit.bottom + 4);
-            SelectObject(mem_dc, old_ed_b);
-            SelectObject(mem_dc, old_ed_p);
-            DeleteObject(ed_br);
-            DeleteObject(ed_pen);
+
 
             SetTextColor(mem_dc, th->text_secondary);
             DrawTextA(mem_dc, "actions", -1, &clay.rc_unit_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);

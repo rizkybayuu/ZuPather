@@ -1,4 +1,4 @@
-#include "ui/zupather_clay.h"
+﻿#include "ui/zupather_clay.h"
 #include "hud_overlay.h"
 #include "undo_redo.h"
 
@@ -61,6 +61,9 @@ static bool try_blit_guide_cache(HDC mem_dc, const RECT *rc_tl, BYTE alpha_tl,
     s_guide_cache.scroll_y = scroll_y;
     s_guide_cache.is_dark = is_dark;
     s_guide_cache.dragging_scroll = dragging_scroll;
+    if (s_guide_cache.dc) {
+        SelectClipRgn(s_guide_cache.dc, NULL);
+    }
     s_guide_cache.valid = true;
     *out_dc = s_guide_cache.dc;
     return false;
