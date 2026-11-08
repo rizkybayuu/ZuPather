@@ -48,8 +48,10 @@ typedef struct {
     RECT rc_body;
     RECT rc_chk_session;
     RECT rc_chk_perm;
+    RECT rc_divider;
     RECT rc_btn_primary;
     RECT rc_btn_cancel;
+    int  divider_y;
     int  dialog_width;
     int  dialog_height;
 } ZupatherClayModalLayout;

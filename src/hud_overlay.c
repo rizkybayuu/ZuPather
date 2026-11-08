@@ -170,10 +170,10 @@ static const GuideRow s_clamp_guide[] = {
     { "LMB Drag",        "Paint Clump/Teleport span on track", false },
     { "Slider Drag",     "Adjust clump: -1 trap .. +1 teleport", false },
     { "Dist Box",        "Type exact ball spacing (0.0 px .. Inf)", false },
-    { "[-1] Button",     "Instant Trap: -1.00 (0.0 px trap [Testing])", false },
+    { "[-1] Button",     "Instant Trap: -1.00 (0.0 px trap)", false },
     { "[0] Button",      "Instant Normal: 0.00 (32.0 px gap)", false },
-    { "[1] Button",      "Instant Teleport: +1.00 (ZuCompleluxe v0.6.2+)", false },
-    { "Engine Support",  "Teleport requires ZuCompleluxe v0.6.2+ (Vanilla falls back to max loose)", false },
+    { "[1] Button",      "Instant Teleport: +1.00 (ZuCompleluxe)", false },
+    { "Engine Support",  "Teleport requires ZuCompleluxe engine", false },
     { "Mouse Wheel",     "Scroll canvas: Clump +/- 0.05", false },
     { "+ / - Keys",      "Step clump value up / down",    false },
     { "RMB Click",       "Quick reset Clump to Normal (0.00)", false },
@@ -315,7 +315,7 @@ void get_top_right_hud_rect(int client_w, int work_h, RECT *rc) {
 
 /* Calculate Top-Left HUD bounding rect (Guide & Help Panel) */
 void get_top_left_hud_rect(int work_h, RECT *rc) {
-    int tl_w = g_hud_shortcuts_collapsed ? 135 : 370;
+    int tl_w = g_hud_shortcuts_collapsed ? 135 : 440;
     int full_h = get_guide_content_height();
     int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
     if (max_avail_h < 26) max_avail_h = 26;
@@ -424,7 +424,7 @@ bool get_overlay_guide_scroll_geometry(int work_h, int *out_track_y, int *out_tr
 
 /* Calculate Top-Left Overlay Guide HUD bounding rect */
 void get_top_left_overlay_guide_hud_rect(int work_h, RECT *rc) {
-    int tl_w = g_hud_overlay_guide_collapsed ? 135 : 370;
+    int tl_w = g_hud_overlay_guide_collapsed ? 135 : 440;
     int full_h = get_overlay_guide_content_height();
     int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
     if (max_avail_h < 26) max_avail_h = 26;
@@ -1222,7 +1222,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
                 COLORREF desc_gold = is_dark ? RGB(255, 235, 120) : RGB(140, 75, 0);
                 SetTextColor(dc_tl, desc_gold);
                 RECT rc_desc = { 140, cur_y, tl_w - 8, cur_y + item_h };
-                DrawTextA(dc_tl, cur_guide[i].desc, -1, &rc_desc, DT_WORDBREAK | DT_VCENTER | DT_LEFT);
+                DrawTextA(dc_tl, cur_guide[i].desc, -1, &rc_desc, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
 
                 cur_y += item_h;
 
@@ -1242,12 +1242,12 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
                 SelectObject(dc_tl, g_font_mono_bold);
                 SetTextColor(dc_tl, th->text_accent_blue);
                 RECT rc_badge = { 8, cur_y, 138, cur_y + item_h };
-                DrawTextA(dc_tl, cur_guide[i].key, -1, &rc_badge, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                DrawTextA(dc_tl, cur_guide[i].key, -1, &rc_badge, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
 
                 SelectObject(dc_tl, g_font_primary_regular);
                 SetTextColor(dc_tl, th->text_primary);
                 RECT rc_desc = { 140, cur_y, tl_w - 8, cur_y + item_h };
-                DrawTextA(dc_tl, cur_guide[i].desc, -1, &rc_desc, DT_WORDBREAK | DT_VCENTER | DT_LEFT);
+                DrawTextA(dc_tl, cur_guide[i].desc, -1, &rc_desc, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
 
                 cur_y += item_h;
             }
@@ -2327,7 +2327,7 @@ bool get_canvas_guide_scroll_geometry(int work_h, int *out_track_y, int *out_tra
 }
 
 void get_top_left_canvas_guide_hud_rect(int work_h, RECT *rc) {
-    int tl_w = g_hud_canvas_guide_collapsed ? 135 : 370;
+    int tl_w = g_hud_canvas_guide_collapsed ? 135 : 440;
     int full_h = get_canvas_guide_content_height();
     int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
     if (max_avail_h < 26) max_avail_h = 26;
@@ -3074,7 +3074,7 @@ bool get_preview_guide_scroll_geometry(int work_h, int *out_track_y, int *out_tr
 }
 
 void get_top_left_preview_guide_hud_rect(int work_h, RECT *rc) {
-    int tl_w = g_hud_preview_guide_collapsed ? 135 : 370;
+    int tl_w = g_hud_preview_guide_collapsed ? 135 : 440;
     int full_h = get_preview_guide_content_height();
     int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
     if (max_avail_h < 26) max_avail_h = 26;

@@ -106,16 +106,16 @@ static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
     stbi_write_png(path1, w, h, 4, rgba, w * 4);
     stbi_write_png(path2, w, h, 4, rgba, w * 4);
 
-    /* Also write _v045 version to bust any browser webview image caching */
+    /* Also write _v046 version to bust any browser webview image caching */
     char v_name[MAX_PATH];
     char path1_v[MAX_PATH];
     char path2_v[MAX_PATH];
     const char *dot = strrchr(filename, '.');
     if (dot) {
         int base_len = (int)(dot - filename);
-        snprintf(v_name, sizeof(v_name), "%.*s_v045%s", base_len, filename, dot);
+        snprintf(v_name, sizeof(v_name), "%.*s_v046%s", base_len, filename, dot);
     } else {
-        snprintf(v_name, sizeof(v_name), "%s_v045", filename);
+        snprintf(v_name, sizeof(v_name), "%s_v046", filename);
     }
     snprintf(path1_v, sizeof(path1_v), "C:\\Users\\Rizky Bayuu\\.gemini\\antigravity\\brain\\388ab8fd-0878-462a-a68f-59e826fc8485\\%s", v_name);
     snprintf(path2_v, sizeof(path2_v), "docs\\mockups\\%s", v_name);
@@ -293,6 +293,7 @@ static void render_modal_warning(
     const char *primary_btn,
     const char *cancel_btn,
     bool is_danger,
+    bool has_checkboxes,
     bool chk_sess_val,
     bool chk_perm_val
 ) {
@@ -324,8 +325,9 @@ static void render_modal_warning(
     int content_bottom = icon_y + hdr_h + 8 + body_h;
     if (content_bottom < icon_y + 36) content_bottom = icon_y + 36;
 
-    int client_h = content_bottom + 122;
-    int total_h = client_h;
+    int divider_y = has_checkboxes ? (content_bottom + 14 + 20 + 4 + 20 + 16) : (content_bottom + 18);
+    int btn_y = divider_y + 1 + 14;
+    int total_h = btn_y + btn_h + 20;
 
     HBITMAP bm = NULL;
     uint32_t *bits = NULL;
@@ -379,17 +381,26 @@ static void render_modal_warning(
     DrawTextA(hdc, body, -1, &rc_body, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
 
     /* Dual Checkboxes */
-    int chk_y = body_y + body_h + 14;
-    draw_checkboxes(hdc, text_x, chk_y, text_r, chk_sess_val, chk_perm_val);
+    if (has_checkboxes) {
+        int chk_y = body_y + body_h + 14;
+        draw_checkboxes(hdc, text_x, chk_y, text_r, chk_sess_val, chk_perm_val);
+    }
 
-    /* Action Buttons (Strictly NO Separator Line!) */
-    int btn_y = total_h - 20 - btn_h;
+    /* Horizontal Divider Line */
+    HPEN div_pen = CreatePen(PS_SOLID, 1, RGB(45, 52, 68));
+    HPEN old_dp = (HPEN)SelectObject(hdc, div_pen);
+    MoveToEx(hdc, 20, divider_y, NULL);
+    LineTo(hdc, width - 20, divider_y);
+    SelectObject(hdc, old_dp);
+    DeleteObject(div_pen);
+
+    /* Action Buttons */
     if (has_cancel) {
         int cancel_x = width - 20 - btn_w;
         int primary_x = cancel_x - 10 - btn_w;
         RECT rc_p = { primary_x, btn_y, primary_x + btn_w, btn_y + btn_h };
         RECT rc_c = { cancel_x, btn_y, cancel_x + btn_w, btn_y + btn_h };
-        draw_button(hdc, rc_p, primary_btn ? primary_btn : "Proceed", true, is_danger);
+        draw_button(hdc, rc_p, primary_btn ? primary_btn : "OK", true, is_danger);
         draw_button(hdc, rc_c, cancel_btn ? cancel_btn : "Cancel", false, false);
     } else {
         int primary_x = width - 20 - btn_w;
@@ -1061,43 +1072,302 @@ static void render_hud_tools_panels(const char *filename) {
     DeleteObject(bm);
 }
 
+/* ========================================================================= */
+/* HUD Clump Mode Guide & Curve Tools Panels Offscreen Renderer              */
+/* ========================================================================= */
+static void render_hud_clump_guide_and_tools(const char *filename) {
+    int w = 720;
+    int h = 440;
+
+    HBITMAP bm = NULL;
+    uint32_t *bits = NULL;
+    HDC hdc = create_dib_dc(w, h, &bm, &bits);
+
+    RECT rc = { 0, 0, w, h };
+    HBRUSH bg_br = CreateSolidBrush(RGB(22, 26, 33));
+    FillRect(hdc, &rc, bg_br);
+    DeleteObject(bg_br);
+    draw_title_bar(hdc, w, "HUD Clump Mode - Guide (F1) & Curve Tools (F2) Panels");
+
+    SetBkMode(hdc, TRANSPARENT);
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_bold);
+
+    /* Panel 1: Top-Left Guide: Clump Mode (440px wide) */
+    int gl_x = 16, gl_y = 38, gl_w = 440, gl_h = 390;
+    draw_settings_card_box(hdc, gl_x, gl_y, gl_w, gl_h, NULL);
+
+    /* Title */
+    SetTextColor(hdc, RGB(240, 243, 246));
+    SelectObject(hdc, s_font_primary_bold);
+    RECT rc_g_title = { gl_x + 10, gl_y + 4, gl_x + 180, gl_y + 24 };
+    DrawTextA(hdc, "Guide: Clump Mode", -1, &rc_g_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+
+    SelectObject(hdc, s_font_mono_regular);
+    SetTextColor(hdc, RGB(160, 175, 195));
+    RECT rc_g_hint = { gl_x + gl_w - 120, gl_y + 4, gl_x + gl_w - 24, gl_y + 24 };
+    DrawTextA(hdc, "[F1 to hide]", -1, &rc_g_hint, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
+
+    RECT rc_g_chev = { gl_x + gl_w - 20, gl_y + 6, gl_x + gl_w - 6, gl_y + 22 };
+    draw_ui_chevron_triangle(hdc, rc_g_chev, CHEVRON_UP, RGB(160, 175, 195));
+
+    /* Separator line below title */
+    HPEN g_sep = CreatePen(PS_SOLID, 1, RGB(45, 52, 68));
+    HPEN old_p = (HPEN)SelectObject(hdc, g_sep);
+    MoveToEx(hdc, gl_x + 8, gl_y + 25, NULL);
+    LineTo(hdc, gl_x + gl_w - 8, gl_y + 25);
+    SelectObject(hdc, old_p);
+    DeleteObject(g_sep);
+
+    /* Rows */
+    int cur_y = gl_y + 28;
+    int item_h = 20;
+
+    static const struct { const char *k; const char *d; bool p; } g_rows[] = {
+        { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
+        { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
+        { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
+        { "F1",              "Toggle Guide panel",            true },
+        { "F2",              "Toggle Curve Tools panel",      true },
+        { "LMB Drag",        "Paint Clump/Teleport span on track", false },
+        { "Slider Drag",     "Adjust clump: -1 trap .. +1 teleport", false },
+        { "Dist Box",        "Type exact ball spacing (0.0 px .. Inf)", false },
+        { "[-1] Button",     "Instant Trap: -1.00 (0.0 px trap)", false },
+        { "[0] Button",      "Instant Normal: 0.00 (32.0 px gap)", false },
+        { "[1] Button",      "Instant Teleport: +1.00 (ZuCompleluxe)", false },
+        { "Engine Support",  "Teleport requires ZuCompleluxe engine", false },
+        { "Mouse Wheel",     "Scroll canvas: Clump +/- 0.05", false },
+        { "+ / - Keys",      "Step clump value up / down",    false },
+        { "RMB Click",       "Quick reset Clump to Normal (0.00)", false },
+        { "Shift + RMB",     "Remove Clump attribute at cursor", false },
+        { "Ctrl + LMB",      "Switch active path under cursor", false },
+        { "Hover Track",     "Inspect Clump & Spacing badge", false }
+    };
+    int num_g = sizeof(g_rows) / sizeof(g_rows[0]);
+    for (int i = 0; i < num_g; ++i) {
+        if (g_rows[i].p) {
+            RECT rc_row_bg = { gl_x + 6, cur_y, gl_x + gl_w - 6, cur_y + item_h - 2 };
+            HBRUSH br_hl = CreateSolidBrush(RGB(45, 38, 18));
+            FillRect(hdc, &rc_row_bg, br_hl);
+            DeleteObject(br_hl);
+
+            RECT rc_bar = { gl_x + 6, cur_y, gl_x + 9, cur_y + item_h - 2 };
+            HBRUSH br_b = CreateSolidBrush(RGB(255, 215, 0));
+            FillRect(hdc, &rc_bar, br_b);
+            DeleteObject(br_b);
+
+            SelectObject(hdc, s_font_mono_bold);
+            SetTextColor(hdc, RGB(255, 215, 0));
+            RECT rc_k = { gl_x + 13, cur_y, gl_x + 138, cur_y + item_h };
+            DrawTextA(hdc, g_rows[i].k, -1, &rc_k, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+
+            SelectObject(hdc, s_font_primary_bold);
+            SetTextColor(hdc, RGB(255, 235, 120));
+            RECT rc_d = { gl_x + 140, cur_y, gl_x + gl_w - 8, cur_y + item_h };
+            DrawTextA(hdc, g_rows[i].d, -1, &rc_d, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+            cur_y += item_h;
+            if (i + 1 < num_g && !g_rows[i+1].p) {
+                cur_y += 3;
+                HPEN dp = CreatePen(PS_SOLID, 1, RGB(65, 55, 30));
+                old_p = (HPEN)SelectObject(hdc, dp);
+                MoveToEx(hdc, gl_x + 8, cur_y, NULL);
+                LineTo(hdc, gl_x + gl_w - 8, cur_y);
+                SelectObject(hdc, old_p);
+                DeleteObject(dp);
+                cur_y += 5;
+            }
+        } else {
+            SelectObject(hdc, s_font_mono_bold);
+            SetTextColor(hdc, RGB(96, 165, 250));
+            RECT rc_k = { gl_x + 8, cur_y, gl_x + 138, cur_y + item_h };
+            DrawTextA(hdc, g_rows[i].k, -1, &rc_k, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+
+            SelectObject(hdc, s_font_primary_regular);
+            SetTextColor(hdc, RGB(220, 228, 242));
+            RECT rc_d = { gl_x + 140, cur_y, gl_x + gl_w - 8, cur_y + item_h };
+            DrawTextA(hdc, g_rows[i].d, -1, &rc_d, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+
+            cur_y += item_h;
+        }
+    }
+
+    /* Panel 2: Top-Right Curve Tools Panel in Clump Mode */
+    int tr_x = gl_x + gl_w + 14, tr_y = 38, tr_w = 236, tr_h = 175;
+    draw_settings_card_box(hdc, tr_x, tr_y, tr_w, tr_h, NULL);
+
+    SetTextColor(hdc, RGB(240, 243, 246));
+    SelectObject(hdc, s_font_primary_bold);
+    RECT rc_t_title = { tr_x + 8, tr_y + 4, tr_x + 130, tr_y + 24 };
+    DrawTextA(hdc, "Curve Tools", -1, &rc_t_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+
+    SelectObject(hdc, s_font_mono_regular);
+    SetTextColor(hdc, RGB(160, 175, 195));
+    RECT rc_t_hint = { tr_x + tr_w - 110, tr_y + 4, tr_x + tr_w - 22, tr_y + 24 };
+    DrawTextA(hdc, "[F2 to hide]", -1, &rc_t_hint, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
+
+    RECT rc_t_chev = { tr_x + tr_w - 20, tr_y + 6, tr_x + tr_w - 6, tr_y + 22 };
+    draw_ui_chevron_triangle(hdc, rc_t_chev, CHEVRON_UP, RGB(160, 175, 195));
+
+    /* Row 1: Import / Export buttons */
+    RECT rc_b1 = { tr_x + 8, tr_y + 26, tr_x + 114, tr_y + 48 };
+    RECT rc_b2 = { tr_x + 120, tr_y + 26, tr_x + 228, tr_y + 48 };
+    HBRUSH br_tb = CreateSolidBrush(RGB(36, 42, 56));
+    FillRect(hdc, &rc_b1, br_tb);
+    FillRect(hdc, &rc_b2, br_tb);
+    DeleteObject(br_tb);
+    FrameRect(hdc, &rc_b1, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    FrameRect(hdc, &rc_b2, (HBRUSH)GetStockObject(BLACK_BRUSH));
+    SelectObject(hdc, s_font_mono_bold);
+    SetTextColor(hdc, RGB(96, 165, 250));
+    DrawTextA(hdc, "Import Path", -1, &rc_b1, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+    DrawTextA(hdc, "Export Path", -1, &rc_b2, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+
+    /* Row 2: Submode Switch (Clump active) */
+    RECT rc_sw_all = { tr_x + 8, tr_y + 52, tr_x + 228, tr_y + 74 };
+    RECT rc_sws[4] = {
+        { tr_x + 8,   tr_y + 52, tr_x + 63,  tr_y + 74 },
+        { tr_x + 63,  tr_y + 52, tr_x + 118, tr_y + 74 },
+        { tr_x + 118, tr_y + 52, tr_x + 173, tr_y + 74 },
+        { tr_x + 173, tr_y + 52, tr_x + 228, tr_y + 74 }
+    };
+    const char *sw_l[4] = { "Draw", "Prio", "Tunnel", "Clump" };
+    for (int m = 0; m < 4; ++m) {
+        bool act = (m == 3);
+        HBRUSH bsw = CreateSolidBrush(act ? RGB(37, 99, 235) : RGB(30, 35, 46));
+        FillRect(hdc, &rc_sws[m], bsw);
+        DeleteObject(bsw);
+        SelectObject(hdc, act ? s_font_primary_bold : s_font_primary_regular);
+        SetTextColor(hdc, act ? RGB(255, 255, 255) : RGB(160, 175, 195));
+        DrawTextA(hdc, sw_l[m], -1, &rc_sws[m], DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+    }
+    FrameRect(hdc, &rc_sw_all, (HBRUSH)GetStockObject(BLACK_BRUSH));
+
+    /* Row 3: Horizontal Slider */
+    int trk_x0 = tr_x + 16, trk_x1 = tr_x + 220, trk_y = tr_y + 86;
+    HPEN trk_p = CreatePen(PS_SOLID, 3, RGB(50, 58, 75));
+    old_p = (HPEN)SelectObject(hdc, trk_p);
+    MoveToEx(hdc, trk_x0, trk_y, NULL);
+    LineTo(hdc, trk_x1, trk_y);
+    SelectObject(hdc, old_p);
+    DeleteObject(trk_p);
+
+    /* Center Notch */
+    int mid_x = (trk_x0 + trk_x1) / 2;
+    HPEN notch_p = CreatePen(PS_SOLID, 1, RGB(100, 115, 140));
+    old_p = (HPEN)SelectObject(hdc, notch_p);
+    MoveToEx(hdc, mid_x, trk_y - 4, NULL);
+    LineTo(hdc, mid_x, trk_y + 5);
+    SelectObject(hdc, old_p);
+    DeleteObject(notch_p);
+
+    /* Slider Thumb at +1.00 (Teleport) */
+    int thumb_x = trk_x1;
+    HBRUSH th_b = CreateSolidBrush(RGB(255, 255, 255));
+    HPEN th_p = CreatePen(PS_SOLID, 2, RGB(20, 25, 35));
+    old_p = (HPEN)SelectObject(hdc, th_p);
+    HBRUSH old_b = (HBRUSH)SelectObject(hdc, th_b);
+    Ellipse(hdc, thumb_x - 6, trk_y - 6, thumb_x + 7, trk_y + 7);
+    SelectObject(hdc, old_b);
+    SelectObject(hdc, old_p);
+    DeleteObject(th_b);
+    DeleteObject(th_p);
+
+    /* Row 4: Dist Edit Box & Status Tag */
+    RECT rc_dl = { tr_x + 10, tr_y + 98, tr_x + 76, tr_y + 118 };
+    SelectObject(hdc, s_font_primary_bold);
+    SetTextColor(hdc, RGB(220, 228, 242));
+    DrawTextA(hdc, "Dist (px):", -1, &rc_dl, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+
+    RECT rc_df = { tr_x + 78, tr_y + 98, tr_x + 142, tr_y + 118 };
+    draw_settings_sunken_edit(hdc, rc_df, "600.0");
+
+    RECT rc_dtag = { tr_x + 148, tr_y + 98, tr_x + 228, tr_y + 118 };
+    SetTextColor(hdc, RGB(255, 255, 255));
+    DrawTextA(hdc, "Teleport", -1, &rc_dtag, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+
+    /* Row 5: Preset buttons [-1] [0] [+1] */
+    RECT rc_ps[3] = {
+        { tr_x + 10,  tr_y + 126, tr_x + 78,  tr_y + 146 },
+        { tr_x + 85,  tr_y + 126, tr_x + 153, tr_y + 146 },
+        { tr_x + 160, tr_y + 126, tr_x + 228, tr_y + 146 }
+    };
+    const char *ps_l[3] = { "[-1]", "[0]", "[+1]" };
+    for (int k = 0; k < 3; ++k) {
+        HBRUSH bpre = CreateSolidBrush(RGB(38, 44, 56));
+        FillRect(hdc, &rc_ps[k], bpre);
+        DeleteObject(bpre);
+        FrameRect(hdc, &rc_ps[k], (HBRUSH)GetStockObject(BLACK_BRUSH));
+        SelectObject(hdc, s_font_mono_bold);
+        SetTextColor(hdc, RGB(240, 243, 246));
+        DrawTextA(hdc, ps_l[k], -1, &rc_ps[k], DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+    }
+
+    draw_window_border(hdc, w, h);
+    SelectObject(hdc, old_f);
+    save_png(bits, w, h, filename);
+
+    DeleteDC(hdc);
+    DeleteObject(bm);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("Starting capture_dialogs...\n");
     init_fonts();
     printf("Fonts initialized.\n");
 
-    /* 1. Teleport Clamp Warning */
+    /* 1. Teleport Clamp Warning (Exact Runtime Strings & Geometry) */
+    render_modal_warning(
+        "ui_dialog_curve_clamp_teleport.png",
+        "Curve Clamp Hazard - ZuPather",
+        "Teleport Clump Hazard Detected (+1.00)",
+        "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
+        "Do you want to proceed with this extreme teleportation value?",
+        560, 1, true, "OK", "Cancel", false, true, false, false
+    );
     render_modal_warning(
         "ui_dialog_first_teleport_draw.png",
-        "Teleportation Span Warning - ZuPather",
-        "Extreme Teleportation Clamp Value (+1.00)",
-        "You are setting a clamp value of +1.00 (Teleportation).\n\n"
-        "Balls reaching this span will instantaneously skip from span start to span end with zero travel time.\n\n"
+        "Curve Clamp Hazard - ZuPather",
+        "Teleport Clump Hazard Detected (+1.00)",
+        "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
         "Do you want to proceed with this extreme teleportation value?",
-        580, 1, true, "Proceed", "Cancel", false, true, false
+        560, 1, true, "OK", "Cancel", false, true, false, false
     );
 
-    /* 2. Clump Trap Warning */
+    /* 2. Clump Trap Warning (Exact Runtime Strings & Geometry) */
+    render_modal_warning(
+        "ui_dialog_curve_clamp_trap.png",
+        "Curve Clamp Hazard - ZuPather",
+        "Clump Trap Hazard Detected (-1.00 / 0.0 px)",
+        "A curve clamp value of -1.00 sets ball spacing to 0.0 px (infinite practical curve length). Balls will clump permanently and freeze in place, making the level unwinnable.\n\n"
+        "Do you want to proceed with this clump trap value?",
+        560, 1, true, "OK", "Cancel", false, true, false, false
+    );
     render_modal_warning(
         "ui_dialog_first_clump_trap_draw.png",
-        "Ball Trap Hazard Warning - ZuPather",
-        "Zero-Spacing Clamp Trap (-1.00)",
-        "You are setting a clamp value of -1.00 (0.0 px ball spacing).\n\n"
-        "At 0 spacing, balls will clamp completely and never move forward, causing a permanent blockage.\n\n"
-        "Do you want to proceed with this zero-spacing clamp trap?",
-        580, 1, true, "Proceed", "Cancel", false, false, false
+        "Curve Clamp Hazard - ZuPather",
+        "Clump Trap Hazard Detected (-1.00 / 0.0 px)",
+        "A curve clamp value of -1.00 sets ball spacing to 0.0 px (infinite practical curve length). Balls will clump permanently and freeze in place, making the level unwinnable.\n\n"
+        "Do you want to proceed with this clump trap value?",
+        560, 1, true, "OK", "Cancel", false, true, false, false
     );
 
-    /* 3. Loose Spacing Warning */
+    /* 3. Loose Spacing Warning (Exact Runtime Strings & Geometry) */
+    render_modal_warning(
+        "ui_dialog_curve_clamp_loose.png",
+        "Curve Clamp Warning - ZuPather",
+        "Extended Loose Spacing (> 40.7 px)",
+        "The current curve clamp creates ball spacing exceeding Zuma Deluxe's standard 40.7 px limit. Balls will have noticeable loose gaps between them during gameplay.\n\n"
+        "Do you want to keep this extended loose spacing?",
+        560, 1, true, "OK", "Cancel", false, true, false, false
+    );
     render_modal_warning(
         "ui_dialog_first_clump_loose_draw.png",
-        "Loose Spacing Warning - ZuPather",
+        "Curve Clamp Warning - ZuPather",
         "Extended Loose Spacing (> 40.7 px)",
-        "You are setting a clamp value greater than +0.50 (spacing > 40.7 px).\n\n"
-        "Loose ball spacing creates large train gaps where collisions and rolling dynamics may appear disconnected in Zuma.\n\n"
-        "Do you want to proceed with this loose spacing value?",
-        580, 1, true, "Proceed", "Cancel", false, false, false
+        "The current curve clamp creates ball spacing exceeding Zuma Deluxe's standard 40.7 px limit. Balls will have noticeable loose gaps between them during gameplay.\n\n"
+        "Do you want to keep this extended loose spacing?",
+        560, 1, true, "OK", "Cancel", false, true, false, false
     );
 
     /* 4. Multi-Track 4+ Warning */
@@ -1109,7 +1379,7 @@ int main(void) {
         "1. Vanilla Zuma Deluxe natively only reads up to 3 curve paths.\n\n"
         "2. Zuma Compleluxe / ZuCompleluxe engine supports up to 10 curve tracks seamlessly.\n\n"
         "3. In vanilla Zuma, tracks #4 onwards will not be spawned by the engine.",
-        580, 1, true, "Proceed", "Cancel", false, false, false
+        580, 1, true, "Proceed", "Cancel", false, true, false, false
     );
 
     /* 5. Path Limit 10+ Warning */
@@ -1122,7 +1392,7 @@ int main(void) {
         "2. Vanilla Zuma Deluxe natively only reads up to 3 paths, while ZuCompleluxe expands capacity up to 10 paths.\n\n"
         "3. Only the first 10 paths will be preserved. Paths #11 onwards (2 excess paths) will be automatically removed.\n\n"
         "Click Proceed to keep the first 10 paths, or Cancel to abort.",
-        580, 1, true, "Proceed", "Cancel", false, false, false
+        580, 1, true, "Proceed", "Cancel", false, true, false, false
     );
 
     /* 6. WebP Background Warning */
@@ -1134,7 +1404,7 @@ int main(void) {
         "1. Vanilla Zuma Deluxe natively ONLY supports JPEG (.jpg) and PNG (.png) backgrounds.\n\n"
         "2. Zuma Compleluxe supports WebP backgrounds via the ZuCompleluxe enhanced runtime.\n\n"
         "If you plan to export for vanilla Zuma Deluxe, please convert this image to PNG or JPG.",
-        580, 1, true, "Proceed", "Cancel", false, true, true
+        580, 1, false, "OK", NULL, false, true, false, false
     );
 
     /* 7. Extreme Save Fixed Confirmation */
@@ -1148,7 +1418,7 @@ int main(void) {
         " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\n\n"
         "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, not a functional playable game level.\n\n"
         "Do you want to proceed with saving this canvas project?",
-        620, 1, true, "Save Anyway", "Cancel", true, true, true
+        620, 1, true, "Save Anyway", "Cancel", true, false, false, false
     );
 
     /* 8. Settings Notifications Section */
@@ -1165,7 +1435,7 @@ int main(void) {
         "- Complete dual-checkbox warning safeguards with persistence\n"
         "- Enhanced curve hazard analyzers & space arena support\n\n"
         "Would you like to download and install this update now?",
-        520, 2, true, "Update Now", "Later", false, false, false
+        520, 2, true, "Update Now", "Later", false, false, false, false
     );
 
     /* 10. Auto-Update Connecting */
@@ -1192,14 +1462,13 @@ int main(void) {
         -1, 420, 76
     );
 
-    /* 13. Auto-Update Up-to-date */
+    /* 13. Auto-Update Up-to-date (Exact Runtime Strings & Geometry) */
     render_modal_warning(
         "ui_dialog_autoupdate_uptodate.png",
-        "Software Update - ZuPather",
-        "You're Up to Date!",
-        "ZuPather v0.4.2 is currently the newest version available.\n\n"
-        "You have all the latest features, layout engine enhancements, and bug fixes.",
-        480, 2, false, "OK", NULL, false, false, false
+        "Check for Updates",
+        "ZuPather is Up to Date",
+        "You are running the latest version of ZuPather (v0.4.2).\nNo newer updates are currently available.",
+        480, 2, false, "OK", NULL, false, false, false, false
     );
 
     /* 14. Auto-Update Success */
@@ -1207,32 +1476,28 @@ int main(void) {
         "ui_dialog_autoupdate_success.png",
         "Software Update - ZuPather",
         "Update Installed Successfully!",
-        "ZuPather has been updated to v0.4.2.\n\n"
-        "The application will restart automatically to load the new version.",
-        480, 4, false, "Restart Now", NULL, false, false, false
+        "ZuPather has been updated to v0.4.2.\n\nThe application will restart automatically to load the new version.",
+        480, 4, false, "Restart Now", NULL, false, false, false, false
     );
 
     /* 15. Auto-Update Failed Download */
     render_modal_warning(
         "ui_dialog_autoupdate_failed_download.png",
-        "Update Failed - ZuPather",
-        "Download Connection Failed",
-        "Could not complete update download: Connection timed out while connecting to GitHub Releases.\n\n"
-        "Please check your internet connection or try again later.",
-        480, 3, false, "OK", NULL, false, false, false
+        "Update Download Failed",
+        "Download Interrupted",
+        "Could not complete update download: Connection timed out while connecting to GitHub Releases.\n\nPlease check your internet connection or try again later.",
+        480, 3, false, "OK", NULL, false, false, false, false
     );
 
     /* 16. Auto-Update Failed Corrupted */
     render_modal_warning(
         "ui_dialog_autoupdate_failed_corrupted.png",
-        "Update Failed - ZuPather",
-        "Integrity Verification Failed",
-        "The downloaded update package failed integrity verification (CRC-32 checksum mismatch or corrupted payload).\n\n"
-        "For security, the update was discarded and no files were modified.",
-        480, 3, false, "OK", NULL, false, false, false
+        "Update Extraction Failed",
+        "Archive Corrupted",
+        "The downloaded update package failed integrity verification (CRC-32 checksum mismatch or corrupted payload).\n\nFor security, the update was discarded and no files were modified.",
+        480, 3, false, "OK", NULL, false, false, false, false
     );
 
-    
     /* 17. Map Manager Modal (100% Clay Flexbox) */
     render_map_manager_dialog("ui_dialog_map_manager.png");
 
@@ -1242,8 +1507,11 @@ int main(void) {
     /* 19. HUD Floating Tools & Guide Panels (Vector Chevrons) */
     render_hud_tools_panels("ui_hud_tools_panels.png");
 
+    /* 20. HUD Clump Mode Guide & Curve Tools Panels */
+    render_hud_clump_guide_and_tools("ui_hud_clump_guide_and_tools.png");
+
     printf("\n=======================================================\n");
-    printf(" [SUCCESS] All 19 Dialog States Successfully Captured! \n");
+    printf(" [SUCCESS] All 20 Dialog & HUD States Captured! \n");
     printf("=======================================================\n");
     return 0;
 }

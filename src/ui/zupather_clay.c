@@ -286,7 +286,9 @@ bool zupather_clay_layout_modal(
     int content_bottom = icon_y + hdr_h + 8 + body_h;
     if (content_bottom < icon_y + icon_d) content_bottom = icon_y + icon_d;
 
-    int total_h = show_checkboxes ? (content_bottom + 122) : (content_bottom + 64);
+    int divider_y = show_checkboxes ? (content_bottom + 14 + 20 + 4 + 20 + 16) : (content_bottom + 18);
+    int btn_y = divider_y + 1 + 14;
+    int total_h = btn_y + btn_h + 20;
 
     if (!s_clay_initialized) {
         zupather_clay_init();
@@ -361,9 +363,21 @@ bool zupather_clay_layout_modal(
             }
         }
 
-        CLAY(CLAY_ID("ModalGapContentButtons"), {
+        CLAY(CLAY_ID("ModalGapContentDivider"), {
             .layout = {
-                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) }
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)(show_checkboxes ? 16 : 18)) }
+            }
+        }) {}
+
+        CLAY(CLAY_ID("ModalDivider"), {
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(1) }
+            }
+        }) {}
+
+        CLAY(CLAY_ID("ModalGapDividerButtons"), {
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(14) }
             }
         }) {}
 
@@ -455,6 +469,20 @@ bool zupather_clay_layout_modal(
                 (int)(chkPermData.boundingBox.y + chkPermData.boundingBox.height)
             };
         }
+    }
+
+    Clay_ElementData divData = Clay_GetElementData(CLAY_ID("ModalDivider"));
+    if (divData.found) {
+        out_layout->rc_divider = (RECT){
+            20,
+            (int)divData.boundingBox.y,
+            width - 20,
+            (int)(divData.boundingBox.y + 1)
+        };
+        out_layout->divider_y = (int)divData.boundingBox.y;
+    } else {
+        out_layout->rc_divider = (RECT){ 20, divider_y, width - 20, divider_y + 1 };
+        out_layout->divider_y = divider_y;
     }
 
     Clay_ElementData btnPrimaryData = Clay_GetElementData(CLAY_ID("ModalBtnPrimary"));

@@ -5081,22 +5081,27 @@ void prompt_change_background_image(HWND hwnd) {
 #define ID_NOTICE_BTN_CANCEL 102
 
 typedef struct {
-    HWND        hwnd_dlg;
-    HWND        hwnd_btn_ok;
-    HWND        hwnd_btn_cancel;
-    const char *title;
-    const char *header;
-    const char *body;
-    int         dlg_w;
-    int         dlg_h;
-    bool        has_cancel;
-    bool        result;
-    bool        is_done;
-    bool        show_checkboxes;
-    bool        chk_session_checked;
-    bool        chk_perm_checked;
-    RECT        rc_chk_session;
-    RECT        rc_chk_perm;
+    HWND                    hwnd_dlg;
+    HWND                    hwnd_btn_ok;
+    HWND                    hwnd_btn_cancel;
+    const char             *title;
+    const char             *header;
+    const char             *body;
+    int                     dlg_w;
+    int                     dlg_h;
+    int                     client_w;
+    int                     client_h;
+    int                     hdr_h;
+    int                     body_h;
+    bool                    has_cancel;
+    bool                    result;
+    bool                    is_done;
+    bool                    show_checkboxes;
+    bool                    chk_session_checked;
+    bool                    chk_perm_checked;
+    RECT                    rc_chk_session;
+    RECT                    rc_chk_perm;
+    ZupatherClayModalLayout clay_layout;
 } ThemedNoticeData;
 
 static void draw_dialog_dual_checkboxes(
@@ -5229,7 +5234,7 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
             HWND btn_ok = CreateWindowA(
                 "BUTTON", "OK",
                 WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                0, 0, 90, 30, hwnd, (HMENU)ID_NOTICE_BTN_OK, hinst, NULL
+                0, 0, 92, 28, hwnd, (HMENU)ID_NOTICE_BTN_OK, hinst, NULL
             );
             if (data) data->hwnd_btn_ok = btn_ok;
 
@@ -5237,9 +5242,20 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
                 HWND btn_cancel = CreateWindowA(
                     "BUTTON", "Cancel",
                     WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                    0, 0, 90, 30, hwnd, (HMENU)ID_NOTICE_BTN_CANCEL, hinst, NULL
+                    0, 0, 92, 28, hwnd, (HMENU)ID_NOTICE_BTN_CANCEL, hinst, NULL
                 );
                 if (data) data->hwnd_btn_cancel = btn_cancel;
+            }
+
+            if (data && data->clay_layout.dialog_height > 0) {
+                SetWindowPos(btn_ok, NULL, data->clay_layout.rc_btn_primary.left, data->clay_layout.rc_btn_primary.top,
+                             data->clay_layout.rc_btn_primary.right - data->clay_layout.rc_btn_primary.left,
+                             data->clay_layout.rc_btn_primary.bottom - data->clay_layout.rc_btn_primary.top, SWP_NOZORDER);
+                if (data->has_cancel && data->hwnd_btn_cancel) {
+                    SetWindowPos(data->hwnd_btn_cancel, NULL, data->clay_layout.rc_btn_cancel.left, data->clay_layout.rc_btn_cancel.top,
+                                 data->clay_layout.rc_btn_cancel.right - data->clay_layout.rc_btn_cancel.left,
+                                 data->clay_layout.rc_btn_cancel.bottom - data->clay_layout.rc_btn_cancel.top, SWP_NOZORDER);
+                }
             }
             return 0;
         }
@@ -5248,19 +5264,14 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
             if (data && data->hwnd_btn_ok) {
                 int cw = LOWORD(lParam);
                 int ch = HIWORD(lParam);
-                ZupatherClayModalLayout layout;
-                zupather_clay_layout_modal(cw, 24, 40, data->show_checkboxes, data->has_cancel, 92, 28, &layout);
+                zupather_clay_layout_modal(cw, data->hdr_h, data->body_h, data->show_checkboxes, data->has_cancel, 92, 28, &data->clay_layout);
+                SetWindowPos(data->hwnd_btn_ok, NULL, data->clay_layout.rc_btn_primary.left, data->clay_layout.rc_btn_primary.top,
+                             data->clay_layout.rc_btn_primary.right - data->clay_layout.rc_btn_primary.left,
+                             data->clay_layout.rc_btn_primary.bottom - data->clay_layout.rc_btn_primary.top, SWP_NOZORDER);
                 if (data->has_cancel && data->hwnd_btn_cancel) {
-                    SetWindowPos(data->hwnd_btn_ok, NULL, layout.rc_btn_primary.left, layout.rc_btn_primary.top,
-                                 layout.rc_btn_primary.right - layout.rc_btn_primary.left,
-                                 layout.rc_btn_primary.bottom - layout.rc_btn_primary.top, SWP_NOZORDER);
-                    SetWindowPos(data->hwnd_btn_cancel, NULL, layout.rc_btn_cancel.left, layout.rc_btn_cancel.top,
-                                 layout.rc_btn_cancel.right - layout.rc_btn_cancel.left,
-                                 layout.rc_btn_cancel.bottom - layout.rc_btn_cancel.top, SWP_NOZORDER);
-                } else {
-                    SetWindowPos(data->hwnd_btn_ok, NULL, layout.rc_btn_primary.left, layout.rc_btn_primary.top,
-                                 layout.rc_btn_primary.right - layout.rc_btn_primary.left,
-                                 layout.rc_btn_primary.bottom - layout.rc_btn_primary.top, SWP_NOZORDER);
+                    SetWindowPos(data->hwnd_btn_cancel, NULL, data->clay_layout.rc_btn_cancel.left, data->clay_layout.rc_btn_cancel.top,
+                                 data->clay_layout.rc_btn_cancel.right - data->clay_layout.rc_btn_cancel.left,
+                                 data->clay_layout.rc_btn_cancel.bottom - data->clay_layout.rc_btn_cancel.top, SWP_NOZORDER);
                 }
             }
             InvalidateRect(hwnd, NULL, TRUE);
@@ -5270,14 +5281,14 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
         case WM_LBUTTONUP: {
             if (data && data->show_checkboxes) {
                 POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
-                if (PtInRect(&data->rc_chk_session, pt)) {
+                if (PtInRect(&data->clay_layout.rc_chk_session, pt)) {
                     if (!data->chk_perm_checked) {
                         data->chk_session_checked = !data->chk_session_checked;
                         InvalidateRect(hwnd, NULL, FALSE);
                     }
                     return 0;
                 }
-                if (PtInRect(&data->rc_chk_perm, pt)) {
+                if (PtInRect(&data->clay_layout.rc_chk_perm, pt)) {
                     data->chk_perm_checked = !data->chk_perm_checked;
                     if (data->chk_perm_checked) {
                         data->chk_session_checked = true;
@@ -5305,72 +5316,71 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
             FillRect(hdc, &rc_client, bg_brush);
             DeleteObject(bg_brush);
 
-            /* Accent circular info / warning badge on the left */
-            int icon_x = 22;
-            int icon_y = 20;
-            int icon_d = 36;
-            bool is_warn = (data && data->has_cancel);
-            COLORREF badge_col = is_warn ? (is_dark ? RGB(229, 140, 30) : RGB(210, 120, 20)) : th->text_accent_blue;
-            const char *badge_symbol = is_warn ? "!" : "i";
-
-            HBRUSH badge_brush = CreateSolidBrush(badge_col);
-            HPEN null_pen = (HPEN)GetStockObject(NULL_PEN);
-            HPEN old_pen = (HPEN)SelectObject(hdc, null_pen);
-            HBRUSH old_brush = (HBRUSH)SelectObject(hdc, badge_brush);
-            Ellipse(hdc, icon_x, icon_y, icon_x + icon_d, icon_y + icon_d);
-            SelectObject(hdc, old_brush);
-            SelectObject(hdc, old_pen);
-            DeleteObject(badge_brush);
-
-            /* Glyph centered inside the badge */
-            SetBkMode(hdc, TRANSPARENT);
-            SetTextColor(hdc, RGB(255, 255, 255));
-            HFONT hfont_icon = g_font_title_bold ? g_font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
-            HFONT old_font = (HFONT)SelectObject(hdc, hfont_icon);
-            RECT rc_icon = { icon_x, icon_y, icon_x + icon_d, icon_y + icon_d - 2 };
-            DrawTextA(hdc, badge_symbol, -1, &rc_icon, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
-
             if (data) {
-                int text_x = icon_x + icon_d + 16;
-                int text_r = rc_client.right - 20;
+                /* Accent circular info / warning badge on the left */
+                bool is_warn = data->has_cancel;
+                COLORREF badge_col = is_warn ? (is_dark ? RGB(229, 140, 30) : RGB(210, 120, 20)) : th->text_accent_blue;
+                const char *badge_symbol = is_warn ? "!" : "i";
+
+                HBRUSH badge_brush = CreateSolidBrush(badge_col);
+                HPEN null_pen = (HPEN)GetStockObject(NULL_PEN);
+                HPEN old_pen = (HPEN)SelectObject(hdc, null_pen);
+                HBRUSH old_brush = (HBRUSH)SelectObject(hdc, badge_brush);
+                Ellipse(hdc, data->clay_layout.rc_badge.left, data->clay_layout.rc_badge.top,
+                             data->clay_layout.rc_badge.right, data->clay_layout.rc_badge.bottom);
+                SelectObject(hdc, old_brush);
+                SelectObject(hdc, old_pen);
+                DeleteObject(badge_brush);
+
+                /* Glyph centered inside the badge */
+                SetBkMode(hdc, TRANSPARENT);
+                SetTextColor(hdc, RGB(255, 255, 255));
+                HFONT hfont_icon = g_font_title_bold ? g_font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+                HFONT old_font = (HFONT)SelectObject(hdc, hfont_icon);
+                RECT rc_icon = data->clay_layout.rc_badge;
+                rc_icon.bottom -= 2;
+                DrawTextA(hdc, badge_symbol, -1, &rc_icon, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
                 /* Header Title */
                 SetTextColor(hdc, th->text_primary);
                 HFONT hfont_hdr = g_font_title_bold ? g_font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
                 SelectObject(hdc, hfont_hdr);
-                RECT rc_hdr_calc = {0, 0, text_r - text_x, 0};
-                DrawTextA(hdc, data->header ? data->header : "", -1, &rc_hdr_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
-                int hdr_h = rc_hdr_calc.bottom - rc_hdr_calc.top;
-                if (hdr_h < 24) hdr_h = 24;
-
-                RECT rc_hdr = { text_x, icon_y + 2, text_r, icon_y + 2 + hdr_h };
                 if (data->header) {
-                    DrawTextA(hdc, data->header, -1, &rc_hdr, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
+                    DrawTextA(hdc, data->header, -1, &data->clay_layout.rc_header, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
                 }
 
                 /* Multi-line Body text */
                 SetTextColor(hdc, th->text_secondary);
                 HFONT hfont_body = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
                 SelectObject(hdc, hfont_body);
-                RECT rc_body_calc = {0, 0, text_r - text_x, 0};
-                DrawTextA(hdc, data->body ? data->body : "", -1, &rc_body_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
-                int body_h = rc_body_calc.bottom - rc_body_calc.top;
-
-                int body_y = icon_y + hdr_h + 8;
-                RECT rc_body = { text_x, body_y, text_r, body_y + body_h };
                 if (data->body) {
-                    DrawTextA(hdc, data->body, -1, &rc_body, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
+                    DrawTextA(hdc, data->body, -1, &data->clay_layout.rc_body, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
                 }
 
+                /* Dual Checkboxes */
                 if (data->show_checkboxes) {
-                    int chk_y = body_y + body_h + 14;
-                    draw_dialog_dual_checkboxes(hdc, th, text_x, chk_y, text_r,
+                    draw_dialog_dual_checkboxes(hdc, th,
+                                                data->clay_layout.rc_chk_session.left,
+                                                data->clay_layout.rc_chk_session.top,
+                                                data->clay_layout.rc_chk_session.right,
                                                 data->chk_session_checked, data->chk_perm_checked,
-                                                &data->rc_chk_session, &data->rc_chk_perm);
+                                                &data->clay_layout.rc_chk_session,
+                                                &data->clay_layout.rc_chk_perm);
                 }
+
+                /* Horizontal Divider Line */
+                if (data->clay_layout.divider_y > 0) {
+                    HPEN div_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
+                    HPEN old_dp = (HPEN)SelectObject(hdc, div_pen);
+                    MoveToEx(hdc, 20, data->clay_layout.divider_y, NULL);
+                    LineTo(hdc, rc_client.right - 20, data->clay_layout.divider_y);
+                    SelectObject(hdc, old_dp);
+                    DeleteObject(div_pen);
+                }
+
+                SelectObject(hdc, old_font);
             }
 
-            SelectObject(hdc, old_font);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -5518,7 +5528,9 @@ bool show_themed_notice_dialog_ex(
     if (content_bottom < icon_y + icon_d) content_bottom = icon_y + icon_d;
 
     /* Distance from last text line to button: 22px; button height: 28px; bottom margin: 24px */
-    int client_h = content_bottom + 22 + 28 + 24;
+    ZupatherClayModalLayout clay_layout;
+    zupather_clay_layout_modal(client_w, hdr_h, body_h, false, has_cancel, 92, 28, &clay_layout);
+    int client_h = clay_layout.dialog_height;
 
     RECT rc_dlg = {0, 0, client_w, client_h};
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
@@ -5541,6 +5553,11 @@ bool show_themed_notice_dialog_ex(
     data.body = body;
     data.dlg_w = final_dlg_w;
     data.dlg_h = final_dlg_h;
+    data.client_w = client_w;
+    data.client_h = client_h;
+    data.hdr_h = hdr_h;
+    data.body_h = body_h;
+    data.clay_layout = clay_layout;
     data.has_cancel = has_cancel;
     data.result = false;
     data.is_done = false;
@@ -5701,6 +5718,11 @@ bool show_themed_notice_dialog_with_checkbox(
     data.body = body;
     data.dlg_w = final_dlg_w;
     data.dlg_h = final_dlg_h;
+    data.client_w = client_w;
+    data.client_h = client_h;
+    data.hdr_h = hdr_h;
+    data.body_h = body_h;
+    data.clay_layout = clay_layout;
     data.has_cancel = has_cancel;
     data.result = false;
     data.is_done = false;
@@ -6511,6 +6533,17 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
                                                 data->chk_session_checked, data->chk_perm_checked,
                                                 &data->rc_chk_session, &data->rc_chk_perm);
                 }
+
+                /* Horizontal Divider Line */
+                int div_y = rc_client.bottom - 20 - 28 - 14;
+                if (div_y > 0) {
+                    HPEN div_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
+                    HPEN old_dp = (HPEN)SelectObject(hdc, div_pen);
+                    MoveToEx(hdc, 20, div_y, NULL);
+                    LineTo(hdc, rc_client.right - 20, div_y);
+                    SelectObject(hdc, old_dp);
+                    DeleteObject(div_pen);
+                }
             }
 
             SelectObject(hdc, old_font);
@@ -6680,8 +6713,8 @@ int show_themed_choice_dialog_ex(
     int final_dlg_w = rc_dlg.right - rc_dlg.left;
     int final_dlg_h = rc_dlg.bottom - rc_dlg.top;
 
-    if (final_dlg_w > dlg_w) dlg_w = final_dlg_w;
-    if (dlg_h <= 0 || final_dlg_h > dlg_h) dlg_h = final_dlg_h;
+    dlg_w = final_dlg_w;
+    dlg_h = final_dlg_h;
 
     RECT rc_parent = {0};
     if (parent_hwnd && IsWindow(parent_hwnd)) {
@@ -6852,8 +6885,8 @@ int show_themed_choice_dialog_with_checkbox(
     int final_dlg_w = rc_dlg.right - rc_dlg.left;
     int final_dlg_h = rc_dlg.bottom - rc_dlg.top;
 
-    if (final_dlg_w > dlg_w) dlg_w = final_dlg_w;
-    if (dlg_h <= 0 || final_dlg_h > dlg_h) dlg_h = final_dlg_h;
+    dlg_w = final_dlg_w;
+    dlg_h = final_dlg_h;
 
     RECT rc_parent = {0};
     if (parent_hwnd && IsWindow(parent_hwnd)) {
