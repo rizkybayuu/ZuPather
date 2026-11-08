@@ -5368,16 +5368,6 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
                                                 &data->clay_layout.rc_chk_perm);
                 }
 
-                /* Horizontal Divider Line */
-                if (data->clay_layout.divider_y > 0) {
-                    HPEN div_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
-                    HPEN old_dp = (HPEN)SelectObject(hdc, div_pen);
-                    MoveToEx(hdc, 20, data->clay_layout.divider_y, NULL);
-                    LineTo(hdc, rc_client.right - 20, data->clay_layout.divider_y);
-                    SelectObject(hdc, old_dp);
-                    DeleteObject(div_pen);
-                }
-
                 SelectObject(hdc, old_font);
             }
 
@@ -6532,17 +6522,6 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
                     draw_dialog_dual_checkboxes(hdc, th, text_x, chk_y, text_r,
                                                 data->chk_session_checked, data->chk_perm_checked,
                                                 &data->rc_chk_session, &data->rc_chk_perm);
-                }
-
-                /* Horizontal Divider Line */
-                int div_y = rc_client.bottom - 20 - 28 - 14;
-                if (div_y > 0) {
-                    HPEN div_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
-                    HPEN old_dp = (HPEN)SelectObject(hdc, div_pen);
-                    MoveToEx(hdc, 20, div_y, NULL);
-                    LineTo(hdc, rc_client.right - 20, div_y);
-                    SelectObject(hdc, old_dp);
-                    DeleteObject(div_pen);
                 }
             }
 
@@ -11749,17 +11728,22 @@ void show_manage_levels_dialog(HWND parent_hwnd) {
     int dlg_w = 760;
     int dlg_h = 550;
 
+    RECT rc_dlg = { 0, 0, dlg_w, dlg_h };
+    AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
+    int final_w = rc_dlg.right - rc_dlg.left;
+    int final_h = rc_dlg.bottom - rc_dlg.top;
+
     RECT rc_parent;
     GetWindowRect(parent_hwnd, &rc_parent);
-    int cx = rc_parent.left + ((rc_parent.right - rc_parent.left) - dlg_w) / 2;
-    int cy = rc_parent.top + ((rc_parent.bottom - rc_parent.top) - dlg_h) / 2;
+    int cx = rc_parent.left + ((rc_parent.right - rc_parent.left) - final_w) / 2;
+    int cy = rc_parent.top + ((rc_parent.bottom - rc_parent.top) - final_h) / 2;
 
     g_manage_dlg_data = (ManageLevelsDlgData*)calloc(1, sizeof(ManageLevelsDlgData));
 
     HWND hwnd_dlg = CreateWindowExA(
         WS_EX_DLGMODALFRAME, "ZuPatherManageLevelsModal", "Map Manager",
         WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
-        cx, cy, dlg_w, dlg_h,
+        cx, cy, final_w, final_h,
         parent_hwnd, NULL, hinst, NULL
     );
 
@@ -13016,7 +13000,9 @@ void show_settings_dialog(HWND parent_hwnd) {
         s_settings_class_registered = true;
     }
 
-    RECT rc_dlg = { 0, 0, 528, 636 };
+    ZupatherClaySettingsLayout clay_calc;
+    zupather_clay_layout_settings(528, 0, &clay_calc);
+    RECT rc_dlg = { 0, 0, clay_calc.dialog_width, clay_calc.dialog_height };
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
     int dlg_w = rc_dlg.right - rc_dlg.left;
     int dlg_h = rc_dlg.bottom - rc_dlg.top;
@@ -14436,8 +14422,10 @@ void show_about_dialog(HWND parent_hwnd) {
         s_about_class_registered = true;
     }
 
-    int dlg_w = 520;
-    int dlg_h = 372;
+    ZupatherClayAboutLayout clay_calc;
+    zupather_clay_layout_about(520, 0, &clay_calc);
+    int dlg_w = clay_calc.dialog_width;
+    int dlg_h = clay_calc.dialog_height;
 
     RECT rc_dlg = { 0, 0, dlg_w, dlg_h };
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);

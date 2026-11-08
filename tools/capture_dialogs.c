@@ -106,16 +106,16 @@ static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
     stbi_write_png(path1, w, h, 4, rgba, w * 4);
     stbi_write_png(path2, w, h, 4, rgba, w * 4);
 
-    /* Also write _v046 version to bust any browser webview image caching */
+    /* Also write _v047 version to bust any browser webview image caching */
     char v_name[MAX_PATH];
     char path1_v[MAX_PATH];
     char path2_v[MAX_PATH];
     const char *dot = strrchr(filename, '.');
     if (dot) {
         int base_len = (int)(dot - filename);
-        snprintf(v_name, sizeof(v_name), "%.*s_v046%s", base_len, filename, dot);
+        snprintf(v_name, sizeof(v_name), "%.*s_v047%s", base_len, filename, dot);
     } else {
-        snprintf(v_name, sizeof(v_name), "%s_v046", filename);
+        snprintf(v_name, sizeof(v_name), "%s_v047", filename);
     }
     snprintf(path1_v, sizeof(path1_v), "C:\\Users\\Rizky Bayuu\\.gemini\\antigravity\\brain\\388ab8fd-0878-462a-a68f-59e826fc8485\\%s", v_name);
     snprintf(path2_v, sizeof(path2_v), "docs\\mockups\\%s", v_name);
@@ -325,8 +325,7 @@ static void render_modal_warning(
     int content_bottom = icon_y + hdr_h + 8 + body_h;
     if (content_bottom < icon_y + 36) content_bottom = icon_y + 36;
 
-    int divider_y = has_checkboxes ? (content_bottom + 14 + 20 + 4 + 20 + 16) : (content_bottom + 18);
-    int btn_y = divider_y + 1 + 14;
+    int btn_y = has_checkboxes ? (content_bottom + 14 + 20 + 4 + 20 + 20) : (content_bottom + 20);
     int total_h = btn_y + btn_h + 20;
 
     HBITMAP bm = NULL;
@@ -385,14 +384,6 @@ static void render_modal_warning(
         int chk_y = body_y + body_h + 14;
         draw_checkboxes(hdc, text_x, chk_y, text_r, chk_sess_val, chk_perm_val);
     }
-
-    /* Horizontal Divider Line */
-    HPEN div_pen = CreatePen(PS_SOLID, 1, RGB(45, 52, 68));
-    HPEN old_dp = (HPEN)SelectObject(hdc, div_pen);
-    MoveToEx(hdc, 20, divider_y, NULL);
-    LineTo(hdc, width - 20, divider_y);
-    SelectObject(hdc, old_dp);
-    DeleteObject(div_pen);
 
     /* Action Buttons */
     if (has_cancel) {

@@ -81,7 +81,7 @@ typedef struct {
 
 static const GuideRow s_draw_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Toggle Draw / Attribute mode", true },
+    { "Tab",             "Cycle Submode",                 true },
     { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
     { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
     { "F1",              "Toggle Guide panel",            true },
@@ -123,7 +123,7 @@ static const GuideRow s_draw_guide[] = {
 
 static const GuideRow s_prio_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clamp)", true },
+    { "Tab",             "Cycle Submode",                 true },
     { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
     { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
     { "F1",              "Toggle Guide panel",            true },
@@ -143,7 +143,7 @@ static const GuideRow s_prio_guide[] = {
 
 static const GuideRow s_tunnel_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clamp)", true },
+    { "Tab",             "Cycle Submode",                 true },
     { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
     { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
     { "F1",              "Toggle Guide panel",            true },
@@ -160,7 +160,7 @@ static const GuideRow s_tunnel_guide[] = {
 
 static const GuideRow s_clamp_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
+    { "Tab",             "Cycle Submode",                 true },
     { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
     { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
     { "F1",              "Toggle Guide panel",            true },
