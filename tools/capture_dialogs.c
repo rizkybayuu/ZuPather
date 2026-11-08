@@ -84,6 +84,23 @@ static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
 
     stbi_write_png(path1, w, h, 4, rgba, w * 4);
     stbi_write_png(path2, w, h, 4, rgba, w * 4);
+
+    /* Also write _v042 version to bust any browser webview image caching */
+    char v_name[MAX_PATH];
+    char path1_v[MAX_PATH];
+    char path2_v[MAX_PATH];
+    const char *dot = strrchr(filename, '.');
+    if (dot) {
+        int base_len = (int)(dot - filename);
+        snprintf(v_name, sizeof(v_name), "%.*s_v042%s", base_len, filename, dot);
+    } else {
+        snprintf(v_name, sizeof(v_name), "%s_v042", filename);
+    }
+    snprintf(path1_v, sizeof(path1_v), "C:\\Users\\Rizky Bayuu\\.gemini\\antigravity\\brain\\388ab8fd-0878-462a-a68f-59e826fc8485\\%s", v_name);
+    snprintf(path2_v, sizeof(path2_v), "docs\\mockups\\%s", v_name);
+    stbi_write_png(path1_v, w, h, 4, rgba, w * 4);
+    stbi_write_png(path2_v, w, h, 4, rgba, w * 4);
+
     free(rgba);
     printf("  [CAPTURED] %s (%dx%d)\n", filename, w, h);
 }
