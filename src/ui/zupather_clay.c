@@ -286,7 +286,7 @@ bool zupather_clay_layout_modal(
     int content_bottom = icon_y + hdr_h + 8 + body_h;
     if (content_bottom < icon_y + icon_d) content_bottom = icon_y + icon_d;
 
-    int total_h = show_checkboxes ? (content_bottom + 114) : (content_bottom + 64);
+    int total_h = show_checkboxes ? (content_bottom + 122) : (content_bottom + 64);
 
     if (!s_clay_initialized) {
         zupather_clay_init();
@@ -344,7 +344,7 @@ bool zupather_clay_layout_modal(
                     }) {}
                     CLAY(CLAY_ID("ModalChkSession"), {
                         .layout = {
-                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) }
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }
                         }
                     }) {}
                     CLAY(CLAY_ID("ModalGapChkInner"), {
@@ -354,7 +354,7 @@ bool zupather_clay_layout_modal(
                     }) {}
                     CLAY(CLAY_ID("ModalChkPerm"), {
                         .layout = {
-                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) }
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }
                         }
                     }) {}
                 }

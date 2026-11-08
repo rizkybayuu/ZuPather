@@ -5114,31 +5114,45 @@ static void draw_dialog_dual_checkboxes(
     HFONT hfont_chk = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     HFONT old_f = (HFONT)SelectObject(hdc, hfont_chk);
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, is_dark ? RGB(220, 228, 242) : RGB(30, 40, 55));
 
-    int box_sz = 13;
-    int line_h = 16;
+    int box_sz = 14;
+    int line_h = 20;
     int gap_inner = 4;
+
+    /* If permanent suppression is active, session suppression is automatically locked active (50% opacity) */
+    bool session_locked = chk_perm;
+    bool effective_chk_session = session_locked ? true : chk_session;
 
     /* Checkbox 1: Session */
     int y1 = y;
     int box_y1 = y1 + (line_h - box_sz) / 2;
     RECT rc_box1 = { x, box_y1, x + box_sz, box_y1 + box_sz };
-    COLORREF box_bg = is_dark ? RGB(24, 32, 47) : RGB(255, 255, 255);
-    COLORREF box_bd = is_dark ? RGB(100, 120, 150) : th->btn_border;
 
-    HBRUSH br1 = CreateSolidBrush(box_bg);
-    HPEN pen1 = CreatePen(PS_SOLID, 1, box_bd);
+    COLORREF box_bg1 = session_locked
+        ? (is_dark ? RGB(22, 27, 36) : RGB(235, 238, 242))
+        : (is_dark ? RGB(24, 32, 47) : RGB(255, 255, 255));
+    COLORREF box_bd1 = session_locked
+        ? (is_dark ? RGB(58, 68, 84) : RGB(180, 188, 198))
+        : (is_dark ? RGB(100, 120, 150) : th->btn_border);
+    COLORREF chk_pen_col1 = session_locked
+        ? (is_dark ? RGB(50, 95, 145) : RGB(110, 155, 210))
+        : (is_dark ? RGB(80, 170, 250) : RGB(20, 100, 210));
+    COLORREF txt_col1 = session_locked
+        ? (is_dark ? RGB(115, 125, 140) : RGB(130, 140, 155))
+        : (is_dark ? RGB(220, 228, 242) : RGB(30, 40, 55));
+
+    HBRUSH br1 = CreateSolidBrush(box_bg1);
+    HPEN pen1 = CreatePen(PS_SOLID, 1, box_bd1);
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, br1);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen1);
     Rectangle(hdc, rc_box1.left, rc_box1.top, rc_box1.right, rc_box1.bottom);
 
-    if (chk_session) {
-        HPEN chk_pen = CreatePen(PS_SOLID, 2, is_dark ? RGB(80, 170, 250) : RGB(20, 100, 210));
+    if (effective_chk_session) {
+        HPEN chk_pen = CreatePen(PS_SOLID, 2, chk_pen_col1);
         SelectObject(hdc, chk_pen);
-        MoveToEx(hdc, x + 2, box_y1 + 6, NULL);
-        LineTo(hdc, x + 5, box_y1 + 10);
-        LineTo(hdc, x + 10, box_y1 + 3);
+        MoveToEx(hdc, x + 3, box_y1 + 7, NULL);
+        LineTo(hdc, x + 6, box_y1 + 11);
+        LineTo(hdc, x + 11, box_y1 + 4);
         DeleteObject(chk_pen);
     }
 
@@ -5147,8 +5161,9 @@ static void draw_dialog_dual_checkboxes(
     DeleteObject(br1);
     DeleteObject(pen1);
 
+    SetTextColor(hdc, txt_col1);
     RECT rc_txt1 = { x + box_sz + 8, y1, right, y1 + line_h };
-    DrawTextA(hdc, "Don't show this warning again this session", -1, &rc_txt1, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    DrawTextA(hdc, "Don't show this warning again this session", -1, &rc_txt1, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
 
     if (out_rc_session) {
         out_rc_session->left = x;
@@ -5161,9 +5176,12 @@ static void draw_dialog_dual_checkboxes(
     int y2 = y1 + line_h + gap_inner;
     int box_y2 = y2 + (line_h - box_sz) / 2;
     RECT rc_box2 = { x, box_y2, x + box_sz, box_y2 + box_sz };
+    COLORREF box_bg2 = is_dark ? RGB(24, 32, 47) : RGB(255, 255, 255);
+    COLORREF box_bd2 = is_dark ? RGB(100, 120, 150) : th->btn_border;
+    COLORREF txt_col2 = is_dark ? RGB(220, 228, 242) : RGB(30, 40, 55);
 
-    HBRUSH br2 = CreateSolidBrush(box_bg);
-    HPEN pen2 = CreatePen(PS_SOLID, 1, box_bd);
+    HBRUSH br2 = CreateSolidBrush(box_bg2);
+    HPEN pen2 = CreatePen(PS_SOLID, 1, box_bd2);
     old_br = (HBRUSH)SelectObject(hdc, br2);
     old_pen = (HPEN)SelectObject(hdc, pen2);
     Rectangle(hdc, rc_box2.left, rc_box2.top, rc_box2.right, rc_box2.bottom);
@@ -5171,9 +5189,9 @@ static void draw_dialog_dual_checkboxes(
     if (chk_perm) {
         HPEN chk_pen = CreatePen(PS_SOLID, 2, is_dark ? RGB(80, 170, 250) : RGB(20, 100, 210));
         SelectObject(hdc, chk_pen);
-        MoveToEx(hdc, x + 2, box_y2 + 6, NULL);
-        LineTo(hdc, x + 5, box_y2 + 10);
-        LineTo(hdc, x + 10, box_y2 + 3);
+        MoveToEx(hdc, x + 3, box_y2 + 7, NULL);
+        LineTo(hdc, x + 6, box_y2 + 11);
+        LineTo(hdc, x + 11, box_y2 + 4);
         DeleteObject(chk_pen);
     }
 
@@ -5182,8 +5200,9 @@ static void draw_dialog_dual_checkboxes(
     DeleteObject(br2);
     DeleteObject(pen2);
 
+    SetTextColor(hdc, txt_col2);
     RECT rc_txt2 = { x + box_sz + 8, y2, right, y2 + line_h };
-    DrawTextA(hdc, "Don't show this warning again permanently", -1, &rc_txt2, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    DrawTextA(hdc, "Don't show this warning again permanently", -1, &rc_txt2, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
 
     if (out_rc_perm) {
         out_rc_perm->left = x;
@@ -5252,8 +5271,10 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
             if (data && data->show_checkboxes) {
                 POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
                 if (PtInRect(&data->rc_chk_session, pt)) {
-                    data->chk_session_checked = !data->chk_session_checked;
-                    InvalidateRect(hwnd, NULL, FALSE);
+                    if (!data->chk_perm_checked) {
+                        data->chk_session_checked = !data->chk_session_checked;
+                        InvalidateRect(hwnd, NULL, FALSE);
+                    }
                     return 0;
                 }
                 if (PtInRect(&data->rc_chk_perm, pt)) {
@@ -6395,8 +6416,10 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
             if (data && data->show_checkboxes) {
                 POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
                 if (PtInRect(&data->rc_chk_session, pt)) {
-                    data->chk_session_checked = !data->chk_session_checked;
-                    InvalidateRect(hwnd, NULL, FALSE);
+                    if (!data->chk_perm_checked) {
+                        data->chk_session_checked = !data->chk_session_checked;
+                        InvalidateRect(hwnd, NULL, FALSE);
+                    }
                     return 0;
                 }
                 if (PtInRect(&data->rc_chk_perm, pt)) {
@@ -12324,23 +12347,23 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             MAKE_CHK(ID_SETTINGS_CHK_SMOOTH_SCROLL, "Smooth Mouse Wheel & Precision Event Coalescing",
                      30, 171, 468, 18, &data->chk_smooth_scroll);
 
-            /* Section 2: Action History Edit (inside Card 2: x=18..510, y=226..318) */
-            /* Inset 4px inside frame Rectangle(188, 264, 252, 288) */
+            /* Section 2: Action History Edit (inside Card 2: x=18..510, y=226..316) */
+            /* Inset 4px inside frame Rectangle(188, 260, 252, 284) */
             data->hwnd_edit_undo_limit = CreateWindowExA(
                 0, "EDIT", "64",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_CENTER,
-                192, 268, 56, 16, hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
+                192, 264, 56, 16, hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
             );
             SendMessage(data->hwnd_edit_undo_limit, WM_SETFONT, (WPARAM)g_font_mono_bold, TRUE);
             char cur_limit_str[32];
             snprintf(cur_limit_str, sizeof(cur_limit_str), "%d", data->undo_limit_val);
             SetWindowTextA(data->hwnd_edit_undo_limit, cur_limit_str);
 
-            /* Section 3: Workspace & Environment (inside Card 3: x=18..510, y=328..476) */
+            /* Section 3: Workspace & Environment (inside Card 3: x=18..510, y=326..468) */
             data->hwnd_combo_theme = CreateWindowA(
                 "COMBOBOX", "",
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
-                84, 365, 146, 120, hwnd, (HMENU)ID_SETTINGS_COMBO_THEME, hinst, NULL
+                84, 358, 146, 120, hwnd, (HMENU)ID_SETTINGS_COMBO_THEME, hinst, NULL
             );
             SendMessage(data->hwnd_combo_theme, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             s_orig_settings_combo_proc = (WNDPROC)SetWindowLongPtrA(data->hwnd_combo_theme, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
@@ -12359,7 +12382,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             data->hwnd_combo_auto_update = CreateWindowA(
                 "COMBOBOX", "",
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
-                334, 365, 164, 120, hwnd, (HMENU)ID_SETTINGS_COMBO_AUTO_UPDATE, hinst, NULL
+                334, 358, 164, 120, hwnd, (HMENU)ID_SETTINGS_COMBO_AUTO_UPDATE, hinst, NULL
             );
             SendMessage(data->hwnd_combo_auto_update, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             SetWindowLongPtrA(data->hwnd_combo_auto_update, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
@@ -12373,39 +12396,39 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             SendMessage(data->hwnd_combo_auto_update, CB_SETCURSEL, sel_upd, 0);
 
             MAKE_CHK(ID_SETTINGS_CHK_SHOW_GRID, "Show Canvas Coordinate Grid by Default",
-                     30, 397, 468, 18, &data->show_grid);
+                     30, 390, 468, 18, &data->show_grid);
 
             MAKE_CHK(ID_SETTINGS_CHK_USE_ZUMA_ASSETS, "Use Assets from Linked Zuma Folder",
-                     30, 419, 468, 18, &data->use_zuma_assets);
+                     30, 412, 468, 18, &data->use_zuma_assets);
 
             /* Change button: x=418, w=80 -> ends at 498 (12px from card right 510) */
             data->hwnd_btn_change_zuma = CreateWindowA(
                 "BUTTON", "Change...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                418, 441, 80, 24, hwnd, (HMENU)ID_SETTINGS_BTN_CHANGE_ZUMA, hinst, NULL
+                418, 434, 80, 24, hwnd, (HMENU)ID_SETTINGS_BTN_CHANGE_ZUMA, hinst, NULL
             );
 
-            /* Dismissed Warnings Reset Buttons: y=473, h=24 */
+            /* Section 4: Dismissed Warnings Reset Buttons (inside Card 4: x=18..510, y=478..556) */
             data->hwnd_btn_reset_session_warn = CreateWindowA(
                 "BUTTON", "Reset Session", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                290, 473, 102, 24, hwnd, (HMENU)ID_SETTINGS_BTN_RESET_SESSION_WARN, hinst, NULL
+                286, 506, 106, 24, hwnd, (HMENU)ID_SETTINGS_BTN_RESET_SESSION_WARN, hinst, NULL
             );
             data->hwnd_btn_reset_all_warn = CreateWindowA(
                 "BUTTON", "Reset All", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                400, 473, 98, 24, hwnd, (HMENU)ID_SETTINGS_BTN_RESET_ALL_WARN, hinst, NULL
+                400, 506, 98, 24, hwnd, (HMENU)ID_SETTINGS_BTN_RESET_ALL_WARN, hinst, NULL
             );
 
-            /* Bottom Action Buttons (x=18..510, y=520, h=30) */
+            /* Bottom Action Buttons (x=18..510, y=566, h=28) */
             data->hwnd_btn_reset = CreateWindowA(
                 "BUTTON", "Reset Defaults", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                18, 520, 114, 30, hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
+                18, 566, 114, 28, hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
             );
             data->hwnd_btn_cancel = CreateWindowA(
                 "BUTTON", "Cancel", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                302, 520, 90, 30, hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
+                302, 566, 90, 28, hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
             );
             data->hwnd_btn_save = CreateWindowA(
                 "BUTTON", "Save & Apply", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                400, 520, 110, 30, hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
+                400, 566, 110, 28, hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
             );
 
             #undef MAKE_CHK
@@ -12482,9 +12505,9 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             RECT rc_d3 = { 51, 190, rc.right - 30, 206 };
             DrawTextA(mem_dc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            /* 4. Card 2: ACTION HISTORY (x=18..510, y: 226 to 318 -> h = 92, padding L/R=12px, bottom=10px) */
-            draw_settings_card(mem_dc, 18, 226, rc.right - 36, 92, "ACTION HISTORY", th, is_dark);
-            RECT rc_lbl_hist = { 30, 264, 184, 288 };
+            /* 4. Card 2: ACTION HISTORY (x=18..510, y: 226 to 316 -> h = 90, padding L/R=12px, bottom=10px) */
+            draw_settings_card(mem_dc, 18, 226, rc.right - 36, 90, "ACTION HISTORY", th, is_dark);
+            RECT rc_lbl_hist = { 30, 260, 184, 284 };
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_regular);
             DrawTextA(mem_dc, "Snapshot History Limit:", -1, &rc_lbl_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
@@ -12496,32 +12519,32 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             HPEN ed_pen = CreatePen(PS_SOLID, 1, edit_box_bd);
             HPEN old_ed_p = (HPEN)SelectObject(mem_dc, ed_pen);
             HBRUSH old_ed_b = (HBRUSH)SelectObject(mem_dc, ed_br);
-            Rectangle(mem_dc, 188, 264, 252, 288);
+            Rectangle(mem_dc, 188, 260, 252, 284);
             SelectObject(mem_dc, old_ed_b);
             SelectObject(mem_dc, old_ed_p);
             DeleteObject(ed_br);
             DeleteObject(ed_pen);
 
-            RECT rc_unit_hist = { 260, 264, rc.right - 30, 288 };
+            RECT rc_unit_hist = { 260, 260, rc.right - 30, 284 };
             SetTextColor(mem_dc, th->text_secondary);
             DrawTextA(mem_dc, "actions", -1, &rc_unit_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_sub_hist = { 30, 292, rc.right - 30, 308 };
+            RECT rc_sub_hist = { 30, 288, rc.right - 30, 304 };
             SetTextColor(mem_dc, th->text_dim);
             DrawTextA(mem_dc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            /* 5. Card 3: WORKSPACE & ENVIRONMENT (x=18..510, y: 328 to 508 -> h = 180, padding L/R=12px, bottom=11px) */
-            draw_settings_card(mem_dc, 18, 328, rc.right - 36, 180, "WORKSPACE & ENVIRONMENT", th, is_dark);
-            RECT rc_lbl_theme = { 30, 365, 80, 389 };
+            /* 5. Card 3: WORKSPACE & ENVIRONMENT (x=18..510, y: 326 to 468 -> h = 142, padding L/R=12px) */
+            draw_settings_card(mem_dc, 18, 326, rc.right - 36, 142, "WORKSPACE & ENVIRONMENT", th, is_dark);
+            RECT rc_lbl_theme = { 30, 358, 80, 382 };
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_regular);
             DrawTextA(mem_dc, "Theme:", -1, &rc_lbl_theme, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_lbl_auto = { 244, 365, 330, 389 };
+            RECT rc_lbl_auto = { 244, 358, 330, 382 };
             SetTextColor(mem_dc, th->text_primary);
             DrawTextA(mem_dc, "Auto-Update:", -1, &rc_lbl_auto, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_lbl_zuma = { 30, 441, 116, 465 };
+            RECT rc_lbl_zuma = { 30, 434, 116, 458 };
             SetTextColor(mem_dc, th->text_primary);
             DrawTextA(mem_dc, "Zuma Folder:", -1, &rc_lbl_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
@@ -12533,14 +12556,19 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             }
             SetTextColor(mem_dc, (g_has_zuma_dir && g_zuma_levels_dir[0]) ? th->text_accent_green : th->text_secondary);
             SelectObject(mem_dc, g_font_mono_regular);
-            RECT rc_txt_zuma = { 120, 441, 410, 465 };
+            RECT rc_txt_zuma = { 120, 434, 410, 458 };
             DrawTextA(mem_dc, zuma_disp, -1, &rc_txt_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
 
-            /* Dismissed Warning Prompts row */
-            RECT rc_lbl_warn = { 30, 473, 280, 497 };
+            /* 6. Card 4: NOTIFICATIONS & SAFEGUARDS (x=18..510, y: 478 to 556 -> h = 78, padding L/R=12px) */
+            draw_settings_card(mem_dc, 18, 478, rc.right - 36, 78, "NOTIFICATIONS & SAFEGUARDS", th, is_dark);
+            RECT rc_lbl_warn = { 30, 508, 280, 532 };
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_regular);
             DrawTextA(mem_dc, "Dismissed Warning Prompts:", -1, &rc_lbl_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            RECT rc_sub_warn = { 30, 534, rc.right - 30, 550 };
+            SetTextColor(mem_dc, th->text_dim);
+            DrawTextA(mem_dc, "Restore dialog confirmations and hazard safeguards previously suppressed.", -1, &rc_sub_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, old_bm);
@@ -12775,7 +12803,7 @@ void show_settings_dialog(HWND parent_hwnd) {
         s_settings_class_registered = true;
     }
 
-    RECT rc_dlg = { 0, 0, 528, 566 };
+    RECT rc_dlg = { 0, 0, 528, 604 };
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
     int dlg_w = rc_dlg.right - rc_dlg.left;
     int dlg_h = rc_dlg.bottom - rc_dlg.top;
@@ -13242,8 +13270,8 @@ static LRESULT CALLBACK UpdateStatusModalProc(HWND hwnd, UINT msg, WPARAM wParam
             DeleteObject(border_pen);
 
             /* Draw Icon circle (accent blue) */
-            int icon_cx = 36;
-            int icon_cy = 36;
+            int icon_cx = 32;
+            int icon_cy = (g_update_status_progress >= 0) ? 34 : 38;
             int icon_r = 16;
             COLORREF icon_bg = th->text_accent_blue;
             HBRUSH icon_brush = CreateSolidBrush(icon_bg);
@@ -13266,35 +13294,48 @@ static LRESULT CALLBACK UpdateStatusModalProc(HWND hwnd, UINT msg, WPARAM wParam
             COLORREF title_col = th->text_primary;
             SetTextColor(mem_dc, title_col);
             SelectObject(mem_dc, g_font_title_bold ? g_font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
-            RECT rc_title = {64, 18, rc.right - 18, 42};
+            RECT rc_title = {58, (g_update_status_progress >= 0) ? 12 : 16, rc.right - 18, (g_update_status_progress >= 0) ? 32 : 36};
             DrawTextA(mem_dc, g_update_status_title, -1, &rc_title, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
 
             /* Draw Status message */
             COLORREF msg_col = th->text_secondary;
             SetTextColor(mem_dc, msg_col);
             SelectObject(mem_dc, g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
-            RECT rc_msg = {64, 44, rc.right - 18, 80};
+            RECT rc_msg = {58, (g_update_status_progress >= 0) ? 34 : 38, rc.right - 18, (g_update_status_progress >= 0) ? 56 : 62};
             DrawTextA(mem_dc, g_update_status_msg, -1, &rc_msg, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
 
             /* Draw Progress bar if progress >= 0 */
             if (g_update_status_progress >= 0) {
-                int bar_x = 64;
-                int bar_y = 88;
-                int bar_w = rc.right - 22 - bar_x;
-                int bar_h = 7;
+                int bar_x = 58;
+                int bar_y = 62;
+                int bar_w = rc.right - 20 - bar_x;
+                int bar_h = 16;
                 RECT rc_bar_bg = {bar_x, bar_y, bar_x + bar_w, bar_y + bar_h};
                 HBRUSH bar_bg_br = CreateSolidBrush((g_current_theme == THEME_DARK) ? RGB(35, 42, 54) : RGB(226, 232, 240));
                 FillRect(mem_dc, &rc_bar_bg, bar_bg_br);
                 DeleteObject(bar_bg_br);
 
-                int fill_w = (int)((double)bar_w * ((double)g_update_status_progress / 100.0));
-                if (fill_w > bar_w) fill_w = bar_w;
+                HPEN pbd_pen = CreatePen(PS_SOLID, 1, (g_current_theme == THEME_DARK) ? RGB(55, 65, 80) : RGB(200, 210, 225));
+                HPEN old_p = (HPEN)SelectObject(mem_dc, pbd_pen);
+                SelectObject(mem_dc, GetStockObject(NULL_BRUSH));
+                Rectangle(mem_dc, rc_bar_bg.left, rc_bar_bg.top, rc_bar_bg.right, rc_bar_bg.bottom);
+                SelectObject(mem_dc, old_p);
+                DeleteObject(pbd_pen);
+
+                int fill_w = (int)((double)(bar_w - 4) * ((double)g_update_status_progress / 100.0));
+                if (fill_w > bar_w - 4) fill_w = bar_w - 4;
                 if (fill_w > 0) {
-                    RECT rc_bar_fill = {bar_x, bar_y, bar_x + fill_w, bar_y + bar_h};
+                    RECT rc_bar_fill = {bar_x + 2, bar_y + 2, bar_x + 2 + fill_w, bar_y + bar_h - 2};
                     HBRUSH bar_fill_br = CreateSolidBrush(th->text_accent_blue);
                     FillRect(mem_dc, &rc_bar_fill, bar_fill_br);
                     DeleteObject(bar_fill_br);
                 }
+
+                char pct_str[32];
+                snprintf(pct_str, sizeof(pct_str), "%d%%", g_update_status_progress);
+                SetTextColor(mem_dc, RGB(255, 255, 255));
+                SelectObject(mem_dc, g_font_primary_bold ? g_font_primary_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+                DrawTextA(mem_dc, pct_str, -1, &rc_bar_bg, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
 
             SelectObject(mem_dc, old_f);
@@ -13337,7 +13378,7 @@ static void update_status_modal_show(HWND parent_hwnd, const char *title, const 
     }
 
     int dlg_w = 420;
-    int dlg_h = 116;
+    int dlg_h = 76;
 
     RECT rc_parent = {0};
     if (parent_hwnd && IsWindow(parent_hwnd)) {
@@ -13378,6 +13419,8 @@ static void update_status_modal_set_text(const char *msg) {
 static void update_status_modal_set_progress(int progress) {
     g_update_status_progress = progress;
     if (g_hwnd_update_status && IsWindow(g_hwnd_update_status)) {
+        int target_h = (progress >= 0) ? 96 : 76;
+        SetWindowPos(g_hwnd_update_status, NULL, 0, 0, 420, target_h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         PostMessageA(g_hwnd_update_status, WM_APP_UPDATE_STATUS_TEXT, 0, 0);
     }
 }

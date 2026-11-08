@@ -14,6 +14,7 @@ static HFONT s_font_title_bold = NULL;
 static HFONT s_font_primary_bold = NULL;
 static HFONT s_font_primary_regular = NULL;
 static HFONT s_font_mono_regular = NULL;
+static HFONT s_font_mono_bold = NULL;
 
 static void init_fonts(void) {
     s_font_title_bold = CreateFontA(
@@ -33,6 +34,11 @@ static void init_fonts(void) {
     );
     s_font_mono_regular = CreateFontA(
         -12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, "Consolas"
+    );
+    s_font_mono_bold = CreateFontA(
+        -12, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, "Consolas"
     );
@@ -158,30 +164,36 @@ static void draw_button(HDC hdc, RECT rc, const char *label, bool is_primary, bo
 
 /* Helper to render dual checkboxes */
 static void draw_checkboxes(HDC hdc, int x, int y, int right, bool chk_sess, bool chk_perm) {
-    int box_sz = 13;
-    int line_h = 16;
+    int box_sz = 14;
+    int line_h = 20;
     int gap_inner = 4;
 
-    COLORREF box_bg = RGB(24, 32, 47);
-    COLORREF box_bd = RGB(100, 120, 150);
+    /* If permanent is checked, session checkbox is locked active at 50% opacity */
+    bool session_locked = chk_perm;
+    bool effective_chk_sess = session_locked ? true : chk_sess;
+
+    COLORREF box_bg1 = session_locked ? RGB(22, 27, 36) : RGB(24, 32, 47);
+    COLORREF box_bd1 = session_locked ? RGB(58, 68, 84) : RGB(100, 120, 150);
+    COLORREF chk_pen_col1 = session_locked ? RGB(50, 95, 145) : RGB(80, 170, 250);
+    COLORREF txt_col1 = session_locked ? RGB(115, 125, 140) : RGB(220, 228, 242);
 
     /* Checkbox 1: Session */
     int y1 = y;
     int box_y1 = y1 + (line_h - box_sz) / 2;
     RECT rc_box1 = { x, box_y1, x + box_sz, box_y1 + box_sz };
 
-    HBRUSH br1 = CreateSolidBrush(box_bg);
-    HPEN pen1 = CreatePen(PS_SOLID, 1, box_bd);
+    HBRUSH br1 = CreateSolidBrush(box_bg1);
+    HPEN pen1 = CreatePen(PS_SOLID, 1, box_bd1);
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, br1);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen1);
     Rectangle(hdc, rc_box1.left, rc_box1.top, rc_box1.right, rc_box1.bottom);
 
-    if (chk_sess) {
-        HPEN chk_pen = CreatePen(PS_SOLID, 2, RGB(80, 170, 250));
+    if (effective_chk_sess) {
+        HPEN chk_pen = CreatePen(PS_SOLID, 2, chk_pen_col1);
         SelectObject(hdc, chk_pen);
-        MoveToEx(hdc, x + 2, box_y1 + 6, NULL);
-        LineTo(hdc, x + 5, box_y1 + 10);
-        LineTo(hdc, x + 10, box_y1 + 3);
+        MoveToEx(hdc, x + 3, box_y1 + 7, NULL);
+        LineTo(hdc, x + 6, box_y1 + 11);
+        LineTo(hdc, x + 11, box_y1 + 4);
         DeleteObject(chk_pen);
     }
     SelectObject(hdc, old_br);
@@ -190,18 +202,22 @@ static void draw_checkboxes(HDC hdc, int x, int y, int right, bool chk_sess, boo
     DeleteObject(pen1);
 
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, RGB(220, 228, 242));
+    SetTextColor(hdc, txt_col1);
     HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_regular);
     RECT rc_txt1 = { x + box_sz + 8, y1, right, y1 + line_h };
-    DrawTextA(hdc, "Don't show this warning again this session", -1, &rc_txt1, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    DrawTextA(hdc, "Don't show this warning again this session", -1, &rc_txt1, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
 
     /* Checkbox 2: Permanent */
     int y2 = y1 + line_h + gap_inner;
     int box_y2 = y2 + (line_h - box_sz) / 2;
     RECT rc_box2 = { x, box_y2, x + box_sz, box_y2 + box_sz };
 
-    HBRUSH br2 = CreateSolidBrush(box_bg);
-    HPEN pen2 = CreatePen(PS_SOLID, 1, box_bd);
+    COLORREF box_bg2 = RGB(24, 32, 47);
+    COLORREF box_bd2 = RGB(100, 120, 150);
+    COLORREF txt_col2 = RGB(220, 228, 242);
+
+    HBRUSH br2 = CreateSolidBrush(box_bg2);
+    HPEN pen2 = CreatePen(PS_SOLID, 1, box_bd2);
     old_br = (HBRUSH)SelectObject(hdc, br2);
     old_pen = (HPEN)SelectObject(hdc, pen2);
     Rectangle(hdc, rc_box2.left, rc_box2.top, rc_box2.right, rc_box2.bottom);
@@ -209,9 +225,9 @@ static void draw_checkboxes(HDC hdc, int x, int y, int right, bool chk_sess, boo
     if (chk_perm) {
         HPEN chk_pen = CreatePen(PS_SOLID, 2, RGB(80, 170, 250));
         SelectObject(hdc, chk_pen);
-        MoveToEx(hdc, x + 2, box_y2 + 6, NULL);
-        LineTo(hdc, x + 5, box_y2 + 10);
-        LineTo(hdc, x + 10, box_y2 + 3);
+        MoveToEx(hdc, x + 3, box_y2 + 7, NULL);
+        LineTo(hdc, x + 6, box_y2 + 11);
+        LineTo(hdc, x + 11, box_y2 + 4);
         DeleteObject(chk_pen);
     }
     SelectObject(hdc, old_br);
@@ -219,8 +235,9 @@ static void draw_checkboxes(HDC hdc, int x, int y, int right, bool chk_sess, boo
     DeleteObject(br2);
     DeleteObject(pen2);
 
+    SetTextColor(hdc, txt_col2);
     RECT rc_txt2 = { x + box_sz + 8, y2, right, y2 + line_h };
-    DrawTextA(hdc, "Don't show this warning again permanently", -1, &rc_txt2, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    DrawTextA(hdc, "Don't show this warning again permanently", -1, &rc_txt2, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
     SelectObject(hdc, old_f);
 }
 
@@ -269,7 +286,7 @@ static void render_modal_warning(
     int content_bottom = icon_y + hdr_h + 8 + body_h;
     if (content_bottom < icon_y + 36) content_bottom = icon_y + 36;
 
-    int client_h = content_bottom + 114;
+    int client_h = content_bottom + 122;
     int total_h = client_h;
 
     HBITMAP bm = NULL;
@@ -363,7 +380,7 @@ static void render_update_status(
     int height
 ) {
     if (width <= 0) width = 420;
-    if (height <= 0) height = (progress >= 0) ? 150 : 130;
+    if (height <= 0) height = (progress >= 0) ? 96 : 76;
 
     HBITMAP bm = NULL;
     uint32_t *bits = NULL;
@@ -378,8 +395,8 @@ static void render_update_status(
     draw_window_border(hdc, width, height);
 
     /* Accent blue circle */
-    int icon_cx = 36;
-    int icon_cy = 36;
+    int icon_cx = 32;
+    int icon_cy = (progress >= 0) ? 34 : 38;
     int icon_r = 16;
     HBRUSH icon_br = CreateSolidBrush(RGB(37, 99, 235));
     HPEN icon_pen = CreatePen(PS_SOLID, 1, RGB(37, 99, 235));
@@ -398,18 +415,18 @@ static void render_update_status(
 
     /* Title */
     SetTextColor(hdc, RGB(240, 243, 246));
-    RECT rc_t = { 64, 18, width - 18, 42 };
+    RECT rc_t = { 58, (progress >= 0) ? 12 : 16, width - 18, (progress >= 0) ? 32 : 36 };
     DrawTextA(hdc, title, -1, &rc_t, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
 
     /* Status Message */
     SetTextColor(hdc, RGB(170, 180, 195));
     SelectObject(hdc, s_font_primary_regular);
-    RECT rc_m = { 64, 44, width - 18, 80 };
+    RECT rc_m = { 58, (progress >= 0) ? 34 : 38, width - 18, (progress >= 0) ? 56 : 62 };
     DrawTextA(hdc, status_msg, -1, &rc_m, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
 
     /* Progress bar */
     if (progress >= 0) {
-        RECT rc_pbar = { 64, 82, width - 24, 102 };
+        RECT rc_pbar = { 58, 62, width - 20, 78 };
         HBRUSH pbg_br = CreateSolidBrush(RGB(15, 20, 28));
         FillRect(hdc, &rc_pbar, pbg_br);
         DeleteObject(pbg_br);
@@ -453,115 +470,242 @@ static void render_update_status(
 }
 
 /* ========================================================================= */
+/* Settings Section Sub-Helpers                                              */
+/* ========================================================================= */
+static void draw_settings_card_box(HDC hdc, int x, int y, int w, int h, const char *title) {
+    HBRUSH br = CreateSolidBrush(RGB(28, 32, 40));
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(55, 62, 75));
+    HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
+    HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+    RoundRect(hdc, x, y, x + w, y + h, 6, 6);
+    SelectObject(hdc, old_br);
+    SelectObject(hdc, old_pen);
+    DeleteObject(br);
+    DeleteObject(pen);
+
+    if (title && title[0]) {
+        RECT rc_t = { x + 12, y + 8, x + w - 12, y + 26 };
+        SetBkMode(hdc, TRANSPARENT);
+        SetTextColor(hdc, RGB(96, 165, 250));
+        HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_bold);
+        DrawTextA(hdc, title, -1, &rc_t, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+        SelectObject(hdc, old_f);
+
+        HPEN sep_pen = CreatePen(PS_SOLID, 1, RGB(45, 52, 66));
+        HPEN old_sep = (HPEN)SelectObject(hdc, sep_pen);
+        MoveToEx(hdc, x + 12, y + 29, NULL);
+        LineTo(hdc, x + w - 12, y + 29);
+        SelectObject(hdc, old_sep);
+        DeleteObject(sep_pen);
+    }
+}
+
+static void draw_settings_custom_chk(HDC hdc, int x, int y, const char *label, bool checked) {
+    int box_sz = 14;
+    RECT rc_box = { x, y + 3, x + box_sz, y + 3 + box_sz };
+
+    HBRUSH br = CreateSolidBrush(RGB(24, 32, 47));
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(100, 120, 150));
+    HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
+    HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+    Rectangle(hdc, rc_box.left, rc_box.top, rc_box.right, rc_box.bottom);
+
+    if (checked) {
+        HPEN chk_pen = CreatePen(PS_SOLID, 2, RGB(80, 170, 250));
+        SelectObject(hdc, chk_pen);
+        MoveToEx(hdc, x + 3, y + 10, NULL);
+        LineTo(hdc, x + 6, y + 14);
+        LineTo(hdc, x + 11, y + 7);
+        DeleteObject(chk_pen);
+    }
+    SelectObject(hdc, old_br);
+    SelectObject(hdc, old_pen);
+    DeleteObject(br);
+    DeleteObject(pen);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(220, 228, 242));
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_regular);
+    RECT rc_txt = { x + box_sz + 8, y, x + 460, y + 20 };
+    DrawTextA(hdc, label, -1, &rc_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
+    SelectObject(hdc, old_f);
+}
+
+static void draw_settings_combobox(HDC hdc, RECT rc, const char *text) {
+    HBRUSH br = CreateSolidBrush(RGB(32, 36, 44));
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 78, 92));
+    HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
+    HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+    Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+
+    /* Vertical arrow divider */
+    HPEN div_pen = CreatePen(PS_SOLID, 1, RGB(55, 62, 75));
+    SelectObject(hdc, div_pen);
+    MoveToEx(hdc, rc.right - 22, rc.top + 3, NULL);
+    LineTo(hdc, rc.right - 22, rc.bottom - 3);
+    DeleteObject(div_pen);
+
+    /* Real vector down triangle */
+    POINT pts[3] = {
+        { rc.right - 15, rc.top + (rc.bottom - rc.top) / 2 - 2 },
+        { rc.right - 7,  rc.top + (rc.bottom - rc.top) / 2 - 2 },
+        { rc.right - 11, rc.top + (rc.bottom - rc.top) / 2 + 3 }
+    };
+    HBRUSH tri_br = CreateSolidBrush(RGB(160, 175, 195));
+    SelectObject(hdc, tri_br);
+    SelectObject(hdc, GetStockObject(NULL_PEN));
+    Polygon(hdc, pts, 3);
+    DeleteObject(tri_br);
+
+    SelectObject(hdc, old_br);
+    SelectObject(hdc, old_pen);
+    DeleteObject(br);
+    DeleteObject(pen);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(220, 228, 242));
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_regular);
+    RECT rc_txt = { rc.left + 8, rc.top, rc.right - 24, rc.bottom };
+    DrawTextA(hdc, text, -1, &rc_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    SelectObject(hdc, old_f);
+}
+
+static void draw_settings_sunken_edit(HDC hdc, RECT rc, const char *text) {
+    HBRUSH br = CreateSolidBrush(RGB(36, 40, 48));
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 78, 92));
+    HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
+    HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+    Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+    SelectObject(hdc, old_br);
+    SelectObject(hdc, old_pen);
+    DeleteObject(br);
+    DeleteObject(pen);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(240, 243, 246));
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_mono_bold);
+    DrawTextA(hdc, text, -1, &rc, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+    SelectObject(hdc, old_f);
+}
+
+/* ========================================================================= */
 /* Render Settings / Preferences Section (Ctrl+,)                            */
 /* ========================================================================= */
 static void render_settings_section(const char *filename) {
-    int w = 530;
-    int h = 560;
+    int w = 528;
+    int h = 632;
 
     HBITMAP bm = NULL;
     uint32_t *bits = NULL;
     HDC hdc = create_dib_dc(w, h, &bm, &bits);
 
     RECT rc = { 0, 0, w, h };
-    HBRUSH bg_br = CreateSolidBrush(RGB(28, 32, 40));
+    HBRUSH bg_br = CreateSolidBrush(RGB(22, 26, 33));
     FillRect(hdc, &rc, bg_br);
     DeleteObject(bg_br);
 
     draw_title_bar(hdc, w, "Preferences - ZuPather");
 
     SetBkMode(hdc, TRANSPARENT);
-    HFONT old_f = (HFONT)SelectObject(hdc, s_font_title_bold);
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_bold);
 
-    /* Section 1: Appearance & General */
-    SetTextColor(hdc, RGB(96, 165, 250));
-    RECT rc_s1 = { 24, 42, w - 24, 62 };
-    DrawTextA(hdc, "General & Appearance", -1, &rc_s1, DT_LEFT | DT_SINGLELINE);
+    /* Header Banner */
+    RECT rc_title = { 18, 38, w - 18, 56 };
+    SetTextColor(hdc, RGB(240, 243, 246));
+    DrawTextA(hdc, "Settings & Preferences", -1, &rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-    SetTextColor(hdc, RGB(220, 228, 242));
+    RECT rc_sub = { 18, 56, w - 18, 72 };
+    SetTextColor(hdc, RGB(160, 172, 190));
     SelectObject(hdc, s_font_primary_regular);
+    DrawTextA(hdc, "Configure viewport optimizations, action history, and workspace.", -1, &rc_sub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-    /* Theme Combo */
-    RECT rc_lbl_theme = { 30, 72, 100, 96 };
-    DrawTextA(hdc, "Theme:", -1, &rc_lbl_theme, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    RECT rc_combo_theme = { 110, 72, 220, 96 };
-    draw_button(hdc, rc_combo_theme, "Dark (Default) v", false, false);
+    /* Card 1: PERFORMANCE & GPU ACCELERATION (h = 162) */
+    draw_settings_card_box(hdc, 18, 78, w - 36, 162, "PERFORMANCE & GPU ACCELERATION");
+    draw_settings_custom_chk(hdc, 30, 114, "Direct Blit (Bypass CPU AlphaBlend on opaque HUDs)", true);
+    SelectObject(hdc, s_font_primary_regular);
+    SetTextColor(hdc, RGB(130, 140, 155));
+    RECT rc_d1 = { 52, 134, w - 30, 150 };
+    DrawTextA(hdc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &rc_d1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-    /* Auto Update Combo */
-    RECT rc_lbl_upd = { 240, 72, 330, 96 };
-    DrawTextA(hdc, "Auto-Update:", -1, &rc_lbl_upd, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    RECT rc_combo_upd = { 340, 72, 490, 96 };
-    draw_button(hdc, rc_combo_upd, "Ask Before Updating v", false, false);
+    draw_settings_custom_chk(hdc, 30, 154, "Offscreen HUD Surface Caching (60+ FPS Viewport)", true);
+    RECT rc_d2 = { 52, 174, w - 30, 190 };
+    DrawTextA(hdc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &rc_d2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-    /* Checkboxes */
-    RECT rc_chk1 = { 30, 108, 250, 128 };
-    DrawTextA(hdc, "[X] Show Grid in Canvas", -1, &rc_chk1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    RECT rc_chk2 = { 260, 108, 490, 128 };
-    DrawTextA(hdc, "[X] Load Zuma Deluxe Assets", -1, &rc_chk2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    draw_settings_custom_chk(hdc, 30, 194, "Smooth Mouse Wheel & Precision Event Coalescing", true);
+    RECT rc_d3 = { 52, 214, w - 30, 230 };
+    DrawTextA(hdc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-    /* Zuma Folder */
-    RECT rc_lbl_zuma = { 30, 140, 130, 164 };
-    DrawTextA(hdc, "Zuma Folder:", -1, &rc_lbl_zuma, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    RECT rc_txt_zuma = { 130, 140, 400, 164 };
+    /* Card 2: ACTION HISTORY (h = 90) */
+    draw_settings_card_box(hdc, 18, 250, w - 36, 90, "ACTION HISTORY");
+    RECT rc_lbl_hist = { 30, 284, 184, 308 };
+    SetTextColor(hdc, RGB(220, 228, 242));
+    DrawTextA(hdc, "Snapshot History Limit:", -1, &rc_lbl_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    RECT rc_ed = { 188, 284, 252, 308 };
+    draw_settings_sunken_edit(hdc, rc_ed, "64");
+
+    RECT rc_unit = { 260, 284, 320, 308 };
+    SetTextColor(hdc, RGB(160, 172, 190));
+    DrawTextA(hdc, "actions", -1, &rc_unit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    RECT rc_sub_hist = { 30, 312, w - 30, 328 };
+    SetTextColor(hdc, RGB(130, 140, 155));
+    DrawTextA(hdc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    /* Card 3: WORKSPACE & ENVIRONMENT (h = 142) */
+    draw_settings_card_box(hdc, 18, 350, w - 36, 142, "WORKSPACE & ENVIRONMENT");
+    RECT rc_lbl_theme = { 30, 384, 80, 408 };
+    SetTextColor(hdc, RGB(220, 228, 242));
+    DrawTextA(hdc, "Theme:", -1, &rc_lbl_theme, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    RECT rc_combo_th = { 84, 384, 230, 408 };
+    draw_settings_combobox(hdc, rc_combo_th, "Dark");
+
+    RECT rc_lbl_auto = { 244, 384, 330, 408 };
+    DrawTextA(hdc, "Auto-Update:", -1, &rc_lbl_auto, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    RECT rc_combo_upd = { 332, 384, 498, 408 };
+    draw_settings_combobox(hdc, rc_combo_upd, "Always Ask (Default)");
+
+    draw_settings_custom_chk(hdc, 30, 414, "Show Canvas Coordinate Grid by Default", true);
+    draw_settings_custom_chk(hdc, 30, 436, "Use Assets from Linked Zuma Folder", true);
+
+    RECT rc_lbl_zuma = { 30, 458, 116, 482 };
+    SetTextColor(hdc, RGB(220, 228, 242));
+    DrawTextA(hdc, "Zuma Folder:", -1, &rc_lbl_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    RECT rc_txt_zuma = { 120, 458, 410, 482 };
     SetTextColor(hdc, RGB(74, 222, 128));
     SelectObject(hdc, s_font_mono_regular);
-    DrawTextA(hdc, "C:\\Games\\Zuma Deluxe", -1, &rc_txt_zuma, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    RECT rc_btn_zuma = { 410, 140, 490, 164 };
-    draw_button(hdc, rc_btn_zuma, "Browse...", false, false);
+    DrawTextA(hdc, "C:\\Games\\Zuma Deluxe", -1, &rc_txt_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
 
-    /* Section 2: Performance & History */
-    SetTextColor(hdc, RGB(96, 165, 250));
-    SelectObject(hdc, s_font_title_bold);
-    RECT rc_s2 = { 24, 185, w - 24, 205 };
-    DrawTextA(hdc, "Performance & History", -1, &rc_s2, DT_LEFT | DT_SINGLELINE);
+    RECT rc_btn_zuma = { 418, 458, 498, 482 };
+    draw_button(hdc, rc_btn_zuma, "Change...", false, false);
 
-    SetTextColor(hdc, RGB(220, 228, 242));
-    SelectObject(hdc, s_font_primary_regular);
-    RECT rc_chk3 = { 30, 215, 250, 235 };
-    DrawTextA(hdc, "[X] Direct Blit Acceleration", -1, &rc_chk3, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    RECT rc_chk4 = { 260, 215, 490, 235 };
-    DrawTextA(hdc, "[X] Retained HUD Caching", -1, &rc_chk4, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    RECT rc_chk5 = { 30, 245, 250, 265 };
-    DrawTextA(hdc, "[X] Smooth Interpolated Scroll", -1, &rc_chk5, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-
-    RECT rc_lbl_undo = { 30, 280, 180, 304 };
-    DrawTextA(hdc, "Action History Limit:", -1, &rc_lbl_undo, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    RECT rc_edit_undo = { 190, 280, 260, 304 };
-    draw_button(hdc, rc_edit_undo, "64", false, false);
-
-    /* Section 3: Dismissed Warning Prompts */
-    SetTextColor(hdc, RGB(96, 165, 250));
-    SelectObject(hdc, s_font_title_bold);
-    RECT rc_s3 = { 24, 330, w - 24, 350 };
-    DrawTextA(hdc, "Notifications & Safeguards", -1, &rc_s3, DT_LEFT | DT_SINGLELINE);
-
-    /* Info description */
-    SetTextColor(hdc, RGB(170, 180, 195));
-    SelectObject(hdc, s_font_primary_regular);
-    RECT rc_desc = { 30, 358, w - 30, 396 };
-    DrawTextA(hdc,
-        "Manage suppressed confirmation and hazard safeguards (Teleport, Clump Trap, "
-        "Loose Spacing, 4+ Paths, 10-Path Limit, WebP, and Extreme Save).",
-        -1, &rc_desc, DT_LEFT | DT_WORDBREAK);
-
-    /* Reset buttons row */
-    RECT rc_lbl_warn = { 30, 412, 260, 438 };
+    /* Card 4: NOTIFICATIONS & SAFEGUARDS (h = 78) */
+    draw_settings_card_box(hdc, 18, 502, w - 36, 78, "NOTIFICATIONS & SAFEGUARDS");
+    RECT rc_lbl_warn = { 30, 534, 280, 558 };
     SetTextColor(hdc, RGB(240, 243, 246));
     SelectObject(hdc, s_font_primary_bold);
-    DrawTextA(hdc, "Dismissed Warning Prompts:", -1, &rc_lbl_warn, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    DrawTextA(hdc, "Dismissed Warning Prompts:", -1, &rc_lbl_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-    RECT rc_btn_sess = { 280, 412, 380, 438 };
+    RECT rc_btn_sess = { 286, 532, 392, 558 };
     draw_button(hdc, rc_btn_sess, "Reset Session", false, false);
 
-    RECT rc_btn_all = { 390, 412, 490, 438 };
+    RECT rc_btn_all = { 400, 532, 498, 558 };
     draw_button(hdc, rc_btn_all, "Reset All", false, false);
 
+    RECT rc_sub_warn = { 30, 558, w - 30, 574 };
+    SetTextColor(hdc, RGB(130, 140, 155));
+    SelectObject(hdc, s_font_primary_regular);
+    DrawTextA(hdc, "Restore dialog confirmations and hazard safeguards previously suppressed.", -1, &rc_sub_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
     /* Bottom Action Buttons */
-    int btn_y = h - 20 - 28;
-    RECT rc_btn_save = { w - 20 - 120 - 10 - 90, btn_y, w - 20 - 90 - 10, btn_y + 28 };
-    RECT rc_btn_canc = { w - 20 - 90, btn_y, w - 20, btn_y + 28 };
-    draw_button(hdc, rc_btn_save, "Save Changes", true, false);
+    int btn_y = 590;
+    RECT rc_btn_reset = { 18, btn_y, 132, btn_y + 28 };
+    RECT rc_btn_canc = { 302, btn_y, 392, btn_y + 28 };
+    RECT rc_btn_save = { 400, btn_y, 510, btn_y + 28 };
+    draw_button(hdc, rc_btn_reset, "Reset Defaults", false, false);
     draw_button(hdc, rc_btn_canc, "Cancel", false, false);
+    draw_button(hdc, rc_btn_save, "Save & Apply", true, false);
 
     draw_window_border(hdc, w, h);
 
@@ -587,7 +731,7 @@ int main(void) {
         "You are setting a clamp value of +1.00 (Teleportation).\n\n"
         "Balls reaching this span will instantaneously skip from span start to span end with zero travel time.\n\n"
         "Do you want to proceed with this extreme teleportation value?",
-        580, 1, true, "Proceed", "Cancel", false, false, false
+        580, 1, true, "Proceed", "Cancel", false, true, false
     );
 
     /* 2. Clump Trap Warning */
@@ -646,7 +790,7 @@ int main(void) {
         "1. Vanilla Zuma Deluxe natively ONLY supports JPEG (.jpg) and PNG (.png) backgrounds.\n\n"
         "2. Zuma Compleluxe supports WebP backgrounds via the ZuCompleluxe enhanced runtime.\n\n"
         "If you plan to export for vanilla Zuma Deluxe, please convert this image to PNG or JPG.",
-        580, 1, true, "Proceed", "Cancel", false, false, false
+        580, 1, true, "Proceed", "Cancel", false, true, true
     );
 
     /* 7. Extreme Save Fixed Confirmation */
@@ -660,7 +804,7 @@ int main(void) {
         " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\n\n"
         "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, not a functional playable game level.\n\n"
         "Do you want to proceed with saving this canvas project?",
-        620, 1, true, "Save Anyway", "Cancel", true, false, false
+        620, 1, true, "Save Anyway", "Cancel", true, true, true
     );
 
     /* 8. Settings Notifications Section */
@@ -685,7 +829,7 @@ int main(void) {
         "ui_dialog_autoupdate_connecting.png",
         "Checking for Updates",
         "Connecting to GitHub Releases API (api.github.com)...",
-        -1, 420, 130
+        -1, 420, 76
     );
 
     /* 11. Auto-Update Downloading */
@@ -693,7 +837,7 @@ int main(void) {
         "ui_dialog_autoupdate_downloading.png",
         "Updating ZuPather",
         "Downloading update: 1,482 KB / 3,245 KB (45%) • 2.4 MB/s",
-        45, 420, 150
+        45, 420, 96
     );
 
     /* 12. Auto-Update Verifying */
@@ -701,7 +845,7 @@ int main(void) {
         "ui_dialog_autoupdate_verifying.png",
         "Updating ZuPather",
         "Verifying package integrity (CRC-32 & PE Header magic)...",
-        -1, 420, 130
+        -1, 420, 76
     );
 
     /* 13. Auto-Update Up-to-date */
