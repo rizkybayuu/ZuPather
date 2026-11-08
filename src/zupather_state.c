@@ -1,4 +1,4 @@
-﻿#include "zupather_state.h"
+#include "zupather_state.h"
 #include "dialog_modals.h"
 #include "svg_path.h"
 #include "undo_redo.h"
@@ -322,6 +322,7 @@ void sync_active_prio_span_value(uint8_t new_val) {
 }
 
 bool canvas_has_zero_clump_trap(void) {
+    if (g_mode_curve && g_curve_submode == CURVE_SUBMODE_CLAMP && g_var_clamp_val <= -0.995f) return true;
     for (int p = 0; p < g_path_count; ++p) {
         if (bezier_path_has_zero_clump_trap(&g_paths[p])) return true;
     }
@@ -336,6 +337,7 @@ bool canvas_has_full_path_teleport(void) {
 }
 
 bool canvas_has_teleport(void) {
+    if (g_mode_curve && g_curve_submode == CURVE_SUBMODE_CLAMP && g_var_clamp_val >= 0.995f) return true;
     for (int p = 0; p < g_path_count; ++p) {
         if (bezier_path_has_teleport(&g_paths[p])) return true;
     }
@@ -343,6 +345,7 @@ bool canvas_has_teleport(void) {
 }
 
 bool canvas_has_extended_loose(void) {
+    if (g_mode_curve && g_curve_submode == CURVE_SUBMODE_CLAMP && g_var_clamp_val < 0.995f && clamp_to_pixel_spacing(g_var_clamp_val) >= 40.6f) return true;
     for (int p = 0; p < g_path_count; ++p) {
         if (bezier_path_has_extended_loose(&g_paths[p])) return true;
     }

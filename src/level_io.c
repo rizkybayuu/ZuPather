@@ -1,4 +1,4 @@
-﻿#include "level_io.h"
+#include "level_io.h"
 #include "hud_overlay.h"
 #include "dialog_modals.h"
 #include "undo_redo.h"
@@ -448,6 +448,21 @@ void handle_export_path(HWND hwnd) {
 
     if (!is_svg) {
         /* Zuma Deluxe Binary .dat Export */
+        if (canvas_has_teleport() && !is_warning_suppressed_teleport()) {
+            if (!show_teleport_warning_dialog(hwnd)) {
+                return;
+            }
+        }
+        if (canvas_has_zero_clump_trap() && !is_warning_suppressed_clump_trap()) {
+            if (!show_clump_trap_warning_dialog(hwnd)) {
+                return;
+            }
+        }
+        if (canvas_has_extended_loose() && !is_warning_suppressed_clump_loose()) {
+            if (!show_clump_loose_warning_dialog(hwnd)) {
+                return;
+            }
+        }
         bool has_trap = false;
         bool has_full_tp = false;
         if (g_path_count == 1) {

@@ -1,4 +1,4 @@
-﻿#include "dialog_modals.h"
+#include "dialog_modals.h"
 #if defined(_WIN32) && !defined(__APPLE__)
 #include <wininet.h>
 #include <shellapi.h>
@@ -6962,10 +6962,13 @@ bool show_teleport_warning_dialog(HWND parent_hwnd) {
     const char *header = "Teleport Clump Hazard Detected (+1.00)";
     const char *body =
         "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
+        "Engine Compatibility:\n"
+        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Full native instant portal teleportation.\n"
+        " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
         "Do you want to proceed with this extreme teleportation value?";
 
     bool chk_sess = false, chk_perm = false;
-    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 560, 0, true, &chk_sess, &chk_perm);
+    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 600, 0, true, &chk_sess, &chk_perm);
     if (res) {
         if (chk_perm) {
             g_suppress_warn_teleport_perm = true;
@@ -6986,10 +6989,13 @@ bool show_clump_trap_warning_dialog(HWND parent_hwnd) {
     const char *header = "Clump Trap Hazard Detected (-1.00 / 0.0 px)";
     const char *body =
         "A curve clamp value of -1.00 sets ball spacing to 0.0 px (infinite practical curve length). Balls will clump permanently and freeze in place, making the level unwinnable.\n\n"
+        "Engine Compatibility:\n"
+        " * Testing / Chaos Experiments Only: Intended strictly for test traps and puzzle mechanics.\n"
+        " * Zuma Deluxe Vanilla & ZuCompleluxe: Ball movement stalls completely at 0.0 px spacing.\n\n"
         "Do you want to proceed with this clump trap value?";
 
     bool chk_sess = false, chk_perm = false;
-    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 560, 0, true, &chk_sess, &chk_perm);
+    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 580, 0, true, &chk_sess, &chk_perm);
     if (res) {
         if (chk_perm) {
             g_suppress_warn_clump_trap_perm = true;
@@ -7007,13 +7013,16 @@ bool show_clump_loose_warning_dialog(HWND parent_hwnd) {
         return true;
     }
     const char *title = "Curve Clamp Warning - ZuPather";
-    const char *header = "Extended Loose Spacing (> 40.7 px)";
+    const char *header = "Extended Loose Spacing (>= 40.7 px)";
     const char *body =
-        "The current curve clamp creates ball spacing exceeding Zuma Deluxe's standard 40.7 px limit. Balls will have noticeable loose gaps between them during gameplay.\n\n"
-        "Do you want to keep this extended loose spacing?";
+        "Extended loose clump detected (ball spacing >= 40.7 px).\n\n"
+        "Engine Compatibility:\n"
+        " * ZuCompleluxe v0.6.2+: Extended loose ball dynamics supported natively.\n"
+        " * Zuma Deluxe Vanilla: Maximum supported ball spacing is 40.6 px. Spacing >= 40.7 px will fall back to vanilla clamp limit (~40.6 px) during gameplay.\n\n"
+        "Do you want to keep this loose spacing?";
 
     bool chk_sess = false, chk_perm = false;
-    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 560, 0, true, &chk_sess, &chk_perm);
+    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 580, 0, true, &chk_sess, &chk_perm);
     if (res) {
         if (chk_perm) {
             g_suppress_warn_clump_loose_perm = true;
@@ -7040,7 +7049,7 @@ void check_first_draw_clamp_warning(HWND hwnd) {
             sync_active_clamp_span_value(0.0f);
             InvalidateRect(hwnd, NULL, FALSE);
         }
-    } else if (clamp_to_pixel_spacing(g_var_clamp_val) > 40.7f || bezier_path_has_extended_loose(bp)) {
+    } else if (clamp_to_pixel_spacing(g_var_clamp_val) >= 40.6f || bezier_path_has_extended_loose(bp)) {
         if (!show_clump_loose_warning_dialog(hwnd)) {
             sync_active_clamp_span_value(0.0f);
             InvalidateRect(hwnd, NULL, FALSE);
@@ -12273,7 +12282,9 @@ static LRESULT CALLBACK SettingsUndoEditSubclassProc(HWND hwnd, UINT msg, WPARAM
                 GetWindowRect(hwnd, &rc);
                 int w = rc.right - rc.left;
                 int h = rc.bottom - rc.top;
-                COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
+                bool has_focus = (GetFocus() == hwnd);
+                COLORREF bd_col = has_focus ? (is_dark ? RGB(56, 189, 248) : RGB(37, 99, 235))
+                                            : (is_dark ? RGB(55, 65, 81) : RGB(200, 206, 218));
                 HPEN pen = CreatePen(PS_SOLID, 1, bd_col);
                 HPEN old_pen = (HPEN)SelectObject(hdc, pen);
                 SelectObject(hdc, GetStockObject(NULL_BRUSH));
@@ -12283,6 +12294,12 @@ static LRESULT CALLBACK SettingsUndoEditSubclassProc(HWND hwnd, UINT msg, WPARAM
                 ReleaseDC(hwnd, hdc);
             }
             return 0;
+        }
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS: {
+            LRESULT res = CallWindowProcA(orig_proc, hwnd, msg, wParam, lParam);
+            RedrawWindow(hwnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
+            return res;
         }
         case WM_NCCALCSIZE: {
             if (wParam) {
@@ -12508,7 +12525,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
             /* Section 2: Action History Edit (Clay Layout) */
             data->hwnd_edit_undo_limit = CreateWindowExA(
-                WS_EX_CLIENTEDGE, "EDIT", "64",
+                0, "EDIT", "64",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_CENTER,
                 clay.rc_edit_undo_limit.left, clay.rc_edit_undo_limit.top,
                 clay.rc_edit_undo_limit.right - clay.rc_edit_undo_limit.left,

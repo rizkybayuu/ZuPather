@@ -1524,7 +1524,7 @@ bool bezier_path_has_extended_loose(const BezierPath *path) {
     for (int k = 0; k < path->span_count; ++k) {
         if (path->spans[k].has_clamp && path->spans[k].clamp_val < 0.995f) {
             float sp = clamp_to_pixel_spacing(path->spans[k].clamp_val);
-            if (sp > 40.7f) return true;
+            if (sp >= 40.6f) return true;
         }
     }
     return false;

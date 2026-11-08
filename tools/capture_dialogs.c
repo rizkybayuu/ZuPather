@@ -1,4 +1,4 @@
-﻿#define WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -123,7 +123,7 @@ static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
     stbi_write_png(path2_v, w, h, 4, rgba, w * 4);
 
     free(rgba);
-    printf("  [CAPTURED] %s (%dx%d)\n", filename, w, h);
+    printf("  [CAPTURED] %s (%dx%d)\n", filename, w, h); fflush(stdout);
 }
 
 /* Helper to render a styled title bar on offscreen window */
@@ -1063,7 +1063,7 @@ static void render_hud_tools_panels(const char *filename) {
 /* ========================================================================= */
 static void render_hud_clump_guide_and_tools(const char *filename) {
     int w = 720;
-    int h = 440;
+    int h = 480;
 
     HBITMAP bm = NULL;
     uint32_t *bits = NULL;
@@ -1078,8 +1078,47 @@ static void render_hud_clump_guide_and_tools(const char *filename) {
     SetBkMode(hdc, TRANSPARENT);
     HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_bold);
 
-    /* Panel 1: Top-Left Guide: Clump Mode (440px wide) */
-    int gl_x = 16, gl_y = 38, gl_w = 440, gl_h = 390;
+    static const struct { const char *k; const char *d; bool p; } g_rows[] = {
+        { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
+        { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
+        { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
+        { "F1",              "Toggle Guide panel",            true },
+        { "F2",              "Toggle Curve Tools panel",      true },
+        { "LMB Drag",        "Paint Clump/Teleport span on track", false },
+        { "Slider Drag",     "Adjust clump: -1 trap .. +1 teleport", false },
+        { "Dist Box",        "Type exact ball spacing (0.0 px .. Inf)", false },
+        { "[-1] Button",     "Instant Trap: -1.00 (0.0 px trap [Testing])", false },
+        { "[0] Button",      "Instant Normal: 0.00 (32.0 px gap)", false },
+        { "[1] Button",      "Instant Teleport: +1.00 (ZuCompleluxe v0.6.2+)", false },
+        { "Engine Support",  "Teleport requires ZuCompleluxe v0.6.2+ (Vanilla falls back to max loose)", false },
+        { "Mouse Wheel",     "Scroll canvas: Clump +/- 0.05", false },
+        { "+ / - Keys",      "Step clump value up / down",    false },
+        { "RMB Click",       "Quick reset Clump to Normal (0.00)", false },
+        { "Shift + RMB",     "Remove Clump attribute at cursor", false },
+        { "Ctrl + LMB",      "Switch active path under cursor", false },
+        { "Hover Track",     "Inspect Clump & Spacing badge", false }
+    };
+    int num_g = sizeof(g_rows) / sizeof(g_rows[0]);
+
+    /* Calculate dynamic height for Clump Guide to eliminate bottom dead space */
+    int gl_x = 16, gl_y = 38, gl_w = 440;
+    int desc_w = gl_w - 142 - 12;
+    int calc_gl_h = 28;
+    for (int i = 0; i < num_g; ++i) {
+        RECT rc_calc = { 0, 0, desc_w, 0 };
+        SelectObject(hdc, g_rows[i].p ? s_font_primary_bold : s_font_primary_regular);
+        DrawTextA(hdc, g_rows[i].d, -1, &rc_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        int th = rc_calc.bottom - rc_calc.top;
+        int row_h = (th + 6 > 20) ? (th + 6) : 20;
+        calc_gl_h += row_h;
+        if (g_rows[i].p && (i + 1 < num_g) && !g_rows[i + 1].p) {
+            calc_gl_h += 6;
+        }
+    }
+    calc_gl_h += 8; /* Bottom margin */
+    int gl_h = calc_gl_h;
+
+    /* Panel 1: Top-Left Guide: Clump Mode (Clay Sizing Fit) */
     draw_settings_card_box(hdc, gl_x, gl_y, gl_w, gl_h, NULL);
 
     /* Title */
@@ -1106,74 +1145,62 @@ static void render_hud_clump_guide_and_tools(const char *filename) {
 
     /* Rows */
     int cur_y = gl_y + 28;
-    int item_h = 20;
-
-    static const struct { const char *k; const char *d; bool p; } g_rows[] = {
-        { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
-        { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
-        { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
-        { "F1",              "Toggle Guide panel",            true },
-        { "F2",              "Toggle Curve Tools panel",      true },
-        { "LMB Drag",        "Paint Clump/Teleport span on track", false },
-        { "Slider Drag",     "Adjust clump: -1 trap .. +1 teleport", false },
-        { "Dist Box",        "Type exact ball spacing (0.0 px .. Inf)", false },
-        { "[-1] Button",     "Instant Trap: -1.00 (0.0 px trap)", false },
-        { "[0] Button",      "Instant Normal: 0.00 (32.0 px gap)", false },
-        { "[1] Button",      "Instant Teleport: +1.00 (ZuCompleluxe)", false },
-        { "Engine Support",  "Teleport requires ZuCompleluxe engine", false },
-        { "Mouse Wheel",     "Scroll canvas: Clump +/- 0.05", false },
-        { "+ / - Keys",      "Step clump value up / down",    false },
-        { "RMB Click",       "Quick reset Clump to Normal (0.00)", false },
-        { "Shift + RMB",     "Remove Clump attribute at cursor", false },
-        { "Ctrl + LMB",      "Switch active path under cursor", false },
-        { "Hover Track",     "Inspect Clump & Spacing badge", false }
-    };
-    int num_g = sizeof(g_rows) / sizeof(g_rows[0]);
     for (int i = 0; i < num_g; ++i) {
+        RECT rc_calc = { 0, 0, desc_w, 0 };
+        SelectObject(hdc, g_rows[i].p ? s_font_primary_bold : s_font_primary_regular);
+        DrawTextA(hdc, g_rows[i].d, -1, &rc_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        int th = rc_calc.bottom - rc_calc.top;
+        int row_h = (th + 6 > 20) ? (th + 6) : 20;
+
         if (g_rows[i].p) {
-            RECT rc_row_bg = { gl_x + 6, cur_y, gl_x + gl_w - 6, cur_y + item_h - 2 };
+            RECT rc_row_bg = { gl_x + 6, cur_y, gl_x + gl_w - 6, cur_y + row_h - 2 };
             HBRUSH br_hl = CreateSolidBrush(RGB(45, 38, 18));
             FillRect(hdc, &rc_row_bg, br_hl);
             DeleteObject(br_hl);
 
-            RECT rc_bar = { gl_x + 6, cur_y, gl_x + 9, cur_y + item_h - 2 };
+            RECT rc_bar = { gl_x + 6, cur_y, gl_x + 9, cur_y + row_h - 2 };
             HBRUSH br_b = CreateSolidBrush(RGB(255, 215, 0));
             FillRect(hdc, &rc_bar, br_b);
             DeleteObject(br_b);
 
             SelectObject(hdc, s_font_mono_bold);
             SetTextColor(hdc, RGB(255, 215, 0));
-            RECT rc_k = { gl_x + 13, cur_y, gl_x + 138, cur_y + item_h };
-            DrawTextA(hdc, g_rows[i].k, -1, &rc_k, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+            RECT rc_k = { gl_x + 13, cur_y + 2, gl_x + 138, cur_y + row_h };
+            DrawTextA(hdc, g_rows[i].k, -1, &rc_k, DT_SINGLELINE | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
             SelectObject(hdc, s_font_primary_bold);
             SetTextColor(hdc, RGB(255, 235, 120));
-            RECT rc_d = { gl_x + 140, cur_y, gl_x + gl_w - 8, cur_y + item_h };
-            DrawTextA(hdc, g_rows[i].d, -1, &rc_d, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+            RECT rc_d = { gl_x + 142, cur_y + 2, gl_x + gl_w - 12, cur_y + row_h };
+            DrawTextA(hdc, g_rows[i].d, -1, &rc_d, DT_WORDBREAK | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
-            cur_y += item_h;
+            cur_y += row_h;
             if (i + 1 < num_g && !g_rows[i+1].p) {
-                cur_y += 3;
+                cur_y += 2;
                 HPEN dp = CreatePen(PS_SOLID, 1, RGB(65, 55, 30));
                 old_p = (HPEN)SelectObject(hdc, dp);
                 MoveToEx(hdc, gl_x + 8, cur_y, NULL);
                 LineTo(hdc, gl_x + gl_w - 8, cur_y);
                 SelectObject(hdc, old_p);
                 DeleteObject(dp);
-                cur_y += 5;
+                cur_y += 4;
             }
         } else {
+            RECT rc_row_bg = { gl_x + 6, cur_y, gl_x + gl_w - 6, cur_y + row_h };
+            HBRUSH br_row_bg = CreateSolidBrush(RGB(22, 26, 33));
+            FillRect(hdc, &rc_row_bg, br_row_bg);
+            DeleteObject(br_row_bg);
+
             SelectObject(hdc, s_font_mono_bold);
             SetTextColor(hdc, RGB(96, 165, 250));
-            RECT rc_k = { gl_x + 8, cur_y, gl_x + 138, cur_y + item_h };
-            DrawTextA(hdc, g_rows[i].k, -1, &rc_k, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+            RECT rc_k = { gl_x + 8, cur_y + 2, gl_x + 138, cur_y + row_h };
+            DrawTextA(hdc, g_rows[i].k, -1, &rc_k, DT_SINGLELINE | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
             SelectObject(hdc, s_font_primary_regular);
             SetTextColor(hdc, RGB(220, 228, 242));
-            RECT rc_d = { gl_x + 140, cur_y, gl_x + gl_w - 8, cur_y + item_h };
-            DrawTextA(hdc, g_rows[i].d, -1, &rc_d, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+            RECT rc_d = { gl_x + 142, cur_y + 2, gl_x + gl_w - 12, cur_y + row_h };
+            DrawTextA(hdc, g_rows[i].d, -1, &rc_d, DT_WORDBREAK | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
-            cur_y += item_h;
+            cur_y += row_h;
         }
     }
 
@@ -1300,7 +1327,7 @@ int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("Starting capture_dialogs...\n");
     init_fonts();
-    printf("Fonts initialized.\n");
+    printf("Fonts initialized.\n"); fflush(stdout);
 
     /* 1. Teleport Clamp Warning (Exact Runtime Strings & Geometry) */
     render_modal_warning(
@@ -1308,16 +1335,22 @@ int main(void) {
         "Curve Clamp Hazard - ZuPather",
         "Teleport Clump Hazard Detected (+1.00)",
         "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
+        "Engine Compatibility:\n"
+        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Full native instant portal teleportation.\n"
+        " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
         "Do you want to proceed with this extreme teleportation value?",
-        560, 1, true, "OK", "Cancel", false, true, false, false
+        600, 1, true, "OK", "Cancel", false, true, false, false
     );
     render_modal_warning(
         "ui_dialog_first_teleport_draw.png",
         "Curve Clamp Hazard - ZuPather",
         "Teleport Clump Hazard Detected (+1.00)",
         "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
+        "Engine Compatibility:\n"
+        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Full native instant portal teleportation.\n"
+        " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
         "Do you want to proceed with this extreme teleportation value?",
-        560, 1, true, "OK", "Cancel", false, true, false, false
+        600, 1, true, "OK", "Cancel", false, true, false, false
     );
 
     /* 2. Clump Trap Warning (Exact Runtime Strings & Geometry) */
@@ -1326,34 +1359,46 @@ int main(void) {
         "Curve Clamp Hazard - ZuPather",
         "Clump Trap Hazard Detected (-1.00 / 0.0 px)",
         "A curve clamp value of -1.00 sets ball spacing to 0.0 px (infinite practical curve length). Balls will clump permanently and freeze in place, making the level unwinnable.\n\n"
+        "Engine Compatibility:\n"
+        " * Testing / Chaos Experiments Only: Intended strictly for test traps and puzzle mechanics.\n"
+        " * Zuma Deluxe Vanilla & ZuCompleluxe: Ball movement stalls completely at 0.0 px spacing.\n\n"
         "Do you want to proceed with this clump trap value?",
-        560, 1, true, "OK", "Cancel", false, true, false, false
+        580, 1, true, "OK", "Cancel", false, true, false, false
     );
     render_modal_warning(
         "ui_dialog_first_clump_trap_draw.png",
         "Curve Clamp Hazard - ZuPather",
         "Clump Trap Hazard Detected (-1.00 / 0.0 px)",
         "A curve clamp value of -1.00 sets ball spacing to 0.0 px (infinite practical curve length). Balls will clump permanently and freeze in place, making the level unwinnable.\n\n"
+        "Engine Compatibility:\n"
+        " * Testing / Chaos Experiments Only: Intended strictly for test traps and puzzle mechanics.\n"
+        " * Zuma Deluxe Vanilla & ZuCompleluxe: Ball movement stalls completely at 0.0 px spacing.\n\n"
         "Do you want to proceed with this clump trap value?",
-        560, 1, true, "OK", "Cancel", false, true, false, false
+        580, 1, true, "OK", "Cancel", false, true, false, false
     );
 
     /* 3. Loose Spacing Warning (Exact Runtime Strings & Geometry) */
     render_modal_warning(
         "ui_dialog_curve_clamp_loose.png",
         "Curve Clamp Warning - ZuPather",
-        "Extended Loose Spacing (> 40.7 px)",
-        "The current curve clamp creates ball spacing exceeding Zuma Deluxe's standard 40.7 px limit. Balls will have noticeable loose gaps between them during gameplay.\n\n"
-        "Do you want to keep this extended loose spacing?",
-        560, 1, true, "OK", "Cancel", false, true, false, false
+        "Extended Loose Spacing (>= 40.7 px)",
+        "Extended loose clump detected (ball spacing >= 40.7 px).\n\n"
+        "Engine Compatibility:\n"
+        " * ZuCompleluxe v0.6.2+: Extended loose ball dynamics supported natively.\n"
+        " * Zuma Deluxe Vanilla: Maximum supported ball spacing is 40.6 px. Spacing >= 40.7 px will fall back to vanilla clamp limit (~40.6 px) during gameplay.\n\n"
+        "Do you want to keep this loose spacing?",
+        580, 1, true, "OK", "Cancel", false, true, false, false
     );
     render_modal_warning(
         "ui_dialog_first_clump_loose_draw.png",
         "Curve Clamp Warning - ZuPather",
-        "Extended Loose Spacing (> 40.7 px)",
-        "The current curve clamp creates ball spacing exceeding Zuma Deluxe's standard 40.7 px limit. Balls will have noticeable loose gaps between them during gameplay.\n\n"
-        "Do you want to keep this extended loose spacing?",
-        560, 1, true, "OK", "Cancel", false, true, false, false
+        "Extended Loose Spacing (>= 40.7 px)",
+        "Extended loose clump detected (ball spacing >= 40.7 px).\n\n"
+        "Engine Compatibility:\n"
+        " * ZuCompleluxe v0.6.2+: Extended loose ball dynamics supported natively.\n"
+        " * Zuma Deluxe Vanilla: Maximum supported ball spacing is 40.6 px. Spacing >= 40.7 px will fall back to vanilla clamp limit (~40.6 px) during gameplay.\n\n"
+        "Do you want to keep this loose spacing?",
+        580, 1, true, "OK", "Cancel", false, true, false, false
     );
 
     /* 4. Multi-Track 4+ Warning */

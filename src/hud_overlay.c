@@ -1,4 +1,4 @@
-﻿#include "ui/zupather_clay.h"
+#include "ui/zupather_clay.h"
 #include "hud_overlay.h"
 #include "undo_redo.h"
 
@@ -84,7 +84,7 @@ typedef struct {
 
 static const GuideRow s_draw_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode",                 true },
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
     { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
     { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
     { "F1",              "Toggle Guide panel",            true },
@@ -126,7 +126,7 @@ static const GuideRow s_draw_guide[] = {
 
 static const GuideRow s_prio_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode",                 true },
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
     { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
     { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
     { "F1",              "Toggle Guide panel",            true },
@@ -146,7 +146,7 @@ static const GuideRow s_prio_guide[] = {
 
 static const GuideRow s_tunnel_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode",                 true },
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
     { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
     { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
     { "F1",              "Toggle Guide panel",            true },
@@ -163,7 +163,7 @@ static const GuideRow s_tunnel_guide[] = {
 
 static const GuideRow s_clamp_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode",                 true },
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
     { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
     { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
     { "F1",              "Toggle Guide panel",            true },
@@ -173,10 +173,10 @@ static const GuideRow s_clamp_guide[] = {
     { "LMB Drag",        "Paint Clump/Teleport span on track", false },
     { "Slider Drag",     "Adjust clump: -1 trap .. +1 teleport", false },
     { "Dist Box",        "Type exact ball spacing (0.0 px .. Inf)", false },
-    { "[-1] Button",     "Instant Trap: -1.00 (0.0 px trap)", false },
+    { "[-1] Button",     "Instant Trap: -1.00 (0.0 px trap [Testing])", false },
     { "[0] Button",      "Instant Normal: 0.00 (32.0 px gap)", false },
-    { "[1] Button",      "Instant Teleport: +1.00 (ZuCompleluxe)", false },
-    { "Engine Support",  "Teleport requires ZuCompleluxe engine", false },
+    { "[1] Button",      "Instant Teleport: +1.00 (ZuCompleluxe v0.6.2+)", false },
+    { "Engine Support",  "Teleport requires ZuCompleluxe v0.6.2+ (Vanilla falls back to max loose)", false },
     { "Mouse Wheel",     "Scroll canvas: Clump +/- 0.05", false },
     { "+ / - Keys",      "Step clump value up / down",    false },
     { "RMB Click",       "Quick reset Clump to Normal (0.00)", false },
@@ -207,12 +207,32 @@ int get_guide_content_height(void) {
     int count = 0;
     const GuideRow *cur_guide = get_active_curve_guide(&count);
 
+    int tl_w = 440;
+    int desc_w = tl_w - 142 - 12;
+
+    HDC hdc_screen = GetDC(NULL);
+    HFONT old_f = NULL;
+    if (hdc_screen) {
+        old_f = (HFONT)SelectObject(hdc_screen, g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+    }
+
     int total_h = 28; /* Header & top title bar */
     for (int i = 0; i < count; ++i) {
-        total_h += 20; /* item_h */
-        if (cur_guide[i].is_primary && (i + 1 < count) && !cur_guide[i + 1].is_primary) {
-            total_h += 8; /* divider spacing between primary and secondary */
+        int row_h = 20;
+        if (hdc_screen) {
+            RECT rc_calc = { 0, 0, desc_w, 0 };
+            DrawTextA(hdc_screen, cur_guide[i].desc, -1, &rc_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            int th = rc_calc.bottom - rc_calc.top;
+            if (th + 6 > row_h) row_h = th + 6;
         }
+        total_h += row_h;
+        if (cur_guide[i].is_primary && (i + 1 < count) && !cur_guide[i + 1].is_primary) {
+            total_h += 6; /* divider spacing between primary and secondary */
+        }
+    }
+    if (hdc_screen) {
+        if (old_f) SelectObject(hdc_screen, old_f);
+        ReleaseDC(NULL, hdc_screen);
     }
     total_h += 8; /* bottom margin */
     return total_h;
@@ -1192,22 +1212,27 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         SelectClipRgn(dc_tl, clip_tl);
 
         int cur_y = 28 - g_hud_guide_scroll_y;
-        int item_h = 20;
-
         int count = 0;
         const GuideRow *cur_guide = get_active_curve_guide(&count);
+        int desc_w = tl_w - 142 - 12;
 
         for (int i = 0; i < count; ++i) {
+            RECT rc_calc = { 0, 0, desc_w, 0 };
+            SelectObject(dc_tl, cur_guide[i].is_primary ? g_font_primary_bold : g_font_primary_regular);
+            DrawTextA(dc_tl, cur_guide[i].desc, -1, &rc_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            int text_h = rc_calc.bottom - rc_calc.top;
+            int row_h = (text_h + 6 > 20) ? (text_h + 6) : 20;
+
             if (cur_guide[i].is_primary) {
                 /* Distinct highlight background with subtle gold tint */
-                RECT rc_row_bg = { 6, cur_y, tl_w - 6, cur_y + item_h - 2 };
+                RECT rc_row_bg = { 6, cur_y, tl_w - 6, cur_y + row_h - 2 };
                 COLORREF bg_tint = is_dark ? RGB(45, 38, 18) : RGB(254, 247, 228);
                 HBRUSH br_hl = CreateSolidBrush(bg_tint);
                 FillRect(dc_tl, &rc_row_bg, br_hl);
                 DeleteObject(br_hl);
 
                 /* Left vertical accent bar in pure gold */
-                RECT rc_accent_bar = { 6, cur_y, 9, cur_y + item_h - 2 };
+                RECT rc_accent_bar = { 6, cur_y, 9, cur_y + row_h - 2 };
                 COLORREF bar_col = is_dark ? RGB(255, 215, 0) : RGB(210, 130, 0);
                 HBRUSH br_bar = CreateSolidBrush(bar_col);
                 FillRect(dc_tl, &rc_accent_bar, br_bar);
@@ -1217,42 +1242,47 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
                 SelectObject(dc_tl, g_font_mono_bold);
                 COLORREF key_gold = is_dark ? RGB(255, 215, 0) : RGB(190, 110, 0);
                 SetTextColor(dc_tl, key_gold);
-                RECT rc_badge = { 13, cur_y, 138, cur_y + item_h };
-                DrawTextA(dc_tl, cur_guide[i].key, -1, &rc_badge, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                RECT rc_badge = { 13, cur_y + 2, 138, cur_y + row_h };
+                DrawTextA(dc_tl, cur_guide[i].key, -1, &rc_badge, DT_SINGLELINE | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
-                /* Primary Description: Warm Gold font, distinctly specialized color */
+                /* Primary Description: Warm Gold font with multi-line word wrap */
                 SelectObject(dc_tl, g_font_primary_bold);
                 COLORREF desc_gold = is_dark ? RGB(255, 235, 120) : RGB(140, 75, 0);
                 SetTextColor(dc_tl, desc_gold);
-                RECT rc_desc = { 140, cur_y, tl_w - 8, cur_y + item_h };
-                DrawTextA(dc_tl, cur_guide[i].desc, -1, &rc_desc, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+                RECT rc_desc = { 142, cur_y + 2, tl_w - 12, cur_y + row_h };
+                DrawTextA(dc_tl, cur_guide[i].desc, -1, &rc_desc, DT_WORDBREAK | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
-                cur_y += item_h;
+                cur_y += row_h;
 
                 /* Divider line separating primary navigation shortcuts from standard editing actions */
                 if (i + 1 < count && !cur_guide[i + 1].is_primary) {
-                    cur_y += 3;
+                    cur_y += 2;
                     HPEN div_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(65, 55, 30) : RGB(215, 195, 150));
                     HPEN old_div = (HPEN)SelectObject(dc_tl, div_pen);
                     MoveToEx(dc_tl, 8, cur_y, NULL);
                     LineTo(dc_tl, tl_w - 8, cur_y);
                     SelectObject(dc_tl, old_div);
                     DeleteObject(div_pen);
-                    cur_y += 5;
+                    cur_y += 4;
                 }
             } else {
-                /* Standard tool action row */
+                /* Standard tool action row - clean solid row fill to prevent ghosting */
+                RECT rc_row_bg = { 6, cur_y, tl_w - 6, cur_y + row_h };
+                HBRUSH br_row_bg = CreateSolidBrush(panel_bg);
+                FillRect(dc_tl, &rc_row_bg, br_row_bg);
+                DeleteObject(br_row_bg);
+
                 SelectObject(dc_tl, g_font_mono_bold);
                 SetTextColor(dc_tl, th->text_accent_blue);
-                RECT rc_badge = { 8, cur_y, 138, cur_y + item_h };
-                DrawTextA(dc_tl, cur_guide[i].key, -1, &rc_badge, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+                RECT rc_badge = { 8, cur_y + 2, 138, cur_y + row_h };
+                DrawTextA(dc_tl, cur_guide[i].key, -1, &rc_badge, DT_SINGLELINE | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
                 SelectObject(dc_tl, g_font_primary_regular);
                 SetTextColor(dc_tl, th->text_primary);
-                RECT rc_desc = { 140, cur_y, tl_w - 8, cur_y + item_h };
-                DrawTextA(dc_tl, cur_guide[i].desc, -1, &rc_desc, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+                RECT rc_desc = { 142, cur_y + 2, tl_w - 12, cur_y + row_h };
+                DrawTextA(dc_tl, cur_guide[i].desc, -1, &rc_desc, DT_WORDBREAK | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
-                cur_y += item_h;
+                cur_y += row_h;
             }
         }
 
