@@ -12409,40 +12409,48 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             data->hwnd_dlg = hwnd;
             HINSTANCE hinst = GetModuleHandle(NULL);
 
-            #define MAKE_CHK(id, text, x, y, w, h, bool_ptr) \
+            ZupatherClaySettingsLayout clay;
+            zupather_clay_layout_settings(528, 0, &clay);
+
+            #define MAKE_CHK(id, text, rect, bool_ptr) \
                 do { \
                     HWND chk = CreateWindowA("BUTTON", text, WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP, \
-                                            x, y, w, h, hwnd, (HMENU)(UINT_PTR)(id), hinst, NULL); \
+                                            (rect).left, (rect).top, (rect).right - (rect).left, (rect).bottom - (rect).top, \
+                                            hwnd, (HMENU)(UINT_PTR)(id), hinst, NULL); \
                     SendMessage(chk, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE); \
                     SetWindowLongPtrA(chk, GWLP_USERDATA, (LONG_PTR)(bool_ptr)); \
                     s_orig_settings_chk_proc = (WNDPROC)SetWindowLongPtrA(chk, GWLP_WNDPROC, (LONG_PTR)SettingsChkSubclassProc); \
                 } while (0)
 
-            /* Section 1: Performance Checkboxes (inside Card 1: x=18..510, y=54..216) */
+            /* Section 1: Performance Checkboxes (Clay Layout) */
             MAKE_CHK(ID_SETTINGS_CHK_DIRECT_BLIT, "Direct Blit (Bypass CPU AlphaBlend on opaque HUDs)",
-                     30, 91, 468, 18, &data->chk_direct_blit);
+                     clay.rc_chk_direct_blit, &data->chk_direct_blit);
             MAKE_CHK(ID_SETTINGS_CHK_HUD_CACHE, "Offscreen HUD Surface Caching (60+ FPS Viewport)",
-                     30, 131, 468, 18, &data->chk_hud_cache);
+                     clay.rc_chk_hud_cache, &data->chk_hud_cache);
             MAKE_CHK(ID_SETTINGS_CHK_SMOOTH_SCROLL, "Smooth Mouse Wheel & Precision Event Coalescing",
-                     30, 171, 468, 18, &data->chk_smooth_scroll);
+                     clay.rc_chk_smooth_scroll, &data->chk_smooth_scroll);
 
-            /* Section 2: Action History Edit (inside Card 2: x=18..510, y=226..316) */
-            /* Inset 4px inside frame Rectangle(188, 260, 252, 284) */
+            /* Section 2: Action History Edit (Clay Layout) */
             data->hwnd_edit_undo_limit = CreateWindowExA(
                 0, "EDIT", "64",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_CENTER,
-                192, 264, 56, 16, hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
+                clay.rc_edit_undo_limit.left, clay.rc_edit_undo_limit.top,
+                clay.rc_edit_undo_limit.right - clay.rc_edit_undo_limit.left,
+                clay.rc_edit_undo_limit.bottom - clay.rc_edit_undo_limit.top,
+                hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
             );
             SendMessage(data->hwnd_edit_undo_limit, WM_SETFONT, (WPARAM)g_font_mono_bold, TRUE);
             char cur_limit_str[32];
             snprintf(cur_limit_str, sizeof(cur_limit_str), "%d", data->undo_limit_val);
             SetWindowTextA(data->hwnd_edit_undo_limit, cur_limit_str);
 
-            /* Section 3: Workspace & Environment (inside Card 3: x=18..510, y=326..468) */
+            /* Section 3: Workspace & Environment (Clay Layout) */
             data->hwnd_combo_theme = CreateWindowA(
                 "COMBOBOX", "",
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
-                84, 358, 146, 120, hwnd, (HMENU)ID_SETTINGS_COMBO_THEME, hinst, NULL
+                clay.rc_combo_theme.left, clay.rc_combo_theme.top,
+                clay.rc_combo_theme.right - clay.rc_combo_theme.left, 120,
+                hwnd, (HMENU)ID_SETTINGS_COMBO_THEME, hinst, NULL
             );
             SendMessage(data->hwnd_combo_theme, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             s_orig_settings_combo_proc = (WNDPROC)SetWindowLongPtrA(data->hwnd_combo_theme, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
@@ -12457,11 +12465,12 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             }
             SendMessage(data->hwnd_combo_theme, CB_SETCURSEL, sel_th, 0);
 
-            /* Auto-Update ComboBox: x=334, w=164 -> ends at 498 (12px from card right 510) */
             data->hwnd_combo_auto_update = CreateWindowA(
                 "COMBOBOX", "",
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
-                334, 358, 164, 120, hwnd, (HMENU)ID_SETTINGS_COMBO_AUTO_UPDATE, hinst, NULL
+                clay.rc_combo_auto_update.left, clay.rc_combo_auto_update.top,
+                clay.rc_combo_auto_update.right - clay.rc_combo_auto_update.left, 120,
+                hwnd, (HMENU)ID_SETTINGS_COMBO_AUTO_UPDATE, hinst, NULL
             );
             SendMessage(data->hwnd_combo_auto_update, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             SetWindowLongPtrA(data->hwnd_combo_auto_update, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
@@ -12475,54 +12484,70 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             SendMessage(data->hwnd_combo_auto_update, CB_SETCURSEL, sel_upd, 0);
 
             MAKE_CHK(ID_SETTINGS_CHK_SHOW_GRID, "Show Canvas Coordinate Grid by Default",
-                     30, 390, 468, 18, &data->show_grid);
+                     clay.rc_chk_show_grid, &data->show_grid);
 
             MAKE_CHK(ID_SETTINGS_CHK_USE_ZUMA_ASSETS, "Use Assets from Linked Zuma Folder",
-                     30, 412, 468, 18, &data->use_zuma_assets);
+                     clay.rc_chk_use_zuma_assets, &data->use_zuma_assets);
 
-            /* Change button: x=418, w=80 -> ends at 498 (12px from card right 510) */
             data->hwnd_btn_change_zuma = CreateWindowA(
                 "BUTTON", "Change...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                418, 434, 80, 24, hwnd, (HMENU)ID_SETTINGS_BTN_CHANGE_ZUMA, hinst, NULL
+                clay.rc_btn_change_zuma.left, clay.rc_btn_change_zuma.top,
+                clay.rc_btn_change_zuma.right - clay.rc_btn_change_zuma.left,
+                clay.rc_btn_change_zuma.bottom - clay.rc_btn_change_zuma.top,
+                hwnd, (HMENU)ID_SETTINGS_BTN_CHANGE_ZUMA, hinst, NULL
             );
 
-            /* Section 4: Safeguard Warnings Selector Matrix (inside Card 4: x=18..510, y=478..582, h=104) */
+            /* Section 4: Safeguard Warnings Selector Matrix (Clay Layout: 100% Symmetrical 10px:10px:10px) */
             data->hwnd_combo_safeguard = CreateWindowA(
                 "COMBOBOX", "",
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
-                132, 510, 366, 160, hwnd, (HMENU)ID_SETTINGS_COMBO_SAFEGUARD_RULE, hinst, NULL
+                clay.rc_safeguard_combo.left, clay.rc_safeguard_combo.top,
+                clay.rc_safeguard_combo.right - clay.rc_safeguard_combo.left, 160,
+                hwnd, (HMENU)ID_SETTINGS_COMBO_SAFEGUARD_RULE, hinst, NULL
             );
             SendMessage(data->hwnd_combo_safeguard, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             SetWindowLongPtrA(data->hwnd_combo_safeguard, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
             SendMessage(data->hwnd_combo_safeguard, CB_SETDROPPEDWIDTH, 380, 0);
 
             MAKE_CHK(ID_SETTINGS_CHK_MUTE_SESSION, "Mute this session",
-                     30, 544, 175, 20, &data->warn_session[data->cur_safeguard_idx]);
+                     clay.rc_safeguard_chk_session, &data->warn_session[data->cur_safeguard_idx]);
             data->hwnd_chk_mute_session = GetDlgItem(hwnd, ID_SETTINGS_CHK_MUTE_SESSION);
 
             MAKE_CHK(ID_SETTINGS_CHK_MUTE_PERM, "Mute permanently",
-                     215, 544, 160, 20, &data->warn_perm[data->cur_safeguard_idx]);
+                     clay.rc_safeguard_chk_perm, &data->warn_perm[data->cur_safeguard_idx]);
             data->hwnd_chk_mute_perm = GetDlgItem(hwnd, ID_SETTINGS_CHK_MUTE_PERM);
 
             data->hwnd_btn_reset_all_warn = CreateWindowA(
                 "BUTTON", "Reset All", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                386, 542, 112, 24, hwnd, (HMENU)ID_SETTINGS_BTN_RESET_ALL_WARN, hinst, NULL
+                clay.rc_safeguard_btn_reset_all.left, clay.rc_safeguard_btn_reset_all.top,
+                clay.rc_safeguard_btn_reset_all.right - clay.rc_safeguard_btn_reset_all.left,
+                clay.rc_safeguard_btn_reset_all.bottom - clay.rc_safeguard_btn_reset_all.top,
+                hwnd, (HMENU)ID_SETTINGS_BTN_RESET_ALL_WARN, hinst, NULL
             );
 
             settings_refresh_safeguards_ui(hwnd, data);
 
-            /* Bottom Action Buttons (x=18..510, y=594, h=28) */
+            /* Bottom Action Buttons (Clay Layout) */
             data->hwnd_btn_reset = CreateWindowA(
                 "BUTTON", "Reset Defaults", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                18, 594, 114, 28, hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
+                clay.rc_btn_reset_defaults.left, clay.rc_btn_reset_defaults.top,
+                clay.rc_btn_reset_defaults.right - clay.rc_btn_reset_defaults.left,
+                clay.rc_btn_reset_defaults.bottom - clay.rc_btn_reset_defaults.top,
+                hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
             );
             data->hwnd_btn_cancel = CreateWindowA(
                 "BUTTON", "Cancel", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                302, 594, 90, 28, hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
+                clay.rc_btn_cancel.left, clay.rc_btn_cancel.top,
+                clay.rc_btn_cancel.right - clay.rc_btn_cancel.left,
+                clay.rc_btn_cancel.bottom - clay.rc_btn_cancel.top,
+                hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
             );
             data->hwnd_btn_save = CreateWindowA(
                 "BUTTON", "Save & Apply", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                400, 594, 110, 28, hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
+                clay.rc_btn_save.left, clay.rc_btn_save.top,
+                clay.rc_btn_save.right - clay.rc_btn_save.left,
+                clay.rc_btn_save.bottom - clay.rc_btn_save.top,
+                hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
             );
 
             #undef MAKE_CHK
@@ -12566,6 +12591,9 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             RECT rc;
             GetClientRect(hwnd, &rc);
 
+            ZupatherClaySettingsLayout clay;
+            zupather_clay_layout_settings(rc.right, 0, &clay);
+
             HDC mem_dc = CreateCompatibleDC(hdc);
             HBITMAP mem_bm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
             HBITMAP old_bm = (HBITMAP)SelectObject(mem_dc, mem_bm);
@@ -12577,34 +12605,34 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
             SetBkMode(mem_dc, TRANSPARENT);
 
-            /* 2. Header Banner */
-            RECT rc_title = { 18, 12, rc.right - 18, 30 };
+            /* 2. Header Banner (Clay Layout) */
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_bold);
-            DrawTextA(mem_dc, "Settings & Preferences", -1, &rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Settings & Preferences", -1, &clay.rc_header_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_sub = { 18, 30, rc.right - 18, 46 };
             SetTextColor(mem_dc, th->text_secondary);
             SelectObject(mem_dc, g_font_primary_regular);
-            DrawTextA(mem_dc, "Configure viewport optimizations, action history, and workspace.", -1, &rc_sub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Configure viewport optimizations, action history, and workspace.", -1, &clay.rc_header_sub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            /* 3. Card 1: PERFORMANCE (x=18..510, y: 54 to 216 -> h = 162, padding L/R=12px, bottom=10px) */
-            draw_settings_card(mem_dc, 18, 54, rc.right - 36, 162, "PERFORMANCE & GPU ACCELERATION", th, is_dark);
+            /* 3. Card 1: PERFORMANCE (Clay Layout) */
+            draw_settings_card(mem_dc, clay.rc_card_perf.left, clay.rc_card_perf.top,
+                               clay.rc_card_perf.right - clay.rc_card_perf.left,
+                               clay.rc_card_perf.bottom - clay.rc_card_perf.top,
+                               "PERFORMANCE & GPU ACCELERATION", th, is_dark);
             SelectObject(mem_dc, g_font_primary_regular);
             SetTextColor(mem_dc, th->text_dim);
-            RECT rc_d1 = { 51, 110, rc.right - 30, 130 };
-            DrawTextA(mem_dc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &rc_d1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
-            RECT rc_d2 = { 51, 150, rc.right - 30, 170 };
-            DrawTextA(mem_dc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &rc_d2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
-            RECT rc_d3 = { 51, 190, rc.right - 30, 210 };
-            DrawTextA(mem_dc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+            DrawTextA(mem_dc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &clay.rc_desc_direct_blit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+            DrawTextA(mem_dc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &clay.rc_desc_hud_cache, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+            DrawTextA(mem_dc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &clay.rc_desc_smooth_scroll, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
-            /* 4. Card 2: ACTION HISTORY (x=18..510, y: 226 to 316 -> h = 90, padding L/R=12px, bottom=10px) */
-            draw_settings_card(mem_dc, 18, 226, rc.right - 36, 90, "ACTION HISTORY", th, is_dark);
-            RECT rc_lbl_hist = { 30, 260, 184, 284 };
+            /* 4. Card 2: ACTION HISTORY (Clay Layout) */
+            draw_settings_card(mem_dc, clay.rc_card_history.left, clay.rc_card_history.top,
+                               clay.rc_card_history.right - clay.rc_card_history.left,
+                               clay.rc_card_history.bottom - clay.rc_card_history.top,
+                               "ACTION HISTORY", th, is_dark);
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_regular);
-            DrawTextA(mem_dc, "Snapshot History Limit:", -1, &rc_lbl_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Snapshot History Limit:", -1, &clay.rc_lbl_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
             /* Flat themed frame around edit box */
             COLORREF edit_box_bg = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
@@ -12613,34 +12641,29 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             HPEN ed_pen = CreatePen(PS_SOLID, 1, edit_box_bd);
             HPEN old_ed_p = (HPEN)SelectObject(mem_dc, ed_pen);
             HBRUSH old_ed_b = (HBRUSH)SelectObject(mem_dc, ed_br);
-            Rectangle(mem_dc, 188, 260, 252, 284);
+            Rectangle(mem_dc, clay.rc_edit_undo_limit.left - 4, clay.rc_edit_undo_limit.top - 4,
+                              clay.rc_edit_undo_limit.right + 4, clay.rc_edit_undo_limit.bottom + 4);
             SelectObject(mem_dc, old_ed_b);
             SelectObject(mem_dc, old_ed_p);
             DeleteObject(ed_br);
             DeleteObject(ed_pen);
 
-            RECT rc_unit_hist = { 260, 260, rc.right - 30, 284 };
             SetTextColor(mem_dc, th->text_secondary);
-            DrawTextA(mem_dc, "actions", -1, &rc_unit_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "actions", -1, &clay.rc_unit_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_sub_hist = { 30, 288, rc.right - 30, 308 };
             SetTextColor(mem_dc, th->text_dim);
-            DrawTextA(mem_dc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+            DrawTextA(mem_dc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &clay.rc_desc_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
-            /* 5. Card 3: WORKSPACE & ENVIRONMENT (x=18..510, y: 326 to 468 -> h = 142, padding L/R=12px) */
-            draw_settings_card(mem_dc, 18, 326, rc.right - 36, 142, "WORKSPACE & ENVIRONMENT", th, is_dark);
-            RECT rc_lbl_theme = { 30, 358, 80, 382 };
+            /* 5. Card 3: WORKSPACE & ENVIRONMENT (Clay Layout) */
+            draw_settings_card(mem_dc, clay.rc_card_workspace.left, clay.rc_card_workspace.top,
+                               clay.rc_card_workspace.right - clay.rc_card_workspace.left,
+                               clay.rc_card_workspace.bottom - clay.rc_card_workspace.top,
+                               "WORKSPACE & ENVIRONMENT", th, is_dark);
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_regular);
-            DrawTextA(mem_dc, "Theme:", -1, &rc_lbl_theme, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-            RECT rc_lbl_auto = { 244, 358, 330, 382 };
-            SetTextColor(mem_dc, th->text_primary);
-            DrawTextA(mem_dc, "Auto-Update:", -1, &rc_lbl_auto, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-            RECT rc_lbl_zuma = { 30, 434, 116, 458 };
-            SetTextColor(mem_dc, th->text_primary);
-            DrawTextA(mem_dc, "Zuma Folder:", -1, &rc_lbl_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Theme:", -1, &clay.rc_lbl_theme, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Auto-Update:", -1, &clay.rc_lbl_auto_update, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Zuma Folder:", -1, &clay.rc_lbl_zuma_dir, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
             char zuma_disp[MAX_PATH];
             if (g_has_zuma_dir && g_zuma_levels_dir[0]) {
@@ -12650,15 +12673,16 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             }
             SetTextColor(mem_dc, (g_has_zuma_dir && g_zuma_levels_dir[0]) ? th->text_accent_green : th->text_secondary);
             SelectObject(mem_dc, g_font_mono_regular);
-            RECT rc_txt_zuma = { 120, 434, 410, 458 };
-            DrawTextA(mem_dc, zuma_disp, -1, &rc_txt_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
+            DrawTextA(mem_dc, zuma_disp, -1, &clay.rc_txt_zuma_dir, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
 
-            /* 6. Card 4: NOTIFICATIONS & SAFEGUARDS (x=18..510, y: 478 to 582 -> h = 104, padding L/R=12px) */
-            draw_settings_card(mem_dc, 18, 478, rc.right - 36, 104, "NOTIFICATIONS & SAFEGUARDS", th, is_dark);
-            RECT rc_lbl_warn = { 30, 510, 126, 534 };
+            /* 6. Card 4: NOTIFICATIONS & SAFEGUARDS (Clay Layout: 100% Symmetrical 10px:10px:10px) */
+            draw_settings_card(mem_dc, clay.rc_card_safeguards.left, clay.rc_card_safeguards.top,
+                               clay.rc_card_safeguards.right - clay.rc_card_safeguards.left,
+                               clay.rc_card_safeguards.bottom - clay.rc_card_safeguards.top,
+                               "NOTIFICATIONS & SAFEGUARDS", th, is_dark);
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_regular);
-            DrawTextA(mem_dc, "Safeguard Rule:", -1, &rc_lbl_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+            DrawTextA(mem_dc, "Safeguard Rule:", -1, &clay.rc_safeguard_label, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, old_bm);

@@ -498,101 +498,185 @@ bool zupather_clay_layout_modal(
 /* ========================================================================= */
 bool zupather_clay_layout_settings(
     int width,
+    int top_offset,
     ZupatherClaySettingsLayout *out_layout
 ) {
     if (!out_layout) return false;
     memset(out_layout, 0, sizeof(*out_layout));
 
     if (width <= 0) width = 528;
-    int total_h = 636;
+    int est_total_h = 750;
 
     if (!s_clay_initialized) {
         zupather_clay_init();
     }
-    zupather_clay_set_dimensions(width, total_h);
+    zupather_clay_set_dimensions(width, est_total_h);
+
+    int pad_top = 12 + top_offset;
+    int pad_bottom = 16;
+    int pad_side = 18;
 
     Clay_BeginLayout();
 
     CLAY(CLAY_ID("SettingsRoot"), {
         .layout = {
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
-            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIXED((float)total_h) },
-            .padding = { 18, 18, 12, 16 }
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_GROW() },
+            .padding = { (float)pad_side, (float)pad_side, (float)pad_top, (float)pad_bottom },
+            .childGap = 10
         }
     }) {
+        /* Header Banner */
         CLAY(CLAY_ID("SettingsHeader"), {
             .layout = {
-                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(34) }
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(36) },
+                .childGap = 2
             }
-        }) {}
+        }) {
+            CLAY(CLAY_ID("SettingsHeaderTitle"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+            }) {}
+            CLAY(CLAY_ID("SettingsHeaderSub"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+            }) {}
+        }
 
-        CLAY(CLAY_ID("SettingsGapHdrCard1"), {
-            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(8) } }
-        }) {}
-
+        /* Card 1: Performance & GPU Acceleration */
         CLAY(CLAY_ID("SettingsCardPerf"), {
             .layout = {
-                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(162) }
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .padding = { 12, 12, 37, 10 },
+                .childGap = 6
             }
-        }) {}
+        }) {
+            CLAY(CLAY_ID("SettingsItemPerf1"), {
+                .layout = { .layoutDirection = CLAY_TOP_TO_BOTTOM, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() }, .childGap = 1 }
+            }) {
+                CLAY(CLAY_ID("SettingsChkDirectBlit"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+                CLAY(CLAY_ID("SettingsDescDirectBlit"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }, .padding = { 22, 0, 0, 0 } } }) {}
+            }
+            CLAY(CLAY_ID("SettingsItemPerf2"), {
+                .layout = { .layoutDirection = CLAY_TOP_TO_BOTTOM, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() }, .childGap = 1 }
+            }) {
+                CLAY(CLAY_ID("SettingsChkHudCache"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+                CLAY(CLAY_ID("SettingsDescHudCache"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }, .padding = { 22, 0, 0, 0 } } }) {}
+            }
+            CLAY(CLAY_ID("SettingsItemPerf3"), {
+                .layout = { .layoutDirection = CLAY_TOP_TO_BOTTOM, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() }, .childGap = 1 }
+            }) {
+                CLAY(CLAY_ID("SettingsChkSmoothScroll"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+                CLAY(CLAY_ID("SettingsDescSmoothScroll"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }, .padding = { 22, 0, 0, 0 } } }) {}
+            }
+        }
 
-        CLAY(CLAY_ID("SettingsGapCard1Card2"), {
-            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(10) } }
-        }) {}
-
+        /* Card 2: Action History */
         CLAY(CLAY_ID("SettingsCardHist"), {
             .layout = {
-                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(90) }
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .padding = { 12, 12, 39, 10 },
+                .childGap = 6
             }
-        }) {}
+        }) {
+            CLAY(CLAY_ID("SettingsHistRow"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                    .childGap = 8,
+                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                }
+            }) {
+                CLAY(CLAY_ID("SettingsLblUndoLimit"), { .layout = { .sizing = { CLAY_SIZING_FIXED(154), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsEditUndoLimit"), { .layout = { .sizing = { CLAY_SIZING_FIXED(64), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsUnitUndoLimit"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
+            }
+            CLAY(CLAY_ID("SettingsDescUndoLimit"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+            }) {}
+        }
 
-        CLAY(CLAY_ID("SettingsGapCard2Card3"), {
-            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(10) } }
-        }) {}
-
+        /* Card 3: Workspace & Environment */
         CLAY(CLAY_ID("SettingsCardWork"), {
             .layout = {
-                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(142) }
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .padding = { 12, 12, 39, 10 },
+                .childGap = 6
             }
-        }) {}
+        }) {
+            CLAY(CLAY_ID("SettingsWorkRow1"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                    .childGap = 6,
+                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                }
+            }) {
+                CLAY(CLAY_ID("SettingsLblTheme"), { .layout = { .sizing = { CLAY_SIZING_FIXED(52), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsComboTheme"), { .layout = { .sizing = { CLAY_SIZING_FIXED(138), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsGapWorkRow1"), { .layout = { .sizing = { CLAY_SIZING_FIXED(14), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsLblAutoUpdate"), { .layout = { .sizing = { CLAY_SIZING_FIXED(88), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsComboAutoUpdate"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
+            }
+            CLAY(CLAY_ID("SettingsChkShowGrid"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+            }) {}
+            CLAY(CLAY_ID("SettingsChkUseZumaAssets"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+            }) {}
+            CLAY(CLAY_ID("SettingsWorkRow4"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                    .childGap = 8,
+                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                }
+            }) {
+                CLAY(CLAY_ID("SettingsLblZumaDir"), { .layout = { .sizing = { CLAY_SIZING_FIXED(86), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsTxtZumaDir"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsBtnChangeZuma"), { .layout = { .sizing = { CLAY_SIZING_FIXED(80), CLAY_SIZING_FIXED(24) } } }) {}
+            }
+        }
 
-        CLAY(CLAY_ID("SettingsGapCard3Card4"), {
-            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(10) } }
-        }) {}
-
+        /* Card 4: Notifications & Safeguards (100% Symmetrical 10px:10px:10px layout) */
         CLAY(CLAY_ID("SettingsCardSafe"), {
             .layout = {
                 .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(104) },
-                .padding = { 12, 12, 32, 8 }
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .padding = { 12, 12, 39, 10 },
+                .childGap = 10
             }
         }) {
             CLAY(CLAY_ID("SettingsSafeRow1"), {
                 .layout = {
                     .layoutDirection = CLAY_LEFT_TO_RIGHT,
                     .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
-                    .childGap = 12
+                    .childGap = 8,
+                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
                 }
             }) {
+                CLAY(CLAY_ID("SettingsSafeLabel"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(98), CLAY_SIZING_FIXED(24) } }
+                }) {}
                 CLAY(CLAY_ID("SettingsSafeCombo"), {
                     .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } }
                 }) {}
             }
-            CLAY(CLAY_ID("SettingsSafeGapRow"), {
-                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(8) } }
-            }) {}
             CLAY(CLAY_ID("SettingsSafeRow2"), {
                 .layout = {
                     .layoutDirection = CLAY_LEFT_TO_RIGHT,
                     .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
-                    .childGap = 10
+                    .childGap = 12,
+                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
                 }
             }) {
                 CLAY(CLAY_ID("SettingsSafeChkSess"), {
-                    .layout = { .sizing = { CLAY_SIZING_FIXED(175), CLAY_SIZING_FIXED(20) } }
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(155), CLAY_SIZING_FIXED(20) } }
                 }) {}
                 CLAY(CLAY_ID("SettingsSafeChkPerm"), {
-                    .layout = { .sizing = { CLAY_SIZING_FIXED(160), CLAY_SIZING_FIXED(20) } }
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(155), CLAY_SIZING_FIXED(20) } }
                 }) {}
                 CLAY(CLAY_ID("SettingsSafeBtnResetAll"), {
                     .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } }
@@ -600,14 +684,12 @@ bool zupather_clay_layout_settings(
             }
         }
 
-        CLAY(CLAY_ID("SettingsGapCard4Buttons"), {
-            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(12) } }
-        }) {}
-
+        /* Bottom Action Buttons */
         CLAY(CLAY_ID("SettingsBottomButtons"), {
             .layout = {
                 .layoutDirection = CLAY_LEFT_TO_RIGHT,
-                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) }
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) },
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
             }
         }) {
             CLAY(CLAY_ID("SettingsBtnResetDefaults"), {
@@ -630,34 +712,58 @@ bool zupather_clay_layout_settings(
 
     Clay_EndLayout(0);
 
-    #define GET_RECT(id_str, def_x, def_y, def_w, def_h) ({ \
-        Clay_ElementData d = Clay_GetElementData(CLAY_ID(id_str)); \
-        RECT _r; \
-        if (d.found) { \
-            _r = (RECT){ (int)d.boundingBox.x, (int)d.boundingBox.y, (int)(d.boundingBox.x + d.boundingBox.width), (int)(d.boundingBox.y + d.boundingBox.height) }; \
-        } else { \
-            _r = (RECT){ (def_x), (def_y), (def_x) + (def_w), (def_y) + (def_h) }; \
+    #define GET_RECT(id_literal) ({ \
+        Clay_ElementData _d = Clay_GetElementData(CLAY_ID(id_literal)); \
+        RECT _r = {0,0,0,0}; \
+        if (_d.found) { \
+            _r = (RECT){ (int)_d.boundingBox.x, (int)_d.boundingBox.y, (int)(_d.boundingBox.x + _d.boundingBox.width), (int)(_d.boundingBox.y + _d.boundingBox.height) }; \
         } \
         _r; \
     })
 
-    out_layout->rc_header = GET_RECT("SettingsHeader", 18, 12, width - 36, 34);
-    out_layout->rc_card_perf = GET_RECT("SettingsCardPerf", 18, 54, width - 36, 162);
-    out_layout->rc_card_history = GET_RECT("SettingsCardHist", 18, 226, width - 36, 90);
-    out_layout->rc_card_workspace = GET_RECT("SettingsCardWork", 18, 326, width - 36, 142);
-    out_layout->rc_card_safeguards = GET_RECT("SettingsCardSafe", 18, 478, width - 36, 104);
-    out_layout->rc_safeguard_combo = GET_RECT("SettingsSafeCombo", 132, 510, 366, 24);
-    out_layout->rc_safeguard_chk_session = GET_RECT("SettingsSafeChkSess", 30, 544, 175, 20);
-    out_layout->rc_safeguard_chk_perm = GET_RECT("SettingsSafeChkPerm", 215, 544, 160, 20);
-    out_layout->rc_safeguard_btn_reset_all = GET_RECT("SettingsSafeBtnResetAll", 386, 542, 112, 24);
-    out_layout->rc_btn_reset_defaults = GET_RECT("SettingsBtnResetDefaults", 18, 594, 114, 28);
-    out_layout->rc_btn_cancel = GET_RECT("SettingsBtnCancel", 302, 594, 90, 28);
-    out_layout->rc_btn_save = GET_RECT("SettingsBtnSave", 400, 594, 110, 28);
+    out_layout->rc_header_title = GET_RECT("SettingsHeaderTitle");
+    out_layout->rc_header_sub = GET_RECT("SettingsHeaderSub");
+
+    out_layout->rc_card_perf = GET_RECT("SettingsCardPerf");
+    out_layout->rc_chk_direct_blit = GET_RECT("SettingsChkDirectBlit");
+    out_layout->rc_desc_direct_blit = GET_RECT("SettingsDescDirectBlit");
+    out_layout->rc_chk_hud_cache = GET_RECT("SettingsChkHudCache");
+    out_layout->rc_desc_hud_cache = GET_RECT("SettingsDescHudCache");
+    out_layout->rc_chk_smooth_scroll = GET_RECT("SettingsChkSmoothScroll");
+    out_layout->rc_desc_smooth_scroll = GET_RECT("SettingsDescSmoothScroll");
+
+    out_layout->rc_card_history = GET_RECT("SettingsCardHist");
+    out_layout->rc_lbl_undo_limit = GET_RECT("SettingsLblUndoLimit");
+    out_layout->rc_edit_undo_limit = GET_RECT("SettingsEditUndoLimit");
+    out_layout->rc_unit_undo_limit = GET_RECT("SettingsUnitUndoLimit");
+    out_layout->rc_desc_undo_limit = GET_RECT("SettingsDescUndoLimit");
+
+    out_layout->rc_card_workspace = GET_RECT("SettingsCardWork");
+    out_layout->rc_lbl_theme = GET_RECT("SettingsLblTheme");
+    out_layout->rc_combo_theme = GET_RECT("SettingsComboTheme");
+    out_layout->rc_lbl_auto_update = GET_RECT("SettingsLblAutoUpdate");
+    out_layout->rc_combo_auto_update = GET_RECT("SettingsComboAutoUpdate");
+    out_layout->rc_chk_show_grid = GET_RECT("SettingsChkShowGrid");
+    out_layout->rc_chk_use_zuma_assets = GET_RECT("SettingsChkUseZumaAssets");
+    out_layout->rc_lbl_zuma_dir = GET_RECT("SettingsLblZumaDir");
+    out_layout->rc_txt_zuma_dir = GET_RECT("SettingsTxtZumaDir");
+    out_layout->rc_btn_change_zuma = GET_RECT("SettingsBtnChangeZuma");
+
+    out_layout->rc_card_safeguards = GET_RECT("SettingsCardSafe");
+    out_layout->rc_safeguard_label = GET_RECT("SettingsSafeLabel");
+    out_layout->rc_safeguard_combo = GET_RECT("SettingsSafeCombo");
+    out_layout->rc_safeguard_chk_session = GET_RECT("SettingsSafeChkSess");
+    out_layout->rc_safeguard_chk_perm = GET_RECT("SettingsSafeChkPerm");
+    out_layout->rc_safeguard_btn_reset_all = GET_RECT("SettingsSafeBtnResetAll");
+
+    out_layout->rc_btn_reset_defaults = GET_RECT("SettingsBtnResetDefaults");
+    out_layout->rc_btn_cancel = GET_RECT("SettingsBtnCancel");
+    out_layout->rc_btn_save = GET_RECT("SettingsBtnSave");
 
     #undef GET_RECT
 
     out_layout->dialog_width = width;
-    out_layout->dialog_height = total_h;
+    out_layout->dialog_height = out_layout->rc_btn_save.bottom + pad_bottom;
     return true;
 }
 

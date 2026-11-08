@@ -106,16 +106,16 @@ static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
     stbi_write_png(path1, w, h, 4, rgba, w * 4);
     stbi_write_png(path2, w, h, 4, rgba, w * 4);
 
-    /* Also write _v043 version to bust any browser webview image caching */
+    /* Also write _v044 version to bust any browser webview image caching */
     char v_name[MAX_PATH];
     char path1_v[MAX_PATH];
     char path2_v[MAX_PATH];
     const char *dot = strrchr(filename, '.');
     if (dot) {
         int base_len = (int)(dot - filename);
-        snprintf(v_name, sizeof(v_name), "%.*s_v043%s", base_len, filename, dot);
+        snprintf(v_name, sizeof(v_name), "%.*s_v044%s", base_len, filename, dot);
     } else {
-        snprintf(v_name, sizeof(v_name), "%s_v043", filename);
+        snprintf(v_name, sizeof(v_name), "%s_v044", filename);
     }
     snprintf(path1_v, sizeof(path1_v), "C:\\Users\\Rizky Bayuu\\.gemini\\antigravity\\brain\\388ab8fd-0878-462a-a68f-59e826fc8485\\%s", v_name);
     snprintf(path2_v, sizeof(path2_v), "docs\\mockups\\%s", v_name);
@@ -542,9 +542,10 @@ static void draw_settings_card_box(HDC hdc, int x, int y, int w, int h, const ch
     }
 }
 
-static void draw_settings_custom_chk_ex(HDC hdc, int x, int y, const char *label, bool checked, bool locked_dimmed) {
+static void draw_settings_custom_chk_rect(HDC hdc, RECT rc, const char *label, bool checked, bool locked_dimmed) {
     int box_sz = 14;
-    RECT rc_box = { x, y + 3, x + box_sz, y + 3 + box_sz };
+    int box_y = rc.top + ((rc.bottom - rc.top) - box_sz) / 2;
+    RECT rc_box = { rc.left, box_y, rc.left + box_sz, box_y + box_sz };
 
     COLORREF box_bg = locked_dimmed ? RGB(20, 24, 32) : RGB(24, 32, 47);
     COLORREF box_bd = locked_dimmed ? RGB(60, 70, 85) : RGB(100, 120, 150);
@@ -560,9 +561,9 @@ static void draw_settings_custom_chk_ex(HDC hdc, int x, int y, const char *label
     if (checked) {
         HPEN chk_pen = CreatePen(PS_SOLID, 2, chk_col);
         SelectObject(hdc, chk_pen);
-        MoveToEx(hdc, x + 3, y + 10, NULL);
-        LineTo(hdc, x + 6, y + 14);
-        LineTo(hdc, x + 11, y + 7);
+        MoveToEx(hdc, rc_box.left + 3, box_y + 7, NULL);
+        LineTo(hdc, rc_box.left + 6, box_y + 11);
+        LineTo(hdc, rc_box.left + 11, box_y + 4);
         DeleteObject(chk_pen);
     }
     SelectObject(hdc, old_br);
@@ -573,13 +574,9 @@ static void draw_settings_custom_chk_ex(HDC hdc, int x, int y, const char *label
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, txt_col);
     HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_regular);
-    RECT rc_txt = { x + box_sz + 8, y, x + 460, y + 20 };
+    RECT rc_txt = { rc.left + box_sz + 8, rc.top, rc.right, rc.bottom };
     DrawTextA(hdc, label, -1, &rc_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
     SelectObject(hdc, old_f);
-}
-
-static void draw_settings_custom_chk(HDC hdc, int x, int y, const char *label, bool checked) {
-    draw_settings_custom_chk_ex(hdc, x, y, label, checked, false);
 }
 
 static void draw_settings_combobox(HDC hdc, RECT rc, const char *text) {
@@ -644,11 +641,13 @@ static void draw_settings_sunken_edit(HDC hdc, RECT rc, const char *text) {
 /* ========================================================================= */
 static void render_settings_section(const char *filename) {
     int w = 528;
-    int h = 660;
+    int top_offset = 28; /* Top offset under the 28px offscreen title bar */
 
-    /* Declarative layout computed via Clay */
-    ZupatherClaySettingsLayout clay_layout;
-    zupather_clay_layout_settings(w, &clay_layout);
+    /* Declarative layout computed 100% via Clay Flexbox Engine */
+    ZupatherClaySettingsLayout clay;
+    zupather_clay_layout_settings(w, top_offset, &clay);
+
+    int h = clay.dialog_height;
 
     HBITMAP bm = NULL;
     uint32_t *bits = NULL;
@@ -664,101 +663,79 @@ static void render_settings_section(const char *filename) {
     SetBkMode(hdc, TRANSPARENT);
     HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_bold);
 
-    /* Header Banner */
-    RECT rc_title = { 18, 38, w - 18, 56 };
+    /* Header Banner (Clay Layout) */
     SetTextColor(hdc, RGB(240, 243, 246));
-    DrawTextA(hdc, "Settings & Preferences", -1, &rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    DrawTextA(hdc, "Settings & Preferences", -1, &clay.rc_header_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-    RECT rc_sub = { 18, 56, w - 18, 72 };
     SetTextColor(hdc, RGB(160, 172, 190));
     SelectObject(hdc, s_font_primary_regular);
-    DrawTextA(hdc, "Configure viewport optimizations, action history, and workspace.", -1, &rc_sub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    DrawTextA(hdc, "Configure viewport optimizations, action history, and workspace.", -1, &clay.rc_header_sub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-    /* Card 1: PERFORMANCE & GPU ACCELERATION (h = 162) */
-    draw_settings_card_box(hdc, 18, 78, w - 36, 162, "PERFORMANCE & GPU ACCELERATION");
-    draw_settings_custom_chk(hdc, 30, 114, "Direct Blit (Bypass CPU AlphaBlend on opaque HUDs)", true);
+    /* Card 1: PERFORMANCE & GPU ACCELERATION (Clay Layout) */
+    draw_settings_card_box(hdc, clay.rc_card_perf.left, clay.rc_card_perf.top,
+                           clay.rc_card_perf.right - clay.rc_card_perf.left,
+                           clay.rc_card_perf.bottom - clay.rc_card_perf.top,
+                           "PERFORMANCE & GPU ACCELERATION");
+    draw_settings_custom_chk_rect(hdc, clay.rc_chk_direct_blit, "Direct Blit (Bypass CPU AlphaBlend on opaque HUDs)", true, false);
     SelectObject(hdc, s_font_primary_regular);
     SetTextColor(hdc, RGB(130, 140, 155));
-    RECT rc_d1 = { 52, 134, w - 30, 154 };
-    DrawTextA(hdc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &rc_d1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+    DrawTextA(hdc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &clay.rc_desc_direct_blit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
-    draw_settings_custom_chk(hdc, 30, 154, "Offscreen HUD Surface Caching (60+ FPS Viewport)", true);
-    RECT rc_d2 = { 52, 174, w - 30, 194 };
-    DrawTextA(hdc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &rc_d2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+    draw_settings_custom_chk_rect(hdc, clay.rc_chk_hud_cache, "Offscreen HUD Surface Caching (60+ FPS Viewport)", true, false);
+    DrawTextA(hdc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &clay.rc_desc_hud_cache, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
-    draw_settings_custom_chk(hdc, 30, 194, "Smooth Mouse Wheel & Precision Event Coalescing", true);
-    RECT rc_d3 = { 52, 214, w - 30, 234 };
-    DrawTextA(hdc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+    draw_settings_custom_chk_rect(hdc, clay.rc_chk_smooth_scroll, "Smooth Mouse Wheel & Precision Event Coalescing", true, false);
+    DrawTextA(hdc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &clay.rc_desc_smooth_scroll, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
-    /* Card 2: ACTION HISTORY (h = 90) */
-    draw_settings_card_box(hdc, 18, 250, w - 36, 90, "ACTION HISTORY");
-    RECT rc_lbl_hist = { 30, 284, 184, 308 };
+    /* Card 2: ACTION HISTORY (Clay Layout) */
+    draw_settings_card_box(hdc, clay.rc_card_history.left, clay.rc_card_history.top,
+                           clay.rc_card_history.right - clay.rc_card_history.left,
+                           clay.rc_card_history.bottom - clay.rc_card_history.top,
+                           "ACTION HISTORY");
     SetTextColor(hdc, RGB(220, 228, 242));
-    DrawTextA(hdc, "Snapshot History Limit:", -1, &rc_lbl_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-    RECT rc_ed = { 188, 284, 252, 308 };
-    draw_settings_sunken_edit(hdc, rc_ed, "64");
-
-    RECT rc_unit = { 260, 284, 320, 308 };
+    DrawTextA(hdc, "Snapshot History Limit:", -1, &clay.rc_lbl_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    draw_settings_sunken_edit(hdc, clay.rc_edit_undo_limit, "64");
     SetTextColor(hdc, RGB(160, 172, 190));
-    DrawTextA(hdc, "actions", -1, &rc_unit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-    RECT rc_sub_hist = { 30, 312, w - 30, 332 };
+    DrawTextA(hdc, "actions", -1, &clay.rc_unit_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
     SetTextColor(hdc, RGB(130, 140, 155));
-    DrawTextA(hdc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+    DrawTextA(hdc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &clay.rc_desc_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
-    /* Card 3: WORKSPACE & ENVIRONMENT (h = 142) */
-    draw_settings_card_box(hdc, 18, 350, w - 36, 142, "WORKSPACE & ENVIRONMENT");
-    RECT rc_lbl_theme = { 30, 384, 80, 408 };
+    /* Card 3: WORKSPACE & ENVIRONMENT (Clay Layout) */
+    draw_settings_card_box(hdc, clay.rc_card_workspace.left, clay.rc_card_workspace.top,
+                           clay.rc_card_workspace.right - clay.rc_card_workspace.left,
+                           clay.rc_card_workspace.bottom - clay.rc_card_workspace.top,
+                           "WORKSPACE & ENVIRONMENT");
     SetTextColor(hdc, RGB(220, 228, 242));
-    DrawTextA(hdc, "Theme:", -1, &rc_lbl_theme, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-    RECT rc_combo_th = { 84, 384, 230, 408 };
-    draw_settings_combobox(hdc, rc_combo_th, "Dark");
-
-    RECT rc_lbl_auto = { 244, 384, 330, 408 };
-    DrawTextA(hdc, "Auto-Update:", -1, &rc_lbl_auto, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-    RECT rc_combo_upd = { 332, 384, 498, 408 };
-    draw_settings_combobox(hdc, rc_combo_upd, "Always Ask (Default)");
-
-    draw_settings_custom_chk(hdc, 30, 414, "Show Canvas Coordinate Grid by Default", true);
-    draw_settings_custom_chk(hdc, 30, 436, "Use Assets from Linked Zuma Folder", true);
-
-    RECT rc_lbl_zuma = { 30, 458, 116, 482 };
+    DrawTextA(hdc, "Theme:", -1, &clay.rc_lbl_theme, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    draw_settings_combobox(hdc, clay.rc_combo_theme, "Dark");
+    DrawTextA(hdc, "Auto-Update:", -1, &clay.rc_lbl_auto_update, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    draw_settings_combobox(hdc, clay.rc_combo_auto_update, "Always Ask (Default)");
+    draw_settings_custom_chk_rect(hdc, clay.rc_chk_show_grid, "Show Canvas Coordinate Grid by Default", true, false);
+    draw_settings_custom_chk_rect(hdc, clay.rc_chk_use_zuma_assets, "Use Assets from Linked Zuma Folder", true, false);
     SetTextColor(hdc, RGB(220, 228, 242));
-    DrawTextA(hdc, "Zuma Folder:", -1, &rc_lbl_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-    RECT rc_txt_zuma = { 120, 458, 410, 482 };
+    DrawTextA(hdc, "Zuma Folder:", -1, &clay.rc_lbl_zuma_dir, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
     SetTextColor(hdc, RGB(74, 222, 128));
     SelectObject(hdc, s_font_mono_regular);
-    DrawTextA(hdc, "C:\\Games\\Zuma Deluxe", -1, &rc_txt_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
+    DrawTextA(hdc, "C:\\Games\\Zuma Deluxe", -1, &clay.rc_txt_zuma_dir, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
+    draw_button(hdc, clay.rc_btn_change_zuma, "Change...", false, false);
 
-    RECT rc_btn_zuma = { 418, 458, 498, 482 };
-    draw_button(hdc, rc_btn_zuma, "Change...", false, false);
-
-    /* Card 4: NOTIFICATIONS & SAFEGUARDS (h = 104) */
-    draw_settings_card_box(hdc, 18, 502, w - 36, 104, "NOTIFICATIONS & SAFEGUARDS");
-    RECT rc_lbl_warn = { 30, 534, 130, 558 };
+    /* Card 4: NOTIFICATIONS & SAFEGUARDS (Clay Layout: 100% Symmetrical 10px:10px:10px) */
+    draw_settings_card_box(hdc, clay.rc_card_safeguards.left, clay.rc_card_safeguards.top,
+                           clay.rc_card_safeguards.right - clay.rc_card_safeguards.left,
+                           clay.rc_card_safeguards.bottom - clay.rc_card_safeguards.top,
+                           "NOTIFICATIONS & SAFEGUARDS");
     SetTextColor(hdc, RGB(240, 243, 246));
     SelectObject(hdc, s_font_primary_regular);
-    DrawTextA(hdc, "Safeguard Rule:", -1, &rc_lbl_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+    DrawTextA(hdc, "Safeguard Rule:", -1, &clay.rc_safeguard_label, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+    draw_settings_combobox(hdc, clay.rc_safeguard_combo, "4. Multi-Track Curve Warning (4+ Paths)  [Muted: Permanent]");
+    draw_settings_custom_chk_rect(hdc, clay.rc_safeguard_chk_session, "Mute this session", true, true);
+    draw_settings_custom_chk_rect(hdc, clay.rc_safeguard_chk_perm, "Mute permanently", true, false);
+    draw_button(hdc, clay.rc_safeguard_btn_reset_all, "Reset All (3)", false, false);
 
-    RECT rc_combo_safe = { 132, 532, w - 30, 556 };
-    draw_settings_combobox(hdc, rc_combo_safe, "4. Multi-Track Curve Warning (4+ Paths)  [Muted: Permanent]");
-
-    draw_settings_custom_chk_ex(hdc, 30, 568, "Mute this session", true, true);
-    draw_settings_custom_chk_ex(hdc, 215, 568, "Mute permanently", true, false);
-
-    RECT rc_btn_all = { 386, 566, 498, 590 };
-    draw_button(hdc, rc_btn_all, "Reset All (3)", false, false);
-
-    /* Bottom Action Buttons */
-    int btn_y = 618;
-    RECT rc_btn_reset = { 18, btn_y, 132, btn_y + 28 };
-    RECT rc_btn_canc = { 302, btn_y, 392, btn_y + 28 };
-    RECT rc_btn_save = { 400, btn_y, 510, btn_y + 28 };
-    draw_button(hdc, rc_btn_reset, "Reset Defaults", false, false);
-    draw_button(hdc, rc_btn_canc, "Cancel", false, false);
-    draw_button(hdc, rc_btn_save, "Save & Apply", true, false);
+    /* Bottom Action Buttons (Clay Layout) */
+    draw_button(hdc, clay.rc_btn_reset_defaults, "Reset Defaults", false, false);
+    draw_button(hdc, clay.rc_btn_cancel, "Cancel", false, false);
+    draw_button(hdc, clay.rc_btn_save, "Save & Apply", true, false);
 
     draw_window_border(hdc, w, h);
 

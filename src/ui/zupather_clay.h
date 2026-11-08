@@ -67,24 +67,58 @@ bool zupather_clay_layout_modal(
 
 /* Declarative Settings / Preferences Dialog Layout via Clay */
 typedef struct {
-    RECT rc_header;
+    /* Header */
+    RECT rc_header_title;
+    RECT rc_header_sub;
+
+    /* Card 1: Performance & GPU Acceleration */
     RECT rc_card_perf;
+    RECT rc_chk_direct_blit;
+    RECT rc_desc_direct_blit;
+    RECT rc_chk_hud_cache;
+    RECT rc_desc_hud_cache;
+    RECT rc_chk_smooth_scroll;
+    RECT rc_desc_smooth_scroll;
+
+    /* Card 2: Action History */
     RECT rc_card_history;
+    RECT rc_lbl_undo_limit;
+    RECT rc_edit_undo_limit;
+    RECT rc_unit_undo_limit;
+    RECT rc_desc_undo_limit;
+
+    /* Card 3: Workspace & Environment */
     RECT rc_card_workspace;
+    RECT rc_lbl_theme;
+    RECT rc_combo_theme;
+    RECT rc_lbl_auto_update;
+    RECT rc_combo_auto_update;
+    RECT rc_chk_show_grid;
+    RECT rc_chk_use_zuma_assets;
+    RECT rc_lbl_zuma_dir;
+    RECT rc_txt_zuma_dir;
+    RECT rc_btn_change_zuma;
+
+    /* Card 4: Notifications & Safeguards */
     RECT rc_card_safeguards;
+    RECT rc_safeguard_label;
     RECT rc_safeguard_combo;
     RECT rc_safeguard_chk_session;
     RECT rc_safeguard_chk_perm;
     RECT rc_safeguard_btn_reset_all;
+
+    /* Bottom Action Buttons */
     RECT rc_btn_reset_defaults;
     RECT rc_btn_cancel;
     RECT rc_btn_save;
+
     int  dialog_width;
     int  dialog_height;
 } ZupatherClaySettingsLayout;
 
 bool zupather_clay_layout_settings(
     int width,
+    int top_offset,
     ZupatherClaySettingsLayout *out_layout
 );
 
