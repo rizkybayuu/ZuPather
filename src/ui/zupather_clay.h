@@ -65,6 +65,45 @@ bool zupather_clay_layout_modal(
     ZupatherClayModalLayout *out_layout
 );
 
+/* Declarative Settings / Preferences Dialog Layout via Clay */
+typedef struct {
+    RECT rc_header;
+    RECT rc_card_perf;
+    RECT rc_card_history;
+    RECT rc_card_workspace;
+    RECT rc_card_safeguards;
+    RECT rc_safeguard_combo;
+    RECT rc_safeguard_chk_session;
+    RECT rc_safeguard_chk_perm;
+    RECT rc_safeguard_btn_reset_all;
+    RECT rc_btn_reset_defaults;
+    RECT rc_btn_cancel;
+    RECT rc_btn_save;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClaySettingsLayout;
+
+bool zupather_clay_layout_settings(
+    int width,
+    ZupatherClaySettingsLayout *out_layout
+);
+
+/* Declarative Update Status Dialog Layout via Clay */
+typedef struct {
+    RECT rc_badge;
+    RECT rc_title;
+    RECT rc_msg;
+    RECT rc_pbar;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayUpdateStatusLayout;
+
+bool zupather_clay_layout_update_status(
+    int width,
+    bool has_progress,
+    ZupatherClayUpdateStatusLayout *out_layout
+);
+
 /* GDI Rendering Backend */
 void zupather_clay_render_gdi(HDC hdc, Clay_RenderCommandArray commands);
 

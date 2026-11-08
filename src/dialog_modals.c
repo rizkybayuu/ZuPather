@@ -12097,7 +12097,9 @@ typedef struct {
     HWND hwnd_chk_show_grid;
     HWND hwnd_chk_use_zuma_assets;
     HWND hwnd_btn_change_zuma;
-    HWND hwnd_btn_reset_session_warn;
+    HWND hwnd_combo_safeguard;
+    HWND hwnd_chk_mute_session;
+    HWND hwnd_chk_mute_perm;
     HWND hwnd_btn_reset_all_warn;
     HWND hwnd_btn_save;
     HWND hwnd_btn_cancel;
@@ -12111,8 +12113,39 @@ typedef struct {
     AutoUpdateMode auto_update_mode_val;
     bool show_grid;
     bool use_zuma_assets;
+
+    bool warn_session[7];
+    bool warn_perm[7];
+    int  cur_safeguard_idx;
+
     bool is_done;
 } SettingsModalData;
+
+static const char *s_safeguard_names[7] = {
+    "1. Teleport Jump (+1.00 Hazard)",
+    "2. Clump Trap Reverse (-1.00 Hazard)",
+    "3. Loose Clump Spacing (> 40.7 px)",
+    "4. Multi-Track Curve Warning (4+ Paths)",
+    "5. Engine Path Capacity (10+ Paths)",
+    "6. WebP High-Quality Background",
+    "7. Extreme Curve Geometry Warning"
+};
+
+static void settings_format_safeguard_item(char *buf, size_t sz, int idx, bool is_sess, bool is_perm) {
+    const char *status = "Active";
+    if (is_perm) status = "Muted: Permanent";
+    else if (is_sess) status = "Muted: Session";
+    snprintf(buf, sz, "%s  [%s]", s_safeguard_names[idx], status);
+}
+
+static int settings_count_muted_safeguards(const SettingsModalData *data) {
+    if (!data) return 0;
+    int cnt = 0;
+    for (int i = 0; i < 7; ++i) {
+        if (data->warn_session[i] || data->warn_perm[i]) cnt++;
+    }
+    return cnt;
+}
 
 static void draw_settings_card(HDC hdc, int x, int y, int w, int h, const char *title, const ThemeColors *th, bool is_dark) {
     COLORREF card_bg = is_dark ? RGB(28, 32, 40) : RGB(255, 255, 255);
@@ -12150,12 +12183,15 @@ static void draw_settings_themed_checkbox(HWND hwnd, HDC hdc, bool is_checked) {
     GetClientRect(hwnd, &rc);
     const ThemeColors *th = get_theme();
     bool is_dark = (g_current_theme == THEME_DARK);
+    bool is_enabled = IsWindowEnabled(hwnd);
 
     COLORREF bg_col = is_dark ? RGB(28, 32, 40) : RGB(255, 255, 255);
     COLORREF box_bg = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
-    COLORREF box_bd = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
-    COLORREF text_col = th->text_primary;
-    COLORREF check_col = is_dark ? RGB(97, 175, 239) : RGB(24, 90, 175);
+    COLORREF box_bd = is_enabled ? (is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194))
+                                 : (is_dark ? RGB(45, 50, 60) : RGB(205, 210, 220));
+    COLORREF text_col = is_enabled ? th->text_primary : th->text_dim;
+    COLORREF check_col = is_enabled ? (is_dark ? RGB(97, 175, 239) : RGB(24, 90, 175))
+                                    : (is_dark ? RGB(55, 95, 130) : RGB(140, 170, 205));
 
     HBRUSH bg_br = CreateSolidBrush(bg_col);
     FillRect(hdc, &rc, bg_br);
@@ -12194,7 +12230,7 @@ static void draw_settings_themed_checkbox(HWND hwnd, HDC hdc, bool is_checked) {
     SetTextColor(hdc, text_col);
     HFONT font = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     HFONT old_font = (HFONT)SelectObject(hdc, font);
-    DrawTextA(hdc, text, -1, &rc_text, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    DrawTextA(hdc, text, -1, &rc_text, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
     SelectObject(hdc, old_font);
 }
 
@@ -12316,6 +12352,49 @@ static LRESULT CALLBACK SettingsThemedComboSubclassProc(HWND hwnd, UINT msg, WPA
     return CallWindowProcA(orig_proc, hwnd, msg, wParam, lParam);
 }
 
+static void settings_refresh_safeguards_ui(HWND hwnd, SettingsModalData *data) {
+    if (!data || !data->hwnd_combo_safeguard) return;
+    int cur_sel = data->cur_safeguard_idx;
+    if (cur_sel < 0) cur_sel = 0;
+    if (cur_sel > 6) cur_sel = 6;
+
+    SendMessage(data->hwnd_combo_safeguard, CB_RESETCONTENT, 0, 0);
+    for (int i = 0; i < 7; ++i) {
+        char item_str[96];
+        settings_format_safeguard_item(item_str, sizeof(item_str), i, data->warn_session[i], data->warn_perm[i]);
+        SendMessageA(data->hwnd_combo_safeguard, CB_ADDSTRING, 0, (LPARAM)item_str);
+    }
+    SendMessage(data->hwnd_combo_safeguard, CB_SETCURSEL, cur_sel, 0);
+
+    bool is_perm = data->warn_perm[cur_sel];
+    bool is_sess = data->warn_session[cur_sel] || is_perm;
+    data->warn_session[cur_sel] = is_sess;
+
+    if (data->hwnd_chk_mute_perm) {
+        SetWindowLongPtrA(data->hwnd_chk_mute_perm, GWLP_USERDATA, (LONG_PTR)&data->warn_perm[cur_sel]);
+        SendMessage(data->hwnd_chk_mute_perm, BM_SETCHECK, is_perm ? BST_CHECKED : BST_UNCHECKED, 0);
+        InvalidateRect(data->hwnd_chk_mute_perm, NULL, TRUE);
+    }
+    if (data->hwnd_chk_mute_session) {
+        SetWindowLongPtrA(data->hwnd_chk_mute_session, GWLP_USERDATA, (LONG_PTR)&data->warn_session[cur_sel]);
+        SendMessage(data->hwnd_chk_mute_session, BM_SETCHECK, is_sess ? BST_CHECKED : BST_UNCHECKED, 0);
+        EnableWindow(data->hwnd_chk_mute_session, !is_perm);
+        InvalidateRect(data->hwnd_chk_mute_session, NULL, TRUE);
+    }
+
+    if (data->hwnd_btn_reset_all_warn) {
+        int muted_cnt = settings_count_muted_safeguards(data);
+        char btn_text[48];
+        if (muted_cnt > 0) {
+            snprintf(btn_text, sizeof(btn_text), "Reset All (%d)", muted_cnt);
+        } else {
+            snprintf(btn_text, sizeof(btn_text), "Reset All");
+        }
+        SetWindowTextA(data->hwnd_btn_reset_all_warn, btn_text);
+        InvalidateRect(data->hwnd_btn_reset_all_warn, NULL, TRUE);
+    }
+}
+
 static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     const ThemeColors *th = get_theme();
     SettingsModalData *data = (SettingsModalData*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
@@ -12407,28 +12486,43 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 418, 434, 80, 24, hwnd, (HMENU)ID_SETTINGS_BTN_CHANGE_ZUMA, hinst, NULL
             );
 
-            /* Section 4: Dismissed Warnings Reset Buttons (inside Card 4: x=18..510, y=478..556) */
-            data->hwnd_btn_reset_session_warn = CreateWindowA(
-                "BUTTON", "Reset Session", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                286, 506, 106, 24, hwnd, (HMENU)ID_SETTINGS_BTN_RESET_SESSION_WARN, hinst, NULL
+            /* Section 4: Safeguard Warnings Selector Matrix (inside Card 4: x=18..510, y=478..582, h=104) */
+            data->hwnd_combo_safeguard = CreateWindowA(
+                "COMBOBOX", "",
+                WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
+                132, 510, 366, 160, hwnd, (HMENU)ID_SETTINGS_COMBO_SAFEGUARD_RULE, hinst, NULL
             );
+            SendMessage(data->hwnd_combo_safeguard, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
+            SetWindowLongPtrA(data->hwnd_combo_safeguard, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
+            SendMessage(data->hwnd_combo_safeguard, CB_SETDROPPEDWIDTH, 380, 0);
+
+            MAKE_CHK(ID_SETTINGS_CHK_MUTE_SESSION, "Mute this session",
+                     30, 544, 175, 20, &data->warn_session[data->cur_safeguard_idx]);
+            data->hwnd_chk_mute_session = GetDlgItem(hwnd, ID_SETTINGS_CHK_MUTE_SESSION);
+
+            MAKE_CHK(ID_SETTINGS_CHK_MUTE_PERM, "Mute permanently",
+                     215, 544, 160, 20, &data->warn_perm[data->cur_safeguard_idx]);
+            data->hwnd_chk_mute_perm = GetDlgItem(hwnd, ID_SETTINGS_CHK_MUTE_PERM);
+
             data->hwnd_btn_reset_all_warn = CreateWindowA(
                 "BUTTON", "Reset All", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                400, 506, 98, 24, hwnd, (HMENU)ID_SETTINGS_BTN_RESET_ALL_WARN, hinst, NULL
+                386, 542, 112, 24, hwnd, (HMENU)ID_SETTINGS_BTN_RESET_ALL_WARN, hinst, NULL
             );
 
-            /* Bottom Action Buttons (x=18..510, y=566, h=28) */
+            settings_refresh_safeguards_ui(hwnd, data);
+
+            /* Bottom Action Buttons (x=18..510, y=594, h=28) */
             data->hwnd_btn_reset = CreateWindowA(
                 "BUTTON", "Reset Defaults", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                18, 566, 114, 28, hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
+                18, 594, 114, 28, hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
             );
             data->hwnd_btn_cancel = CreateWindowA(
                 "BUTTON", "Cancel", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                302, 566, 90, 28, hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
+                302, 594, 90, 28, hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
             );
             data->hwnd_btn_save = CreateWindowA(
                 "BUTTON", "Save & Apply", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                400, 566, 110, 28, hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
+                400, 594, 110, 28, hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
             );
 
             #undef MAKE_CHK
@@ -12437,7 +12531,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_MEASUREITEM: {
             LPMEASUREITEMSTRUCT mis = (LPMEASUREITEMSTRUCT)lParam;
-            if (mis->CtlType == ODT_COMBOBOX && (mis->CtlID == ID_SETTINGS_COMBO_THEME || mis->CtlID == ID_SETTINGS_COMBO_AUTO_UPDATE)) {
+            if (mis->CtlType == ODT_COMBOBOX && (mis->CtlID == ID_SETTINGS_COMBO_THEME || mis->CtlID == ID_SETTINGS_COMBO_AUTO_UPDATE || mis->CtlID == ID_SETTINGS_COMBO_SAFEGUARD_RULE)) {
                 mis->itemHeight = 18;
                 return TRUE;
             }
@@ -12498,12 +12592,12 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             draw_settings_card(mem_dc, 18, 54, rc.right - 36, 162, "PERFORMANCE & GPU ACCELERATION", th, is_dark);
             SelectObject(mem_dc, g_font_primary_regular);
             SetTextColor(mem_dc, th->text_dim);
-            RECT rc_d1 = { 51, 110, rc.right - 30, 126 };
-            DrawTextA(mem_dc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &rc_d1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-            RECT rc_d2 = { 51, 150, rc.right - 30, 166 };
-            DrawTextA(mem_dc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &rc_d2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-            RECT rc_d3 = { 51, 190, rc.right - 30, 206 };
-            DrawTextA(mem_dc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            RECT rc_d1 = { 51, 110, rc.right - 30, 130 };
+            DrawTextA(mem_dc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &rc_d1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+            RECT rc_d2 = { 51, 150, rc.right - 30, 170 };
+            DrawTextA(mem_dc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &rc_d2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+            RECT rc_d3 = { 51, 190, rc.right - 30, 210 };
+            DrawTextA(mem_dc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
             /* 4. Card 2: ACTION HISTORY (x=18..510, y: 226 to 316 -> h = 90, padding L/R=12px, bottom=10px) */
             draw_settings_card(mem_dc, 18, 226, rc.right - 36, 90, "ACTION HISTORY", th, is_dark);
@@ -12529,9 +12623,9 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             SetTextColor(mem_dc, th->text_secondary);
             DrawTextA(mem_dc, "actions", -1, &rc_unit_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            RECT rc_sub_hist = { 30, 288, rc.right - 30, 304 };
+            RECT rc_sub_hist = { 30, 288, rc.right - 30, 308 };
             SetTextColor(mem_dc, th->text_dim);
-            DrawTextA(mem_dc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
             /* 5. Card 3: WORKSPACE & ENVIRONMENT (x=18..510, y: 326 to 468 -> h = 142, padding L/R=12px) */
             draw_settings_card(mem_dc, 18, 326, rc.right - 36, 142, "WORKSPACE & ENVIRONMENT", th, is_dark);
@@ -12559,16 +12653,12 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             RECT rc_txt_zuma = { 120, 434, 410, 458 };
             DrawTextA(mem_dc, zuma_disp, -1, &rc_txt_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
 
-            /* 6. Card 4: NOTIFICATIONS & SAFEGUARDS (x=18..510, y: 478 to 556 -> h = 78, padding L/R=12px) */
-            draw_settings_card(mem_dc, 18, 478, rc.right - 36, 78, "NOTIFICATIONS & SAFEGUARDS", th, is_dark);
-            RECT rc_lbl_warn = { 30, 508, 280, 532 };
+            /* 6. Card 4: NOTIFICATIONS & SAFEGUARDS (x=18..510, y: 478 to 582 -> h = 104, padding L/R=12px) */
+            draw_settings_card(mem_dc, 18, 478, rc.right - 36, 104, "NOTIFICATIONS & SAFEGUARDS", th, is_dark);
+            RECT rc_lbl_warn = { 30, 510, 126, 534 };
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_regular);
-            DrawTextA(mem_dc, "Dismissed Warning Prompts:", -1, &rc_lbl_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-            RECT rc_sub_warn = { 30, 534, rc.right - 30, 550 };
-            SetTextColor(mem_dc, th->text_dim);
-            DrawTextA(mem_dc, "Restore dialog confirmations and hazard safeguards previously suppressed.", -1, &rc_sub_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Safeguard Rule:", -1, &rc_lbl_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, old_bm);
@@ -12581,7 +12671,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_DRAWITEM: {
             LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
-            if (dis->CtlType == ODT_COMBOBOX && (dis->CtlID == ID_SETTINGS_COMBO_THEME || dis->CtlID == ID_SETTINGS_COMBO_AUTO_UPDATE)) {
+            if (dis->CtlType == ODT_COMBOBOX && (dis->CtlID == ID_SETTINGS_COMBO_THEME || dis->CtlID == ID_SETTINGS_COMBO_AUTO_UPDATE || dis->CtlID == ID_SETTINGS_COMBO_SAFEGUARD_RULE)) {
                 if (dis->itemID == (UINT)-1) return TRUE;
                 bool is_dark = (g_current_theme == THEME_DARK);
                 bool is_sel = (dis->itemState & ODS_SELECTED) != 0;
@@ -12670,7 +12760,51 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 return 0;
             }
 #endif
-            if (cmd == ID_SETTINGS_CHK_USE_ZUMA_ASSETS) {
+            if (cmd == ID_SETTINGS_COMBO_SAFEGUARD_RULE) {
+                if (HIWORD(wParam) == CBN_SELCHANGE && data) {
+                    int sel = (int)SendMessage(data->hwnd_combo_safeguard, CB_GETCURSEL, 0, 0);
+                    if (sel >= 0 && sel < 7) {
+                        data->cur_safeguard_idx = sel;
+                        bool is_perm = data->warn_perm[sel];
+                        bool is_sess = data->warn_session[sel] || is_perm;
+                        data->warn_session[sel] = is_sess;
+
+                        SetWindowLongPtrA(data->hwnd_chk_mute_session, GWLP_USERDATA, (LONG_PTR)&data->warn_session[sel]);
+                        SendMessage(data->hwnd_chk_mute_session, BM_SETCHECK, is_sess ? BST_CHECKED : BST_UNCHECKED, 0);
+                        EnableWindow(data->hwnd_chk_mute_session, !is_perm);
+                        InvalidateRect(data->hwnd_chk_mute_session, NULL, TRUE);
+
+                        SetWindowLongPtrA(data->hwnd_chk_mute_perm, GWLP_USERDATA, (LONG_PTR)&data->warn_perm[sel]);
+                        SendMessage(data->hwnd_chk_mute_perm, BM_SETCHECK, is_perm ? BST_CHECKED : BST_UNCHECKED, 0);
+                        InvalidateRect(data->hwnd_chk_mute_perm, NULL, TRUE);
+                    }
+                }
+            } else if (cmd == ID_SETTINGS_CHK_MUTE_SESSION) {
+                if (data) {
+                    int idx = data->cur_safeguard_idx;
+                    if (idx >= 0 && idx < 7 && !data->warn_perm[idx]) {
+                        settings_refresh_safeguards_ui(hwnd, data);
+                    }
+                }
+            } else if (cmd == ID_SETTINGS_CHK_MUTE_PERM) {
+                if (data) {
+                    int idx = data->cur_safeguard_idx;
+                    if (idx >= 0 && idx < 7) {
+                        if (data->warn_perm[idx]) {
+                            data->warn_session[idx] = true;
+                        }
+                        settings_refresh_safeguards_ui(hwnd, data);
+                    }
+                }
+            } else if (cmd == ID_SETTINGS_BTN_RESET_ALL_WARN) {
+                if (data) {
+                    for (int i = 0; i < 7; ++i) {
+                        data->warn_session[i] = false;
+                        data->warn_perm[i] = false;
+                    }
+                    settings_refresh_safeguards_ui(hwnd, data);
+                }
+            } else if (cmd == ID_SETTINGS_CHK_USE_ZUMA_ASSETS) {
                 if (data) {
                     g_use_zuma_assets = data->use_zuma_assets;
                     if (g_use_zuma_assets) {
@@ -12693,14 +12827,6 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     UpdateWindow(g_hwnd_main);
                 }
                 InvalidateRect(hwnd, NULL, TRUE);
-            } else if (cmd == ID_SETTINGS_BTN_RESET_SESSION_WARN) {
-                reset_session_warnings();
-                show_themed_notice_dialog(hwnd, "Warnings Reset - ZuPather", "Session Warnings Restored",
-                                         "All suppressed warning dialogs have been reset for this session.", 480, 220);
-            } else if (cmd == ID_SETTINGS_BTN_RESET_ALL_WARN) {
-                reset_all_warnings();
-                show_themed_notice_dialog(hwnd, "Warnings Reset - ZuPather", "All Warnings Restored",
-                                         "All session and permanent warning prompt dismissals have been cleared.", 500, 230);
             } else if (cmd == ID_SETTINGS_BTN_RESET) {
                 if (data) {
                     data->chk_direct_blit = true;
@@ -12719,6 +12845,13 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                         InvalidateRect(data->hwnd_combo_auto_update, NULL, TRUE);
                     }
                     if (data->hwnd_edit_undo_limit) SetWindowTextA(data->hwnd_edit_undo_limit, "64");
+
+                    for (int i = 0; i < 7; ++i) {
+                        data->warn_session[i] = false;
+                        data->warn_perm[i] = false;
+                    }
+                    settings_refresh_safeguards_ui(hwnd, data);
+
                     InvalidateRect(hwnd, NULL, TRUE);
                 }
             } else if (cmd == ID_SETTINGS_BTN_CANCEL) {
@@ -12763,6 +12896,22 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     int sel_upd = (int)SendMessage(data->hwnd_combo_auto_update, CB_GETCURSEL, 0, 0);
                     if (sel_upd < 0 || sel_upd > 2) sel_upd = (int)AUTO_UPDATE_ASK;
                     g_auto_update_mode = (AutoUpdateMode)sel_upd;
+
+                    g_suppress_warn_teleport_session      = data->warn_session[0];
+                    g_suppress_warn_teleport_perm         = data->warn_perm[0];
+                    g_suppress_warn_clump_trap_session    = data->warn_session[1];
+                    g_suppress_warn_clump_trap_perm       = data->warn_perm[1];
+                    g_suppress_warn_clump_loose_session   = data->warn_session[2];
+                    g_suppress_warn_clump_loose_perm      = data->warn_perm[2];
+                    g_suppress_warn_extra_paths_session   = data->warn_session[3];
+                    g_suppress_warn_extra_paths_perm      = data->warn_perm[3];
+                    g_suppress_warn_path_limit_session    = data->warn_session[4];
+                    g_suppress_warn_path_limit_perm       = data->warn_perm[4];
+                    g_suppress_warn_webp_session          = data->warn_session[5];
+                    g_suppress_warn_webp_perm             = data->warn_perm[5];
+                    g_suppress_warn_extreme_curve_session = data->warn_session[6];
+                    g_suppress_warn_extreme_curve_perm    = data->warn_perm[6];
+
                     invalidate_hud_cache();
                     save_zuma_config();
 
@@ -12803,7 +12952,7 @@ void show_settings_dialog(HWND parent_hwnd) {
         s_settings_class_registered = true;
     }
 
-    RECT rc_dlg = { 0, 0, 528, 604 };
+    RECT rc_dlg = { 0, 0, 528, 636 };
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
     int dlg_w = rc_dlg.right - rc_dlg.left;
     int dlg_h = rc_dlg.bottom - rc_dlg.top;
@@ -12828,6 +12977,26 @@ void show_settings_dialog(HWND parent_hwnd) {
     data.auto_update_mode_val = g_auto_update_mode;
     data.show_grid = g_show_grid;
     data.use_zuma_assets = g_use_zuma_assets;
+
+    data.warn_session[0] = g_suppress_warn_teleport_session;
+    data.warn_perm[0]    = g_suppress_warn_teleport_perm;
+    data.warn_session[1] = g_suppress_warn_clump_trap_session;
+    data.warn_perm[1]    = g_suppress_warn_clump_trap_perm;
+    data.warn_session[2] = g_suppress_warn_clump_loose_session;
+    data.warn_perm[2]    = g_suppress_warn_clump_loose_perm;
+    data.warn_session[3] = g_suppress_warn_extra_paths_session;
+    data.warn_perm[3]    = g_suppress_warn_extra_paths_perm;
+    data.warn_session[4] = g_suppress_warn_path_limit_session;
+    data.warn_perm[4]    = g_suppress_warn_path_limit_perm;
+    data.warn_session[5] = g_suppress_warn_webp_session;
+    data.warn_perm[5]    = g_suppress_warn_webp_perm;
+    data.warn_session[6] = g_suppress_warn_extreme_curve_session;
+    data.warn_perm[6]    = g_suppress_warn_extreme_curve_perm;
+
+    for (int i = 0; i < 7; ++i) {
+        if (data.warn_perm[i]) data.warn_session[i] = true;
+    }
+    data.cur_safeguard_idx = 3; /* Multi-Track Curve Warning (4+ Paths) */
     data.is_done = false;
 
     HWND prev_modal = g_active_modal_dlg;
@@ -13307,9 +13476,9 @@ static LRESULT CALLBACK UpdateStatusModalProc(HWND hwnd, UINT msg, WPARAM wParam
             /* Draw Progress bar if progress >= 0 */
             if (g_update_status_progress >= 0) {
                 int bar_x = 58;
-                int bar_y = 62;
+                int bar_y = 60;
                 int bar_w = rc.right - 20 - bar_x;
-                int bar_h = 16;
+                int bar_h = 18;
                 RECT rc_bar_bg = {bar_x, bar_y, bar_x + bar_w, bar_y + bar_h};
                 HBRUSH bar_bg_br = CreateSolidBrush((g_current_theme == THEME_DARK) ? RGB(35, 42, 54) : RGB(226, 232, 240));
                 FillRect(mem_dc, &rc_bar_bg, bar_bg_br);
@@ -13334,8 +13503,11 @@ static LRESULT CALLBACK UpdateStatusModalProc(HWND hwnd, UINT msg, WPARAM wParam
                 char pct_str[32];
                 snprintf(pct_str, sizeof(pct_str), "%d%%", g_update_status_progress);
                 SetTextColor(mem_dc, RGB(255, 255, 255));
-                SelectObject(mem_dc, g_font_primary_bold ? g_font_primary_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
-                DrawTextA(mem_dc, pct_str, -1, &rc_bar_bg, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+                HFONT pfont = CreateFontA(-11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI");
+                HFONT old_pf = (HFONT)SelectObject(mem_dc, pfont ? pfont : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+                DrawTextA(mem_dc, pct_str, -1, &rc_bar_bg, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+                SelectObject(mem_dc, old_pf);
+                if (pfont) DeleteObject(pfont);
             }
 
             SelectObject(mem_dc, old_f);
@@ -13419,7 +13591,7 @@ static void update_status_modal_set_text(const char *msg) {
 static void update_status_modal_set_progress(int progress) {
     g_update_status_progress = progress;
     if (g_hwnd_update_status && IsWindow(g_hwnd_update_status)) {
-        int target_h = (progress >= 0) ? 96 : 76;
+        int target_h = (progress >= 0) ? 98 : 76;
         SetWindowPos(g_hwnd_update_status, NULL, 0, 0, 420, target_h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         PostMessageA(g_hwnd_update_status, WM_APP_UPDATE_STATUS_TEXT, 0, 0);
     }
@@ -13533,8 +13705,8 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
             char prog_msg[128];
             if (has_content_len) {
                 int pct = (int)((double)total_downloaded * 100.0 / (double)content_len);
-                snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB / %lu KB (%d%%)...",
-                         total_downloaded / 1024, content_len / 1024, pct);
+                snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB / %lu KB...",
+                         total_downloaded / 1024, content_len / 1024);
                 update_status_modal_set_progress(pct);
             } else {
                 snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB...", total_downloaded / 1024);

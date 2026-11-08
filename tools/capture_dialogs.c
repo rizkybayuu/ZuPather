@@ -6,6 +6,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../src/ui/zupather_clay.h"
+
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 #include "../wasm/include/stb_image_write.h"
 
@@ -13,8 +15,16 @@
 static HFONT s_font_title_bold = NULL;
 static HFONT s_font_primary_bold = NULL;
 static HFONT s_font_primary_regular = NULL;
+static HFONT s_font_small_regular = NULL;
 static HFONT s_font_mono_regular = NULL;
 static HFONT s_font_mono_bold = NULL;
+
+/* Clay GDI backend font bindings */
+HFONT g_font_title_bold = NULL;
+HFONT g_font_primary_bold = NULL;
+HFONT g_font_primary_regular = NULL;
+HFONT g_font_mono_regular = NULL;
+HFONT g_font_mono_bold = NULL;
 
 static void init_fonts(void) {
     s_font_title_bold = CreateFontA(
@@ -32,6 +42,11 @@ static void init_fonts(void) {
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI"
     );
+    s_font_small_regular = CreateFontA(
+        -11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI"
+    );
     s_font_mono_regular = CreateFontA(
         -12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -42,6 +57,12 @@ static void init_fonts(void) {
         DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
         CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, "Consolas"
     );
+
+    g_font_title_bold = s_font_title_bold;
+    g_font_primary_bold = s_font_primary_bold;
+    g_font_primary_regular = s_font_primary_regular;
+    g_font_mono_regular = s_font_mono_regular;
+    g_font_mono_bold = s_font_mono_bold;
 }
 
 static HDC create_dib_dc(int width, int height, HBITMAP *out_bm, uint32_t **out_bits) {
@@ -85,16 +106,16 @@ static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
     stbi_write_png(path1, w, h, 4, rgba, w * 4);
     stbi_write_png(path2, w, h, 4, rgba, w * 4);
 
-    /* Also write _v042 version to bust any browser webview image caching */
+    /* Also write _v043 version to bust any browser webview image caching */
     char v_name[MAX_PATH];
     char path1_v[MAX_PATH];
     char path2_v[MAX_PATH];
     const char *dot = strrchr(filename, '.');
     if (dot) {
         int base_len = (int)(dot - filename);
-        snprintf(v_name, sizeof(v_name), "%.*s_v042%s", base_len, filename, dot);
+        snprintf(v_name, sizeof(v_name), "%.*s_v043%s", base_len, filename, dot);
     } else {
-        snprintf(v_name, sizeof(v_name), "%s_v042", filename);
+        snprintf(v_name, sizeof(v_name), "%s_v043", filename);
     }
     snprintf(path1_v, sizeof(path1_v), "C:\\Users\\Rizky Bayuu\\.gemini\\antigravity\\brain\\388ab8fd-0878-462a-a68f-59e826fc8485\\%s", v_name);
     snprintf(path2_v, sizeof(path2_v), "docs\\mockups\\%s", v_name);
@@ -397,7 +418,11 @@ static void render_update_status(
     int height
 ) {
     if (width <= 0) width = 420;
-    if (height <= 0) height = (progress >= 0) ? 96 : 76;
+    if (height <= 0) height = (progress >= 0) ? 98 : 76;
+
+    /* Compute declarative layout with Clay */
+    ZupatherClayUpdateStatusLayout clay_layout;
+    zupather_clay_layout_update_status(width, progress >= 0, &clay_layout);
 
     HBITMAP bm = NULL;
     uint32_t *bits = NULL;
@@ -443,7 +468,7 @@ static void render_update_status(
 
     /* Progress bar */
     if (progress >= 0) {
-        RECT rc_pbar = { 58, 62, width - 20, 78 };
+        RECT rc_pbar = { 58, 60, width - 20, 78 };
         HBRUSH pbg_br = CreateSolidBrush(RGB(15, 20, 28));
         FillRect(hdc, &rc_pbar, pbg_br);
         DeleteObject(pbg_br);
@@ -471,12 +496,12 @@ static void render_update_status(
             DeleteObject(h_pen);
         }
 
-        /* Percentage text */
+        /* Percentage text - regular small non-bold */
         char pct_str[32];
         snprintf(pct_str, sizeof(pct_str), "%d%%", progress);
         SetTextColor(hdc, RGB(255, 255, 255));
-        SelectObject(hdc, s_font_primary_bold);
-        DrawTextA(hdc, pct_str, -1, &rc_pbar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+        SelectObject(hdc, s_font_small_regular ? s_font_small_regular : s_font_primary_regular);
+        DrawTextA(hdc, pct_str, -1, &rc_pbar, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
     }
 
     SelectObject(hdc, old_f);
@@ -517,18 +542,23 @@ static void draw_settings_card_box(HDC hdc, int x, int y, int w, int h, const ch
     }
 }
 
-static void draw_settings_custom_chk(HDC hdc, int x, int y, const char *label, bool checked) {
+static void draw_settings_custom_chk_ex(HDC hdc, int x, int y, const char *label, bool checked, bool locked_dimmed) {
     int box_sz = 14;
     RECT rc_box = { x, y + 3, x + box_sz, y + 3 + box_sz };
 
-    HBRUSH br = CreateSolidBrush(RGB(24, 32, 47));
-    HPEN pen = CreatePen(PS_SOLID, 1, RGB(100, 120, 150));
+    COLORREF box_bg = locked_dimmed ? RGB(20, 24, 32) : RGB(24, 32, 47);
+    COLORREF box_bd = locked_dimmed ? RGB(60, 70, 85) : RGB(100, 120, 150);
+    COLORREF txt_col = locked_dimmed ? RGB(120, 130, 145) : RGB(220, 228, 242);
+    COLORREF chk_col = locked_dimmed ? RGB(45, 95, 140) : RGB(80, 170, 250);
+
+    HBRUSH br = CreateSolidBrush(box_bg);
+    HPEN pen = CreatePen(PS_SOLID, 1, box_bd);
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen);
     Rectangle(hdc, rc_box.left, rc_box.top, rc_box.right, rc_box.bottom);
 
     if (checked) {
-        HPEN chk_pen = CreatePen(PS_SOLID, 2, RGB(80, 170, 250));
+        HPEN chk_pen = CreatePen(PS_SOLID, 2, chk_col);
         SelectObject(hdc, chk_pen);
         MoveToEx(hdc, x + 3, y + 10, NULL);
         LineTo(hdc, x + 6, y + 14);
@@ -541,11 +571,15 @@ static void draw_settings_custom_chk(HDC hdc, int x, int y, const char *label, b
     DeleteObject(pen);
 
     SetBkMode(hdc, TRANSPARENT);
-    SetTextColor(hdc, RGB(220, 228, 242));
+    SetTextColor(hdc, txt_col);
     HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_regular);
     RECT rc_txt = { x + box_sz + 8, y, x + 460, y + 20 };
     DrawTextA(hdc, label, -1, &rc_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_NOCLIP);
     SelectObject(hdc, old_f);
+}
+
+static void draw_settings_custom_chk(HDC hdc, int x, int y, const char *label, bool checked) {
+    draw_settings_custom_chk_ex(hdc, x, y, label, checked, false);
 }
 
 static void draw_settings_combobox(HDC hdc, RECT rc, const char *text) {
@@ -610,7 +644,11 @@ static void draw_settings_sunken_edit(HDC hdc, RECT rc, const char *text) {
 /* ========================================================================= */
 static void render_settings_section(const char *filename) {
     int w = 528;
-    int h = 632;
+    int h = 660;
+
+    /* Declarative layout computed via Clay */
+    ZupatherClaySettingsLayout clay_layout;
+    zupather_clay_layout_settings(w, &clay_layout);
 
     HBITMAP bm = NULL;
     uint32_t *bits = NULL;
@@ -641,16 +679,16 @@ static void render_settings_section(const char *filename) {
     draw_settings_custom_chk(hdc, 30, 114, "Direct Blit (Bypass CPU AlphaBlend on opaque HUDs)", true);
     SelectObject(hdc, s_font_primary_regular);
     SetTextColor(hdc, RGB(130, 140, 155));
-    RECT rc_d1 = { 52, 134, w - 30, 150 };
-    DrawTextA(hdc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &rc_d1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    RECT rc_d1 = { 52, 134, w - 30, 154 };
+    DrawTextA(hdc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &rc_d1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
     draw_settings_custom_chk(hdc, 30, 154, "Offscreen HUD Surface Caching (60+ FPS Viewport)", true);
-    RECT rc_d2 = { 52, 174, w - 30, 190 };
-    DrawTextA(hdc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &rc_d2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    RECT rc_d2 = { 52, 174, w - 30, 194 };
+    DrawTextA(hdc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &rc_d2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
     draw_settings_custom_chk(hdc, 30, 194, "Smooth Mouse Wheel & Precision Event Coalescing", true);
-    RECT rc_d3 = { 52, 214, w - 30, 230 };
-    DrawTextA(hdc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    RECT rc_d3 = { 52, 214, w - 30, 234 };
+    DrawTextA(hdc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
     /* Card 2: ACTION HISTORY (h = 90) */
     draw_settings_card_box(hdc, 18, 250, w - 36, 90, "ACTION HISTORY");
@@ -665,9 +703,9 @@ static void render_settings_section(const char *filename) {
     SetTextColor(hdc, RGB(160, 172, 190));
     DrawTextA(hdc, "actions", -1, &rc_unit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-    RECT rc_sub_hist = { 30, 312, w - 30, 328 };
+    RECT rc_sub_hist = { 30, 312, w - 30, 332 };
     SetTextColor(hdc, RGB(130, 140, 155));
-    DrawTextA(hdc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    DrawTextA(hdc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
 
     /* Card 3: WORKSPACE & ENVIRONMENT (h = 142) */
     draw_settings_card_box(hdc, 18, 350, w - 36, 142, "WORKSPACE & ENVIRONMENT");
@@ -697,26 +735,24 @@ static void render_settings_section(const char *filename) {
     RECT rc_btn_zuma = { 418, 458, 498, 482 };
     draw_button(hdc, rc_btn_zuma, "Change...", false, false);
 
-    /* Card 4: NOTIFICATIONS & SAFEGUARDS (h = 78) */
-    draw_settings_card_box(hdc, 18, 502, w - 36, 78, "NOTIFICATIONS & SAFEGUARDS");
-    RECT rc_lbl_warn = { 30, 534, 280, 558 };
+    /* Card 4: NOTIFICATIONS & SAFEGUARDS (h = 104) */
+    draw_settings_card_box(hdc, 18, 502, w - 36, 104, "NOTIFICATIONS & SAFEGUARDS");
+    RECT rc_lbl_warn = { 30, 534, 130, 558 };
     SetTextColor(hdc, RGB(240, 243, 246));
-    SelectObject(hdc, s_font_primary_bold);
-    DrawTextA(hdc, "Dismissed Warning Prompts:", -1, &rc_lbl_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-    RECT rc_btn_sess = { 286, 532, 392, 558 };
-    draw_button(hdc, rc_btn_sess, "Reset Session", false, false);
-
-    RECT rc_btn_all = { 400, 532, 498, 558 };
-    draw_button(hdc, rc_btn_all, "Reset All", false, false);
-
-    RECT rc_sub_warn = { 30, 558, w - 30, 574 };
-    SetTextColor(hdc, RGB(130, 140, 155));
     SelectObject(hdc, s_font_primary_regular);
-    DrawTextA(hdc, "Restore dialog confirmations and hazard safeguards previously suppressed.", -1, &rc_sub_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    DrawTextA(hdc, "Safeguard Rule:", -1, &rc_lbl_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+
+    RECT rc_combo_safe = { 132, 532, w - 30, 556 };
+    draw_settings_combobox(hdc, rc_combo_safe, "4. Multi-Track Curve Warning (4+ Paths)  [Muted: Permanent]");
+
+    draw_settings_custom_chk_ex(hdc, 30, 568, "Mute this session", true, true);
+    draw_settings_custom_chk_ex(hdc, 215, 568, "Mute permanently", true, false);
+
+    RECT rc_btn_all = { 386, 566, 498, 590 };
+    draw_button(hdc, rc_btn_all, "Reset All (3)", false, false);
 
     /* Bottom Action Buttons */
-    int btn_y = 590;
+    int btn_y = 618;
     RECT rc_btn_reset = { 18, btn_y, 132, btn_y + 28 };
     RECT rc_btn_canc = { 302, btn_y, 392, btn_y + 28 };
     RECT rc_btn_save = { 400, btn_y, 510, btn_y + 28 };
@@ -734,11 +770,10 @@ static void render_settings_section(const char *filename) {
 }
 
 int main(void) {
-    printf("=======================================================\n");
-    printf("   ZuPather - Real GDI/Clay Dialog Capture Utility     \n");
-    printf("=======================================================\n\n");
-
+    setvbuf(stdout, NULL, _IONBF, 0);
+    printf("Starting capture_dialogs...\n");
     init_fonts();
+    printf("Fonts initialized.\n");
 
     /* 1. Teleport Clamp Warning */
     render_modal_warning(
@@ -853,8 +888,8 @@ int main(void) {
     render_update_status(
         "ui_dialog_autoupdate_downloading.png",
         "Updating ZuPather",
-        "Downloading update: 1,482 KB / 3,245 KB (45%) • 2.4 MB/s",
-        45, 420, 96
+        "Downloading update: 1,482 KB / 3,245 KB  |  2.4 MB/s",
+        45, 420, 98
     );
 
     /* 12. Auto-Update Verifying */

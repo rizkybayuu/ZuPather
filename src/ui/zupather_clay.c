@@ -4,8 +4,8 @@
 #include "../zupather_state.h"
 #include <stdio.h>
 
-/* Static 4 MB buffer for Clay Layout Arena - zero dynamic allocations */
-static uint8_t s_clay_arena_memory[4 * 1024 * 1024];
+/* Static 8 MB buffer for Clay Layout Arena - zero dynamic allocations */
+static uint8_t s_clay_arena_memory[8 * 1024 * 1024];
 static bool s_clay_initialized = false;
 static HDC s_measure_dc = NULL;
 
@@ -487,6 +487,263 @@ bool zupather_clay_layout_modal(
             out_layout->rc_btn_cancel = (RECT){ btn_x, btn_y, btn_x + btn_w, btn_y + btn_h };
         }
     }
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = total_h;
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative Settings Layout (Calculated via Clay Layout Engine)           */
+/* ========================================================================= */
+bool zupather_clay_layout_settings(
+    int width,
+    ZupatherClaySettingsLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 528;
+    int total_h = 636;
+
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, total_h);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("SettingsRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIXED((float)total_h) },
+            .padding = { 18, 18, 12, 16 }
+        }
+    }) {
+        CLAY(CLAY_ID("SettingsHeader"), {
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(34) }
+            }
+        }) {}
+
+        CLAY(CLAY_ID("SettingsGapHdrCard1"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(8) } }
+        }) {}
+
+        CLAY(CLAY_ID("SettingsCardPerf"), {
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(162) }
+            }
+        }) {}
+
+        CLAY(CLAY_ID("SettingsGapCard1Card2"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(10) } }
+        }) {}
+
+        CLAY(CLAY_ID("SettingsCardHist"), {
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(90) }
+            }
+        }) {}
+
+        CLAY(CLAY_ID("SettingsGapCard2Card3"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(10) } }
+        }) {}
+
+        CLAY(CLAY_ID("SettingsCardWork"), {
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(142) }
+            }
+        }) {}
+
+        CLAY(CLAY_ID("SettingsGapCard3Card4"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(10) } }
+        }) {}
+
+        CLAY(CLAY_ID("SettingsCardSafe"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(104) },
+                .padding = { 12, 12, 32, 8 }
+            }
+        }) {
+            CLAY(CLAY_ID("SettingsSafeRow1"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                    .childGap = 12
+                }
+            }) {
+                CLAY(CLAY_ID("SettingsSafeCombo"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } }
+                }) {}
+            }
+            CLAY(CLAY_ID("SettingsSafeGapRow"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(8) } }
+            }) {}
+            CLAY(CLAY_ID("SettingsSafeRow2"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                    .childGap = 10
+                }
+            }) {
+                CLAY(CLAY_ID("SettingsSafeChkSess"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(175), CLAY_SIZING_FIXED(20) } }
+                }) {}
+                CLAY(CLAY_ID("SettingsSafeChkPerm"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(160), CLAY_SIZING_FIXED(20) } }
+                }) {}
+                CLAY(CLAY_ID("SettingsSafeBtnResetAll"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } }
+                }) {}
+            }
+        }
+
+        CLAY(CLAY_ID("SettingsGapCard4Buttons"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(12) } }
+        }) {}
+
+        CLAY(CLAY_ID("SettingsBottomButtons"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) }
+            }
+        }) {
+            CLAY(CLAY_ID("SettingsBtnResetDefaults"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(114), CLAY_SIZING_FIXED(28) } }
+            }) {}
+            CLAY(CLAY_ID("SettingsGapBottomSpacer"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) } }
+            }) {}
+            CLAY(CLAY_ID("SettingsBtnCancel"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(90), CLAY_SIZING_FIXED(28) } }
+            }) {}
+            CLAY(CLAY_ID("SettingsGapBottomButtons"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(10), CLAY_SIZING_FIXED(28) } }
+            }) {}
+            CLAY(CLAY_ID("SettingsBtnSave"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(110), CLAY_SIZING_FIXED(28) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_RECT(id_str, def_x, def_y, def_w, def_h) ({ \
+        Clay_ElementData d = Clay_GetElementData(CLAY_ID(id_str)); \
+        RECT _r; \
+        if (d.found) { \
+            _r = (RECT){ (int)d.boundingBox.x, (int)d.boundingBox.y, (int)(d.boundingBox.x + d.boundingBox.width), (int)(d.boundingBox.y + d.boundingBox.height) }; \
+        } else { \
+            _r = (RECT){ (def_x), (def_y), (def_x) + (def_w), (def_y) + (def_h) }; \
+        } \
+        _r; \
+    })
+
+    out_layout->rc_header = GET_RECT("SettingsHeader", 18, 12, width - 36, 34);
+    out_layout->rc_card_perf = GET_RECT("SettingsCardPerf", 18, 54, width - 36, 162);
+    out_layout->rc_card_history = GET_RECT("SettingsCardHist", 18, 226, width - 36, 90);
+    out_layout->rc_card_workspace = GET_RECT("SettingsCardWork", 18, 326, width - 36, 142);
+    out_layout->rc_card_safeguards = GET_RECT("SettingsCardSafe", 18, 478, width - 36, 104);
+    out_layout->rc_safeguard_combo = GET_RECT("SettingsSafeCombo", 132, 510, 366, 24);
+    out_layout->rc_safeguard_chk_session = GET_RECT("SettingsSafeChkSess", 30, 544, 175, 20);
+    out_layout->rc_safeguard_chk_perm = GET_RECT("SettingsSafeChkPerm", 215, 544, 160, 20);
+    out_layout->rc_safeguard_btn_reset_all = GET_RECT("SettingsSafeBtnResetAll", 386, 542, 112, 24);
+    out_layout->rc_btn_reset_defaults = GET_RECT("SettingsBtnResetDefaults", 18, 594, 114, 28);
+    out_layout->rc_btn_cancel = GET_RECT("SettingsBtnCancel", 302, 594, 90, 28);
+    out_layout->rc_btn_save = GET_RECT("SettingsBtnSave", 400, 594, 110, 28);
+
+    #undef GET_RECT
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = total_h;
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative Update Status Layout (Calculated via Clay Layout Engine)       */
+/* ========================================================================= */
+bool zupather_clay_layout_update_status(
+    int width,
+    bool has_progress,
+    ZupatherClayUpdateStatusLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 420;
+    int total_h = has_progress ? 98 : 76;
+
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, total_h);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("UpdateStatusRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIXED((float)total_h) },
+            .padding = { 16, 20, 16, 16 }
+        }
+    }) {
+        CLAY(CLAY_ID("UpdateStatusTopRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(40) },
+                .childGap = 16
+            }
+        }) {
+            CLAY(CLAY_ID("UpdateStatusBadge"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(32), CLAY_SIZING_FIXED(32) } }
+            }) {}
+            CLAY(CLAY_ID("UpdateStatusTextCol"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() }
+                }
+            }) {
+                CLAY(CLAY_ID("UpdateStatusTitle"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                }) {}
+                CLAY(CLAY_ID("UpdateStatusMsg"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                }) {}
+            }
+        }
+        if (has_progress) {
+            CLAY(CLAY_ID("UpdateStatusGapPbar"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(8) } }
+            }) {}
+            CLAY(CLAY_ID("UpdateStatusPbar"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_RECT(id_str, def_x, def_y, def_w, def_h) ({ \
+        Clay_ElementData d = Clay_GetElementData(CLAY_ID(id_str)); \
+        RECT _r; \
+        if (d.found) { \
+            _r = (RECT){ (int)d.boundingBox.x, (int)d.boundingBox.y, (int)(d.boundingBox.x + d.boundingBox.width), (int)(d.boundingBox.y + d.boundingBox.height) }; \
+        } else { \
+            _r = (RECT){ (def_x), (def_y), (def_x) + (def_w), (def_y) + (def_h) }; \
+        } \
+        _r; \
+    })
+
+    out_layout->rc_badge = GET_RECT("UpdateStatusBadge", 16, (has_progress ? 16 : 20), 32, 32);
+    out_layout->rc_title = GET_RECT("UpdateStatusTitle", 58, (has_progress ? 14 : 18), width - 78, 20);
+    out_layout->rc_msg = GET_RECT("UpdateStatusMsg", 58, (has_progress ? 36 : 40), width - 78, 20);
+    if (has_progress) {
+        out_layout->rc_pbar = GET_RECT("UpdateStatusPbar", 58, 62, width - 78, 18);
+    }
+
+    #undef GET_RECT
 
     out_layout->dialog_width = width;
     out_layout->dialog_height = total_h;
