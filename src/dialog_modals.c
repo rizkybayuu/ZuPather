@@ -16,6 +16,7 @@
 #include "hud_overlay.h"
 #include "undo_redo.h"
 #include "canvas_render.h"
+#include "ui/zupather_clay.h"
 
 /* ========================================================================= */
 /* Custom Floating Warning Popup Dialog Box (Rendered right below caret)     */
@@ -2784,19 +2785,31 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 bool has_trap = canvas_has_zero_clump_trap();
                 bool has_full_tp = canvas_has_full_path_teleport();
                 if (has_trap || has_full_tp) {
-                    char warn_body[1024];
-                    snprintf(warn_body, sizeof(warn_body),
-                        "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
-                        "One or more curve paths contain extreme ball flow configurations:\r\n"
-                        "%s%s\r\n"
-                        "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
-                        "not a functional playable game level.\r\n\r\n"
-                        "Do you want to proceed with saving this canvas project?",
-                        has_trap ? " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\r\n" : "",
-                        has_full_tp ? " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n" : "");
-                    int res = show_themed_choice_dialog_ex(hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body, "Proceed Anyway", "Cancel", NULL, 620, 390);
-                    if (res != 1) {
-                        break;
+                    if (!is_warning_suppressed_extreme_curve()) {
+                        char warn_body[1024];
+                        snprintf(warn_body, sizeof(warn_body),
+                            "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
+                            "One or more curve paths contain extreme ball flow configurations:\r\n"
+                            "%s%s\r\n"
+                            "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
+                            "not a functional playable game level.\r\n\r\n"
+                            "Do you want to proceed with saving this canvas project?",
+                            has_trap ? " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\r\n" : "",
+                            has_full_tp ? " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n" : "");
+                        bool chk_sess = false;
+                        bool chk_perm = false;
+                        int res = show_themed_choice_dialog_with_checkbox(
+                            hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body,
+                            "Save Anyway", "Cancel", NULL, 620, 0, &chk_sess, &chk_perm
+                        );
+                        if (chk_sess) g_suppress_warn_extreme_curve_session = true;
+                        if (chk_perm) {
+                            g_suppress_warn_extreme_curve_perm = true;
+                            save_zuma_config();
+                        }
+                        if (res != 1) {
+                            break;
+                        }
                     }
                 }
 
@@ -5216,17 +5229,19 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
             if (data && data->hwnd_btn_ok) {
                 int cw = LOWORD(lParam);
                 int ch = HIWORD(lParam);
-                int btn_w = 92;
-                int btn_h = 28;
-                int btn_y = ch - 20 - btn_h;
+                ZupatherClayModalLayout layout;
+                zupather_clay_layout_modal(cw, 24, 40, data->show_checkboxes, data->has_cancel, 92, 28, &layout);
                 if (data->has_cancel && data->hwnd_btn_cancel) {
-                    int cancel_x = cw - 20 - btn_w;
-                    int ok_x = cancel_x - 10 - btn_w;
-                    SetWindowPos(data->hwnd_btn_ok, NULL, ok_x, btn_y, btn_w, btn_h, SWP_NOZORDER);
-                    SetWindowPos(data->hwnd_btn_cancel, NULL, cancel_x, btn_y, btn_w, btn_h, SWP_NOZORDER);
+                    SetWindowPos(data->hwnd_btn_ok, NULL, layout.rc_btn_primary.left, layout.rc_btn_primary.top,
+                                 layout.rc_btn_primary.right - layout.rc_btn_primary.left,
+                                 layout.rc_btn_primary.bottom - layout.rc_btn_primary.top, SWP_NOZORDER);
+                    SetWindowPos(data->hwnd_btn_cancel, NULL, layout.rc_btn_cancel.left, layout.rc_btn_cancel.top,
+                                 layout.rc_btn_cancel.right - layout.rc_btn_cancel.left,
+                                 layout.rc_btn_cancel.bottom - layout.rc_btn_cancel.top, SWP_NOZORDER);
                 } else {
-                    int btn_x = cw - 20 - btn_w;
-                    SetWindowPos(data->hwnd_btn_ok, NULL, btn_x, btn_y, btn_w, btn_h, SWP_NOZORDER);
+                    SetWindowPos(data->hwnd_btn_ok, NULL, layout.rc_btn_primary.left, layout.rc_btn_primary.top,
+                                 layout.rc_btn_primary.right - layout.rc_btn_primary.left,
+                                 layout.rc_btn_primary.bottom - layout.rc_btn_primary.top, SWP_NOZORDER);
                 }
             }
             InvalidateRect(hwnd, NULL, TRUE);
@@ -5639,7 +5654,10 @@ bool show_themed_notice_dialog_with_checkbox(
        Bottom Margin: 20px
        Total below body = 14 + 16 + 4 + 16 + 16 + 28 + 20 = 114px
     */
-    int client_h = content_bottom + 114;
+    bool has_cancel_btn = has_cancel;
+    ZupatherClayModalLayout clay_layout;
+    zupather_clay_layout_modal(client_w, hdr_h, body_h, true, has_cancel_btn, 92, 28, &clay_layout);
+    int client_h = clay_layout.dialog_height;
 
     RECT rc_dlg = {0, 0, client_w, client_h};
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
@@ -5822,6 +5840,9 @@ void show_extra_paths_warning(HWND hwnd_parent, int path_count) {
 }
 
 bool show_path_limit_warning_ex(HWND hwnd_parent, int total_count, bool is_import) {
+    if (is_warning_suppressed_path_limit()) {
+        return true;
+    }
     char body[1024];
     if (is_import) {
         int excess = total_count - 10;
@@ -5831,7 +5852,7 @@ bool show_path_limit_warning_ex(HWND hwnd_parent, int total_count, bool is_impor
             "1. The ZuCompleluxe framework (modules\\zumaextrapath.dll) and Zuma Compleluxe support a maximum limit of 10 curve tracks per level.\n\n"
             "2. Vanilla Zuma Deluxe natively only reads up to 3 paths, while ZuCompleluxe expands capacity up to 10 paths.\n\n"
             "3. Only the first 10 paths will be preserved. Paths #11 onwards (%d excess path%s) will be automatically removed.\n\n"
-            "Click OK to proceed with the first 10 paths.",
+            "Click Proceed to keep the first 10 paths, or Cancel to abort.",
             total_count,
             excess,
             excess > 1 ? "s" : ""
@@ -5849,7 +5870,17 @@ bool show_path_limit_warning_ex(HWND hwnd_parent, int total_count, bool is_impor
 
     const char *title = "Curve Path Limit - ZuCompleluxe";
     const char *header = "Maximum 10 Curve Paths Limit";
-    return show_themed_notice_dialog_ex(hwnd_parent, title, header, body, 580, 360, false);
+    bool chk_sess = false;
+    bool chk_perm = false;
+    bool res = show_themed_notice_dialog_with_checkbox(
+        hwnd_parent, title, header, body, 580, 0, is_import, &chk_sess, &chk_perm
+    );
+    if (chk_sess) g_suppress_warn_path_limit_session = true;
+    if (chk_perm) {
+        g_suppress_warn_path_limit_perm = true;
+        save_zuma_config();
+    }
+    return res;
 }
 
 void show_path_limit_warning(HWND hwnd_parent) {
@@ -5940,7 +5971,15 @@ void show_import_path_limit_warning(HWND hwnd_parent, int canvas_count, int impo
 
     const char *title = "Curve Path Limit - ZuCompleluxe";
     const char *header = "Maximum 10 Curve Paths Limit";
-    show_themed_notice_dialog_ex(hwnd_parent, title, header, body, 620, 440, false);
+    if (is_warning_suppressed_path_limit()) return;
+    bool chk_sess = false;
+    bool chk_perm = false;
+    show_themed_notice_dialog_with_checkbox(hwnd_parent, title, header, body, 620, 0, false, &chk_sess, &chk_perm);
+    if (chk_sess) g_suppress_warn_path_limit_session = true;
+    if (chk_perm) {
+        g_suppress_warn_path_limit_perm = true;
+        save_zuma_config();
+    }
 }
 
 static void format_calc_time_str(double sec, char *out_buf, size_t sz) {
@@ -6388,7 +6427,7 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
             FillRect(hdc, &rc_client, bg_brush);
             DeleteObject(bg_brush);
 
-            int sep_y = rc_client.bottom - 50;
+
 
             int icon_x = 22;
             int icon_y = 20;
@@ -6410,13 +6449,7 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
             RECT rc_icon = { icon_x, icon_y, icon_x + icon_d, icon_y + icon_d - 2 };
             DrawTextA(hdc, "!", -1, &rc_icon, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
-            /* Draw subtle separator above buttons */
-            HPEN sep_pen = CreatePen(PS_SOLID, 1, th->bar_border);
-            HPEN old_pen2 = (HPEN)SelectObject(hdc, sep_pen);
-            MoveToEx(hdc, 0, sep_y, NULL);
-            LineTo(hdc, rc_client.right, sep_y);
-            SelectObject(hdc, old_pen2);
-            DeleteObject(sep_pen);
+            
 
             if (data) {
                 int text_x = icon_x + icon_d + 16;
@@ -6786,7 +6819,10 @@ int show_themed_choice_dialog_with_checkbox(
     int content_bottom = icon_y + hdr_h + 8 + body_h;
     if (content_bottom < icon_y + icon_d) content_bottom = icon_y + icon_d;
 
-    int client_h = content_bottom + 114;
+    bool has_cancel_btn = (btn2_label && btn2_label[0]);
+    ZupatherClayModalLayout clay_layout;
+    zupather_clay_layout_modal(client_w, hdr_h, body_h, true, has_cancel_btn, 92, 28, &clay_layout);
+    int client_h = clay_layout.dialog_height;
 
     RECT rc_dlg = {0, 0, dlg_w, client_h};
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);

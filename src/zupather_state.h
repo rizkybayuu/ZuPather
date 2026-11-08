@@ -1111,6 +1111,8 @@ extern bool g_suppress_warn_path_limit_session;
 extern bool g_suppress_warn_path_limit_perm;
 extern bool g_suppress_warn_webp_session;
 extern bool g_suppress_warn_webp_perm;
+extern bool g_suppress_warn_extreme_curve_session;
+extern bool g_suppress_warn_extreme_curve_perm;
 
 bool is_warning_suppressed_teleport(void);
 bool is_warning_suppressed_clump_trap(void);
@@ -1118,6 +1120,7 @@ bool is_warning_suppressed_clump_loose(void);
 bool is_warning_suppressed_extra_paths(void);
 bool is_warning_suppressed_path_limit(void);
 bool is_warning_suppressed_webp(void);
+bool is_warning_suppressed_extreme_curve(void);
 
 void reset_session_warnings(void);
 void reset_all_warnings(void);

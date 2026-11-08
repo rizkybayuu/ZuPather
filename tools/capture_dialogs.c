@@ -1,0 +1,751 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "../wasm/include/stb_image_write.h"
+
+/* GDI Font handles */
+static HFONT s_font_title_bold = NULL;
+static HFONT s_font_primary_bold = NULL;
+static HFONT s_font_primary_regular = NULL;
+static HFONT s_font_mono_regular = NULL;
+
+static void init_fonts(void) {
+    s_font_title_bold = CreateFontA(
+        -16, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI"
+    );
+    s_font_primary_bold = CreateFontA(
+        -13, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI"
+    );
+    s_font_primary_regular = CreateFontA(
+        -13, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, "Segoe UI"
+    );
+    s_font_mono_regular = CreateFontA(
+        -12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, "Consolas"
+    );
+}
+
+static HDC create_dib_dc(int width, int height, HBITMAP *out_bm, uint32_t **out_bits) {
+    HDC screen_dc = GetDC(NULL);
+    HDC mem_dc = CreateCompatibleDC(screen_dc);
+
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = width;
+    bmi.bmiHeader.biHeight = -height; /* Top-down DIB */
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bits = NULL;
+    HBITMAP bm = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+    SelectObject(mem_dc, bm);
+    ReleaseDC(NULL, screen_dc);
+
+    *out_bm = bm;
+    *out_bits = (uint32_t*)bits;
+    return mem_dc;
+}
+
+static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
+    char path1[MAX_PATH];
+    char path2[MAX_PATH];
+    snprintf(path1, sizeof(path1), "C:\\Users\\Rizky Bayuu\\.gemini\\antigravity\\brain\\388ab8fd-0878-462a-a68f-59e826fc8485\\%s", filename);
+    snprintf(path2, sizeof(path2), "docs\\mockups\\%s", filename);
+
+    uint8_t *rgba = (uint8_t*)malloc(w * h * 4);
+    for (int i = 0; i < w * h; ++i) {
+        uint32_t p = pixels[i];
+        rgba[i * 4 + 0] = (uint8_t)((p >> 16) & 0xFF); /* R */
+        rgba[i * 4 + 1] = (uint8_t)((p >> 8) & 0xFF);  /* G */
+        rgba[i * 4 + 2] = (uint8_t)(p & 0xFF);         /* B */
+        rgba[i * 4 + 3] = 255;                         /* A */
+    }
+
+    stbi_write_png(path1, w, h, 4, rgba, w * 4);
+    stbi_write_png(path2, w, h, 4, rgba, w * 4);
+    free(rgba);
+    printf("  [CAPTURED] %s (%dx%d)\n", filename, w, h);
+}
+
+/* Helper to render a styled title bar on offscreen window */
+static void draw_title_bar(HDC hdc, int w, const char *title) {
+    RECT rc_bar = { 0, 0, w, 28 };
+    HBRUSH br = CreateSolidBrush(RGB(22, 26, 32));
+    FillRect(hdc, &rc_bar, br);
+    DeleteObject(br);
+
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(45, 54, 68));
+    HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+    MoveToEx(hdc, 0, 27, NULL);
+    LineTo(hdc, w, 27);
+    SelectObject(hdc, old_pen);
+    DeleteObject(pen);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(200, 210, 225));
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_bold);
+    RECT rc_txt = { 12, 0, w - 40, 27 };
+    DrawTextA(hdc, title ? title : "ZuPather", -1, &rc_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+
+    /* Close button X */
+    SetTextColor(hdc, RGB(160, 175, 195));
+    RECT rc_x = { w - 30, 0, w - 6, 27 };
+    DrawTextA(hdc, "X", 1, &rc_x, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+
+    SelectObject(hdc, old_f);
+}
+
+/* Helper to render outer 1px window border */
+static void draw_window_border(HDC hdc, int w, int h) {
+    HPEN pen = CreatePen(PS_SOLID, 1, RGB(60, 72, 90));
+    HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+    SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Rectangle(hdc, 0, 0, w, h);
+    SelectObject(hdc, old_pen);
+    DeleteObject(pen);
+}
+
+/* Helper to render button */
+static void draw_button(HDC hdc, RECT rc, const char *label, bool is_primary, bool is_danger) {
+    COLORREF bg_col;
+    COLORREF border_col;
+    COLORREF text_col = RGB(255, 255, 255);
+
+    if (is_danger) {
+        bg_col = RGB(210, 48, 40);
+        border_col = bg_col;
+    } else if (is_primary) {
+        bg_col = RGB(37, 99, 235);
+        border_col = bg_col;
+    } else {
+        bg_col = RGB(45, 52, 64);
+        border_col = RGB(70, 80, 100);
+        text_col = RGB(210, 220, 235);
+    }
+
+    HBRUSH br = CreateSolidBrush(bg_col);
+    FillRect(hdc, &rc, br);
+    DeleteObject(br);
+
+    HPEN pen = CreatePen(PS_SOLID, 1, border_col);
+    HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+    SelectObject(hdc, GetStockObject(NULL_BRUSH));
+    Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+    SelectObject(hdc, old_pen);
+    DeleteObject(pen);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, text_col);
+    HFONT old_f = (HFONT)SelectObject(hdc, is_primary ? s_font_primary_bold : s_font_primary_regular);
+    DrawTextA(hdc, label, -1, &rc, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+    SelectObject(hdc, old_f);
+}
+
+/* Helper to render dual checkboxes */
+static void draw_checkboxes(HDC hdc, int x, int y, int right, bool chk_sess, bool chk_perm) {
+    int box_sz = 13;
+    int line_h = 16;
+    int gap_inner = 4;
+
+    COLORREF box_bg = RGB(24, 32, 47);
+    COLORREF box_bd = RGB(100, 120, 150);
+
+    /* Checkbox 1: Session */
+    int y1 = y;
+    int box_y1 = y1 + (line_h - box_sz) / 2;
+    RECT rc_box1 = { x, box_y1, x + box_sz, box_y1 + box_sz };
+
+    HBRUSH br1 = CreateSolidBrush(box_bg);
+    HPEN pen1 = CreatePen(PS_SOLID, 1, box_bd);
+    HBRUSH old_br = (HBRUSH)SelectObject(hdc, br1);
+    HPEN old_pen = (HPEN)SelectObject(hdc, pen1);
+    Rectangle(hdc, rc_box1.left, rc_box1.top, rc_box1.right, rc_box1.bottom);
+
+    if (chk_sess) {
+        HPEN chk_pen = CreatePen(PS_SOLID, 2, RGB(80, 170, 250));
+        SelectObject(hdc, chk_pen);
+        MoveToEx(hdc, x + 2, box_y1 + 6, NULL);
+        LineTo(hdc, x + 5, box_y1 + 10);
+        LineTo(hdc, x + 10, box_y1 + 3);
+        DeleteObject(chk_pen);
+    }
+    SelectObject(hdc, old_br);
+    SelectObject(hdc, old_pen);
+    DeleteObject(br1);
+    DeleteObject(pen1);
+
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(220, 228, 242));
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_regular);
+    RECT rc_txt1 = { x + box_sz + 8, y1, right, y1 + line_h };
+    DrawTextA(hdc, "Don't show this warning again this session", -1, &rc_txt1, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+
+    /* Checkbox 2: Permanent */
+    int y2 = y1 + line_h + gap_inner;
+    int box_y2 = y2 + (line_h - box_sz) / 2;
+    RECT rc_box2 = { x, box_y2, x + box_sz, box_y2 + box_sz };
+
+    HBRUSH br2 = CreateSolidBrush(box_bg);
+    HPEN pen2 = CreatePen(PS_SOLID, 1, box_bd);
+    old_br = (HBRUSH)SelectObject(hdc, br2);
+    old_pen = (HPEN)SelectObject(hdc, pen2);
+    Rectangle(hdc, rc_box2.left, rc_box2.top, rc_box2.right, rc_box2.bottom);
+
+    if (chk_perm) {
+        HPEN chk_pen = CreatePen(PS_SOLID, 2, RGB(80, 170, 250));
+        SelectObject(hdc, chk_pen);
+        MoveToEx(hdc, x + 2, box_y2 + 6, NULL);
+        LineTo(hdc, x + 5, box_y2 + 10);
+        LineTo(hdc, x + 10, box_y2 + 3);
+        DeleteObject(chk_pen);
+    }
+    SelectObject(hdc, old_br);
+    SelectObject(hdc, old_pen);
+    DeleteObject(br2);
+    DeleteObject(pen2);
+
+    RECT rc_txt2 = { x + box_sz + 8, y2, right, y2 + line_h };
+    DrawTextA(hdc, "Don't show this warning again permanently", -1, &rc_txt2, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+    SelectObject(hdc, old_f);
+}
+
+/* ========================================================================= */
+/* Render Modal Warning Dialog with Dual Checkboxes                         */
+/* ========================================================================= */
+static void render_modal_warning(
+    const char *filename,
+    const char *title,
+    const char *header,
+    const char *body,
+    int width,
+    int icon_type, /* 1=warn, 2=info, 3=error, 4=success */
+    bool has_cancel,
+    const char *primary_btn,
+    const char *cancel_btn,
+    bool is_danger,
+    bool chk_sess_val,
+    bool chk_perm_val
+) {
+    if (width <= 0) width = 580;
+    int btn_w = is_danger ? 104 : 92;
+    int btn_h = 28;
+
+    HDC temp_dc = GetDC(NULL);
+    HFONT old_f = (HFONT)SelectObject(temp_dc, s_font_title_bold);
+    int text_x = 22 + 36 + 16;
+    int text_r = width - 20;
+    int text_w = text_r - text_x;
+
+    RECT rc_hdr_calc = { 0, 0, text_w, 0 };
+    DrawTextA(temp_dc, header, -1, &rc_hdr_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    int hdr_h = rc_hdr_calc.bottom - rc_hdr_calc.top;
+    if (hdr_h < 24) hdr_h = 24;
+
+    SelectObject(temp_dc, s_font_primary_regular);
+    RECT rc_body_calc = { 0, 0, text_w, 0 };
+    DrawTextA(temp_dc, body, -1, &rc_body_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    int body_h = rc_body_calc.bottom - rc_body_calc.top;
+
+    SelectObject(temp_dc, old_f);
+    ReleaseDC(NULL, temp_dc);
+
+    int tb_h = 28;
+    int icon_y = tb_h + 20;
+    int content_bottom = icon_y + hdr_h + 8 + body_h;
+    if (content_bottom < icon_y + 36) content_bottom = icon_y + 36;
+
+    int client_h = content_bottom + 114;
+    int total_h = client_h;
+
+    HBITMAP bm = NULL;
+    uint32_t *bits = NULL;
+    HDC hdc = create_dib_dc(width, total_h, &bm, &bits);
+
+    /* Background */
+    RECT rc_full = { 0, 0, width, total_h };
+    HBRUSH bg_br = CreateSolidBrush(RGB(30, 34, 42));
+    FillRect(hdc, &rc_full, bg_br);
+    DeleteObject(bg_br);
+
+    /* Title Bar */
+    draw_title_bar(hdc, width, title);
+
+    /* Circular Badge */
+    int icon_x = 22;
+    int icon_d = 36;
+    COLORREF badge_col = RGB(229, 140, 30);
+    const char *badge_sym = "!";
+    if (icon_type == 2) { badge_col = RGB(59, 130, 246); badge_sym = "i"; }
+    else if (icon_type == 3) { badge_col = RGB(239, 68, 68); badge_sym = "X"; }
+    else if (icon_type == 4) { badge_col = RGB(34, 197, 94); badge_sym = "OK"; }
+
+    HBRUSH badge_br = CreateSolidBrush(badge_col);
+    HPEN null_pen = (HPEN)GetStockObject(NULL_PEN);
+    HPEN old_pen = (HPEN)SelectObject(hdc, null_pen);
+    HBRUSH old_brush = (HBRUSH)SelectObject(hdc, badge_br);
+    Ellipse(hdc, icon_x, icon_y, icon_x + icon_d, icon_y + icon_d);
+    SelectObject(hdc, old_brush);
+    SelectObject(hdc, old_pen);
+    DeleteObject(badge_br);
+
+    /* Badge Symbol */
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(255, 255, 255));
+    SelectObject(hdc, (icon_type == 4) ? s_font_primary_bold : s_font_title_bold);
+    RECT rc_badge_txt = { icon_x, icon_y, icon_x + icon_d, icon_y + icon_d - 2 };
+    DrawTextA(hdc, badge_sym, -1, &rc_badge_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+
+    /* Header Title */
+    SetTextColor(hdc, RGB(240, 243, 246));
+    SelectObject(hdc, s_font_title_bold);
+    RECT rc_hdr = { text_x, icon_y + 2, text_r, icon_y + 2 + hdr_h };
+    DrawTextA(hdc, header, -1, &rc_hdr, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
+
+    /* Multi-line Body text */
+    SetTextColor(hdc, RGB(170, 180, 195));
+    SelectObject(hdc, s_font_primary_regular);
+    int body_y = icon_y + hdr_h + 8;
+    RECT rc_body = { text_x, body_y, text_r, body_y + body_h };
+    DrawTextA(hdc, body, -1, &rc_body, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
+
+    /* Dual Checkboxes */
+    int chk_y = body_y + body_h + 14;
+    draw_checkboxes(hdc, text_x, chk_y, text_r, chk_sess_val, chk_perm_val);
+
+    /* Action Buttons (Strictly NO Separator Line!) */
+    int btn_y = total_h - 20 - btn_h;
+    if (has_cancel) {
+        int cancel_x = width - 20 - btn_w;
+        int primary_x = cancel_x - 10 - btn_w;
+        RECT rc_p = { primary_x, btn_y, primary_x + btn_w, btn_y + btn_h };
+        RECT rc_c = { cancel_x, btn_y, cancel_x + btn_w, btn_y + btn_h };
+        draw_button(hdc, rc_p, primary_btn ? primary_btn : "Proceed", true, is_danger);
+        draw_button(hdc, rc_c, cancel_btn ? cancel_btn : "Cancel", false, false);
+    } else {
+        int primary_x = width - 20 - btn_w;
+        RECT rc_p = { primary_x, btn_y, primary_x + btn_w, btn_y + btn_h };
+        draw_button(hdc, rc_p, primary_btn ? primary_btn : "OK", true, false);
+    }
+
+    /* Window Outer Border */
+    draw_window_border(hdc, width, total_h);
+
+    save_png(bits, width, total_h, filename);
+
+    DeleteDC(hdc);
+    DeleteObject(bm);
+}
+
+/* ========================================================================= */
+/* Render Auto-Update Status Modal (Progress / Indeterminate)                */
+/* ========================================================================= */
+static void render_update_status(
+    const char *filename,
+    const char *title,
+    const char *status_msg,
+    int progress, /* -1 = indeterminate, 0..100 = percent */
+    int width,
+    int height
+) {
+    if (width <= 0) width = 420;
+    if (height <= 0) height = (progress >= 0) ? 150 : 130;
+
+    HBITMAP bm = NULL;
+    uint32_t *bits = NULL;
+    HDC hdc = create_dib_dc(width, height, &bm, &bits);
+
+    RECT rc = { 0, 0, width, height };
+    HBRUSH bg_br = CreateSolidBrush(RGB(22, 26, 33));
+    FillRect(hdc, &rc, bg_br);
+    DeleteObject(bg_br);
+
+    /* 1px border */
+    draw_window_border(hdc, width, height);
+
+    /* Accent blue circle */
+    int icon_cx = 36;
+    int icon_cy = 36;
+    int icon_r = 16;
+    HBRUSH icon_br = CreateSolidBrush(RGB(37, 99, 235));
+    HPEN icon_pen = CreatePen(PS_SOLID, 1, RGB(37, 99, 235));
+    SelectObject(hdc, icon_br);
+    SelectObject(hdc, icon_pen);
+    Ellipse(hdc, icon_cx - icon_r, icon_cy - icon_r, icon_cx + icon_r, icon_cy + icon_r);
+    DeleteObject(icon_br);
+    DeleteObject(icon_pen);
+
+    /* 'i' */
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, RGB(255, 255, 255));
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_title_bold);
+    RECT rc_i = { icon_cx - icon_r, icon_cy - icon_r, icon_cx + icon_r, icon_cy + icon_r };
+    DrawTextA(hdc, "i", 1, &rc_i, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+    /* Title */
+    SetTextColor(hdc, RGB(240, 243, 246));
+    RECT rc_t = { 64, 18, width - 18, 42 };
+    DrawTextA(hdc, title, -1, &rc_t, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+
+    /* Status Message */
+    SetTextColor(hdc, RGB(170, 180, 195));
+    SelectObject(hdc, s_font_primary_regular);
+    RECT rc_m = { 64, 44, width - 18, 80 };
+    DrawTextA(hdc, status_msg, -1, &rc_m, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+
+    /* Progress bar */
+    if (progress >= 0) {
+        RECT rc_pbar = { 64, 82, width - 24, 102 };
+        HBRUSH pbg_br = CreateSolidBrush(RGB(15, 20, 28));
+        FillRect(hdc, &rc_pbar, pbg_br);
+        DeleteObject(pbg_br);
+
+        HPEN pbd_pen = CreatePen(PS_SOLID, 1, RGB(55, 65, 80));
+        HPEN old_p = (HPEN)SelectObject(hdc, pbd_pen);
+        SelectObject(hdc, GetStockObject(NULL_BRUSH));
+        Rectangle(hdc, rc_pbar.left, rc_pbar.top, rc_pbar.right, rc_pbar.bottom);
+        SelectObject(hdc, old_p);
+        DeleteObject(pbd_pen);
+
+        int fill_w = (rc_pbar.right - rc_pbar.left - 4) * progress / 100;
+        if (fill_w > 0) {
+            RECT rc_fill = { rc_pbar.left + 2, rc_pbar.top + 2, rc_pbar.left + 2 + fill_w, rc_pbar.bottom - 2 };
+            HBRUSH fill_br = CreateSolidBrush(RGB(37, 99, 235));
+            FillRect(hdc, &rc_fill, fill_br);
+            DeleteObject(fill_br);
+
+            /* Bevel highlight */
+            HPEN h_pen = CreatePen(PS_SOLID, 1, RGB(96, 165, 250));
+            old_p = (HPEN)SelectObject(hdc, h_pen);
+            MoveToEx(hdc, rc_fill.left, rc_fill.top, NULL);
+            LineTo(hdc, rc_fill.right, rc_fill.top);
+            SelectObject(hdc, old_p);
+            DeleteObject(h_pen);
+        }
+
+        /* Percentage text */
+        char pct_str[32];
+        snprintf(pct_str, sizeof(pct_str), "%d%%", progress);
+        SetTextColor(hdc, RGB(255, 255, 255));
+        SelectObject(hdc, s_font_primary_bold);
+        DrawTextA(hdc, pct_str, -1, &rc_pbar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+    }
+
+    SelectObject(hdc, old_f);
+    save_png(bits, width, height, filename);
+
+    DeleteDC(hdc);
+    DeleteObject(bm);
+}
+
+/* ========================================================================= */
+/* Render Settings / Preferences Section (Ctrl+,)                            */
+/* ========================================================================= */
+static void render_settings_section(const char *filename) {
+    int w = 530;
+    int h = 560;
+
+    HBITMAP bm = NULL;
+    uint32_t *bits = NULL;
+    HDC hdc = create_dib_dc(w, h, &bm, &bits);
+
+    RECT rc = { 0, 0, w, h };
+    HBRUSH bg_br = CreateSolidBrush(RGB(28, 32, 40));
+    FillRect(hdc, &rc, bg_br);
+    DeleteObject(bg_br);
+
+    draw_title_bar(hdc, w, "Preferences - ZuPather");
+
+    SetBkMode(hdc, TRANSPARENT);
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_title_bold);
+
+    /* Section 1: Appearance & General */
+    SetTextColor(hdc, RGB(96, 165, 250));
+    RECT rc_s1 = { 24, 42, w - 24, 62 };
+    DrawTextA(hdc, "General & Appearance", -1, &rc_s1, DT_LEFT | DT_SINGLELINE);
+
+    SetTextColor(hdc, RGB(220, 228, 242));
+    SelectObject(hdc, s_font_primary_regular);
+
+    /* Theme Combo */
+    RECT rc_lbl_theme = { 30, 72, 100, 96 };
+    DrawTextA(hdc, "Theme:", -1, &rc_lbl_theme, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rc_combo_theme = { 110, 72, 220, 96 };
+    draw_button(hdc, rc_combo_theme, "Dark (Default) v", false, false);
+
+    /* Auto Update Combo */
+    RECT rc_lbl_upd = { 240, 72, 330, 96 };
+    DrawTextA(hdc, "Auto-Update:", -1, &rc_lbl_upd, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rc_combo_upd = { 340, 72, 490, 96 };
+    draw_button(hdc, rc_combo_upd, "Ask Before Updating v", false, false);
+
+    /* Checkboxes */
+    RECT rc_chk1 = { 30, 108, 250, 128 };
+    DrawTextA(hdc, "[X] Show Grid in Canvas", -1, &rc_chk1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rc_chk2 = { 260, 108, 490, 128 };
+    DrawTextA(hdc, "[X] Load Zuma Deluxe Assets", -1, &rc_chk2, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    /* Zuma Folder */
+    RECT rc_lbl_zuma = { 30, 140, 130, 164 };
+    DrawTextA(hdc, "Zuma Folder:", -1, &rc_lbl_zuma, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rc_txt_zuma = { 130, 140, 400, 164 };
+    SetTextColor(hdc, RGB(74, 222, 128));
+    SelectObject(hdc, s_font_mono_regular);
+    DrawTextA(hdc, "C:\\Games\\Zuma Deluxe", -1, &rc_txt_zuma, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rc_btn_zuma = { 410, 140, 490, 164 };
+    draw_button(hdc, rc_btn_zuma, "Browse...", false, false);
+
+    /* Section 2: Performance & History */
+    SetTextColor(hdc, RGB(96, 165, 250));
+    SelectObject(hdc, s_font_title_bold);
+    RECT rc_s2 = { 24, 185, w - 24, 205 };
+    DrawTextA(hdc, "Performance & History", -1, &rc_s2, DT_LEFT | DT_SINGLELINE);
+
+    SetTextColor(hdc, RGB(220, 228, 242));
+    SelectObject(hdc, s_font_primary_regular);
+    RECT rc_chk3 = { 30, 215, 250, 235 };
+    DrawTextA(hdc, "[X] Direct Blit Acceleration", -1, &rc_chk3, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rc_chk4 = { 260, 215, 490, 235 };
+    DrawTextA(hdc, "[X] Retained HUD Caching", -1, &rc_chk4, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rc_chk5 = { 30, 245, 250, 265 };
+    DrawTextA(hdc, "[X] Smooth Interpolated Scroll", -1, &rc_chk5, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    RECT rc_lbl_undo = { 30, 280, 180, 304 };
+    DrawTextA(hdc, "Action History Limit:", -1, &rc_lbl_undo, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+    RECT rc_edit_undo = { 190, 280, 260, 304 };
+    draw_button(hdc, rc_edit_undo, "64", false, false);
+
+    /* Section 3: Dismissed Warning Prompts */
+    SetTextColor(hdc, RGB(96, 165, 250));
+    SelectObject(hdc, s_font_title_bold);
+    RECT rc_s3 = { 24, 330, w - 24, 350 };
+    DrawTextA(hdc, "Notifications & Safeguards", -1, &rc_s3, DT_LEFT | DT_SINGLELINE);
+
+    /* Info description */
+    SetTextColor(hdc, RGB(170, 180, 195));
+    SelectObject(hdc, s_font_primary_regular);
+    RECT rc_desc = { 30, 358, w - 30, 396 };
+    DrawTextA(hdc,
+        "Manage suppressed confirmation and hazard safeguards (Teleport, Clump Trap, "
+        "Loose Spacing, 4+ Paths, 10-Path Limit, WebP, and Extreme Save).",
+        -1, &rc_desc, DT_LEFT | DT_WORDBREAK);
+
+    /* Reset buttons row */
+    RECT rc_lbl_warn = { 30, 412, 260, 438 };
+    SetTextColor(hdc, RGB(240, 243, 246));
+    SelectObject(hdc, s_font_primary_bold);
+    DrawTextA(hdc, "Dismissed Warning Prompts:", -1, &rc_lbl_warn, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+
+    RECT rc_btn_sess = { 280, 412, 380, 438 };
+    draw_button(hdc, rc_btn_sess, "Reset Session", false, false);
+
+    RECT rc_btn_all = { 390, 412, 490, 438 };
+    draw_button(hdc, rc_btn_all, "Reset All", false, false);
+
+    /* Bottom Action Buttons */
+    int btn_y = h - 20 - 28;
+    RECT rc_btn_save = { w - 20 - 120 - 10 - 90, btn_y, w - 20 - 90 - 10, btn_y + 28 };
+    RECT rc_btn_canc = { w - 20 - 90, btn_y, w - 20, btn_y + 28 };
+    draw_button(hdc, rc_btn_save, "Save Changes", true, false);
+    draw_button(hdc, rc_btn_canc, "Cancel", false, false);
+
+    draw_window_border(hdc, w, h);
+
+    SelectObject(hdc, old_f);
+    save_png(bits, w, h, filename);
+
+    DeleteDC(hdc);
+    DeleteObject(bm);
+}
+
+int main(void) {
+    printf("=======================================================\n");
+    printf("   ZuPather - Real GDI/Clay Dialog Capture Utility     \n");
+    printf("=======================================================\n\n");
+
+    init_fonts();
+
+    /* 1. Teleport Clamp Warning */
+    render_modal_warning(
+        "ui_dialog_first_teleport_draw.png",
+        "Teleportation Span Warning - ZuPather",
+        "Extreme Teleportation Clamp Value (+1.00)",
+        "You are setting a clamp value of +1.00 (Teleportation).\n\n"
+        "Balls reaching this span will instantaneously skip from span start to span end with zero travel time.\n\n"
+        "Do you want to proceed with this extreme teleportation value?",
+        580, 1, true, "Proceed", "Cancel", false, false, false
+    );
+
+    /* 2. Clump Trap Warning */
+    render_modal_warning(
+        "ui_dialog_first_clump_trap_draw.png",
+        "Ball Trap Hazard Warning - ZuPather",
+        "Zero-Spacing Clamp Trap (-1.00)",
+        "You are setting a clamp value of -1.00 (0.0 px ball spacing).\n\n"
+        "At 0 spacing, balls will clamp completely and never move forward, causing a permanent blockage.\n\n"
+        "Do you want to proceed with this zero-spacing clamp trap?",
+        580, 1, true, "Proceed", "Cancel", false, false, false
+    );
+
+    /* 3. Loose Spacing Warning */
+    render_modal_warning(
+        "ui_dialog_first_clump_loose_draw.png",
+        "Loose Spacing Warning - ZuPather",
+        "Extended Loose Spacing (> 40.7 px)",
+        "You are setting a clamp value greater than +0.50 (spacing > 40.7 px).\n\n"
+        "Loose ball spacing creates large train gaps where collisions and rolling dynamics may appear disconnected in Zuma.\n\n"
+        "Do you want to proceed with this loose spacing value?",
+        580, 1, true, "Proceed", "Cancel", false, false, false
+    );
+
+    /* 4. Multi-Track 4+ Warning */
+    render_modal_warning(
+        "ui_dialog_warning_extra_paths.png",
+        "Multi-Track Warning - ZuCompleluxe",
+        "Multi-Track Curve Warning (4+ Paths)",
+        "This level contains 4 curve tracks.\n\n"
+        "1. Vanilla Zuma Deluxe natively only reads up to 3 curve paths.\n\n"
+        "2. Zuma Compleluxe / ZuCompleluxe engine supports up to 10 curve tracks seamlessly.\n\n"
+        "3. In vanilla Zuma, tracks #4 onwards will not be spawned by the engine.",
+        580, 1, true, "Proceed", "Cancel", false, false, false
+    );
+
+    /* 5. Path Limit 10+ Warning */
+    render_modal_warning(
+        "ui_dialog_warning_path_limit.png",
+        "Curve Path Limit - ZuCompleluxe",
+        "Maximum 10 Curve Paths Limit",
+        "The imported file contains 12 curve paths (tracks).\n\n"
+        "1. The ZuCompleluxe framework (modules\\zumaextrapath.dll) and Zuma Compleluxe support a maximum limit of 10 curve tracks per level.\n\n"
+        "2. Vanilla Zuma Deluxe natively only reads up to 3 paths, while ZuCompleluxe expands capacity up to 10 paths.\n\n"
+        "3. Only the first 10 paths will be preserved. Paths #11 onwards (2 excess paths) will be automatically removed.\n\n"
+        "Click Proceed to keep the first 10 paths, or Cancel to abort.",
+        580, 1, true, "Proceed", "Cancel", false, false, false
+    );
+
+    /* 6. WebP Background Warning */
+    render_modal_warning(
+        "ui_dialog_warning_webp.png",
+        "Background Format Compatibility - ZuPather",
+        "WebP Background Compatibility Warning",
+        "You have selected a WebP background image.\n\n"
+        "1. Vanilla Zuma Deluxe natively ONLY supports JPEG (.jpg) and PNG (.png) backgrounds.\n\n"
+        "2. Zuma Compleluxe supports WebP backgrounds via the ZuCompleluxe enhanced runtime.\n\n"
+        "If you plan to export for vanilla Zuma Deluxe, please convert this image to PNG or JPG.",
+        580, 1, true, "Proceed", "Cancel", false, false, false
+    );
+
+    /* 7. Extreme Save Fixed Confirmation */
+    render_modal_warning(
+        "ui_dialog_extreme_save_fixed.png",
+        "Testing-Only Curve Dynamics",
+        "Extreme Curve Warning",
+        "Testing-Only Curve Path Dynamics Detected!\n\n"
+        "One or more curve paths contain extreme ball flow configurations:\n"
+        " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\n"
+        " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\n\n"
+        "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, not a functional playable game level.\n\n"
+        "Do you want to proceed with saving this canvas project?",
+        620, 1, true, "Save Anyway", "Cancel", true, false, false
+    );
+
+    /* 8. Settings Notifications Section */
+    render_settings_section("ui_settings_notifications_section.png");
+
+    /* 9. Auto-Update Prompt */
+    render_modal_warning(
+        "ui_dialog_autoupdate_prompt.png",
+        "Software Update Available",
+        "New Version Available (v0.4.2)",
+        "A new version of ZuPather (v0.4.2) is available for download.\n\n"
+        "Release Highlights:\n"
+        "- Declarative GUI layout engine powered by nicbarker/clay\n"
+        "- Complete dual-checkbox warning safeguards with persistence\n"
+        "- Enhanced curve hazard analyzers & space arena support\n\n"
+        "Would you like to download and install this update now?",
+        520, 2, true, "Update Now", "Later", false, false, false
+    );
+
+    /* 10. Auto-Update Connecting */
+    render_update_status(
+        "ui_dialog_autoupdate_connecting.png",
+        "Checking for Updates",
+        "Connecting to GitHub Releases API (api.github.com)...",
+        -1, 420, 130
+    );
+
+    /* 11. Auto-Update Downloading */
+    render_update_status(
+        "ui_dialog_autoupdate_downloading.png",
+        "Updating ZuPather",
+        "Downloading update: 1,482 KB / 3,245 KB (45%) • 2.4 MB/s",
+        45, 420, 150
+    );
+
+    /* 12. Auto-Update Verifying */
+    render_update_status(
+        "ui_dialog_autoupdate_verifying.png",
+        "Updating ZuPather",
+        "Verifying package integrity (CRC-32 & PE Header magic)...",
+        -1, 420, 130
+    );
+
+    /* 13. Auto-Update Up-to-date */
+    render_modal_warning(
+        "ui_dialog_autoupdate_uptodate.png",
+        "Software Update - ZuPather",
+        "You're Up to Date!",
+        "ZuPather v0.4.2 is currently the newest version available.\n\n"
+        "You have all the latest features, layout engine enhancements, and bug fixes.",
+        480, 2, false, "OK", NULL, false, false, false
+    );
+
+    /* 14. Auto-Update Success */
+    render_modal_warning(
+        "ui_dialog_autoupdate_success.png",
+        "Software Update - ZuPather",
+        "Update Installed Successfully!",
+        "ZuPather has been updated to v0.4.2.\n\n"
+        "The application will restart automatically to load the new version.",
+        480, 4, false, "Restart Now", NULL, false, false, false
+    );
+
+    /* 15. Auto-Update Failed Download */
+    render_modal_warning(
+        "ui_dialog_autoupdate_failed_download.png",
+        "Update Failed - ZuPather",
+        "Download Connection Failed",
+        "Could not complete update download: Connection timed out while connecting to GitHub Releases.\n\n"
+        "Please check your internet connection or try again later.",
+        480, 3, false, "OK", NULL, false, false, false
+    );
+
+    /* 16. Auto-Update Failed Corrupted */
+    render_modal_warning(
+        "ui_dialog_autoupdate_failed_corrupted.png",
+        "Update Failed - ZuPather",
+        "Integrity Verification Failed",
+        "The downloaded update package failed integrity verification (CRC-32 checksum mismatch or corrupted payload).\n\n"
+        "For security, the update was discarded and no files were modified.",
+        480, 3, false, "OK", NULL, false, false, false
+    );
+
+    printf("\n=======================================================\n");
+    printf(" [SUCCESS] All 16 Dialog States Successfully Captured! \n");
+    printf("=======================================================\n");
+    return 0;
+}

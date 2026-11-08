@@ -3603,6 +3603,7 @@ void load_zuma_config(void) {
     g_suppress_warn_extra_paths_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressExtraPaths", 0, ini_path) != 0);
     g_suppress_warn_path_limit_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressPathLimit", 0, ini_path) != 0);
     g_suppress_warn_webp_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressWebp", 0, ini_path) != 0);
+    g_suppress_warn_extreme_curve_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressExtremeCurve", 0, ini_path) != 0);
 }
 
 void save_zuma_config(void) {
@@ -3632,6 +3633,7 @@ void save_zuma_config(void) {
     WritePrivateProfileStringA("DismissedWarnings", "SuppressExtraPaths", g_suppress_warn_extra_paths_perm ? "1" : "0", ini_path);
     WritePrivateProfileStringA("DismissedWarnings", "SuppressPathLimit", g_suppress_warn_path_limit_perm ? "1" : "0", ini_path);
     WritePrivateProfileStringA("DismissedWarnings", "SuppressWebp", g_suppress_warn_webp_perm ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("DismissedWarnings", "SuppressExtremeCurve", g_suppress_warn_extreme_curve_perm ? "1" : "0", ini_path);
     WritePrivateProfileStringA(NULL, NULL, NULL, ini_path); /* Flush cache to disk */
 }
 
@@ -3958,6 +3960,8 @@ bool g_suppress_warn_path_limit_session = false;
 bool g_suppress_warn_path_limit_perm = false;
 bool g_suppress_warn_webp_session = false;
 bool g_suppress_warn_webp_perm = false;
+bool g_suppress_warn_extreme_curve_session = false;
+bool g_suppress_warn_extreme_curve_perm = false;
 
 bool is_warning_suppressed_teleport(void) { return g_suppress_warn_teleport_session || g_suppress_warn_teleport_perm; }
 bool is_warning_suppressed_clump_trap(void) { return g_suppress_warn_clump_trap_session || g_suppress_warn_clump_trap_perm; }
@@ -3965,6 +3969,7 @@ bool is_warning_suppressed_clump_loose(void) { return g_suppress_warn_clump_loos
 bool is_warning_suppressed_extra_paths(void) { return g_suppress_warn_extra_paths_session || g_suppress_warn_extra_paths_perm; }
 bool is_warning_suppressed_path_limit(void) { return g_suppress_warn_path_limit_session || g_suppress_warn_path_limit_perm; }
 bool is_warning_suppressed_webp(void) { return g_suppress_warn_webp_session || g_suppress_warn_webp_perm; }
+bool is_warning_suppressed_extreme_curve(void) { return g_suppress_warn_extreme_curve_session || g_suppress_warn_extreme_curve_perm; }
 
 void reset_session_warnings(void) {
     g_suppress_warn_teleport_session = false;
@@ -3973,6 +3978,7 @@ void reset_session_warnings(void) {
     g_suppress_warn_extra_paths_session = false;
     g_suppress_warn_path_limit_session = false;
     g_suppress_warn_webp_session = false;
+    g_suppress_warn_extreme_curve_session = false;
 }
 
 void reset_all_warnings(void) {
@@ -3983,6 +3989,7 @@ void reset_all_warnings(void) {
     g_suppress_warn_extra_paths_perm = false;
     g_suppress_warn_path_limit_perm = false;
     g_suppress_warn_webp_perm = false;
+    g_suppress_warn_extreme_curve_perm = false;
     char ini_path[MAX_PATH] = {0};
     get_zupather_config_path(ini_path, sizeof(ini_path));
     WritePrivateProfileStringA("DismissedWarnings", NULL, NULL, ini_path);

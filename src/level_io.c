@@ -458,19 +458,31 @@ void handle_export_path(HWND hwnd) {
             has_full_tp = canvas_has_full_path_teleport();
         }
         if (has_trap || has_full_tp) {
-            char warn_body[1024];
-            snprintf(warn_body, sizeof(warn_body),
-                "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
-                "One or more curve paths being exported contain extreme ball dynamics:\r\n"
-                "%s%s\r\n"
-                "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
-                "not a functional playable game level.\r\n\r\n"
-                "Do you want to proceed with exporting this Zuma Deluxe binary path (.dat)?",
-                has_trap ? " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\r\n" : "",
-                has_full_tp ? " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n" : "");
-            int res = show_themed_choice_dialog_ex(hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body, "Proceed Anyway", "Cancel", NULL, 620, 390);
-            if (res != 1) {
-                return;
+            if (!is_warning_suppressed_extreme_curve()) {
+                char warn_body[1024];
+                snprintf(warn_body, sizeof(warn_body),
+                    "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
+                    "One or more curve paths being exported contain extreme ball dynamics:\r\n"
+                    "%s%s\r\n"
+                    "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
+                    "not a functional playable game level.\r\n\r\n"
+                    "Do you want to proceed with exporting this Zuma Deluxe binary path (.dat)?",
+                    has_trap ? " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\r\n" : "",
+                    has_full_tp ? " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n" : "");
+                bool chk_sess = false;
+                bool chk_perm = false;
+                int res = show_themed_choice_dialog_with_checkbox(
+                    hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body,
+                    "Proceed Anyway", "Cancel", NULL, 620, 0, &chk_sess, &chk_perm
+                );
+                if (chk_sess) g_suppress_warn_extreme_curve_session = true;
+                if (chk_perm) {
+                    g_suppress_warn_extreme_curve_perm = true;
+                    save_zuma_config();
+                }
+                if (res != 1) {
+                    return;
+                }
             }
         }
 

@@ -41,6 +41,30 @@ bool zupather_clay_init(void);
 void zupather_clay_set_dimensions(int width, int height);
 void zupather_clay_set_pointer_state(int mouse_x, int mouse_y, bool is_down);
 
+/* Declarative Modal Dialog Layout (calculated via Clay layout engine) */
+typedef struct {
+    RECT rc_badge;
+    RECT rc_header;
+    RECT rc_body;
+    RECT rc_chk_session;
+    RECT rc_chk_perm;
+    RECT rc_btn_primary;
+    RECT rc_btn_cancel;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayModalLayout;
+
+bool zupather_clay_layout_modal(
+    int width,
+    int hdr_h,
+    int body_h,
+    bool show_checkboxes,
+    bool has_cancel,
+    int btn_w,
+    int btn_h,
+    ZupatherClayModalLayout *out_layout
+);
+
 /* GDI Rendering Backend */
 void zupather_clay_render_gdi(HDC hdc, Clay_RenderCommandArray commands);
 

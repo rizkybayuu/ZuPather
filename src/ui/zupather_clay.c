@@ -253,3 +253,242 @@ void zupather_clay_render_gdi(HDC hdc, Clay_RenderCommandArray commands) {
         }
     }
 }
+
+/* ========================================================================= */
+/* Declarative Modal Dialog Layout (Calculated via Clay Layout Engine)       */
+/* ========================================================================= */
+bool zupather_clay_layout_modal(
+    int width,
+    int hdr_h,
+    int body_h,
+    bool show_checkboxes,
+    bool has_cancel,
+    int btn_w,
+    int btn_h,
+    ZupatherClayModalLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 560;
+    if (btn_w <= 0) btn_w = 92;
+    if (btn_h <= 0) btn_h = 28;
+    if (hdr_h < 24) hdr_h = 24;
+
+    int icon_d = 36;
+    int icon_y = 20;
+    int icon_x = 22;
+    int text_x = icon_x + icon_d + 16;
+    int text_r = width - 20;
+    int text_w = text_r - text_x;
+    if (text_w < 120) text_w = 120;
+
+    int content_bottom = icon_y + hdr_h + 8 + body_h;
+    if (content_bottom < icon_y + icon_d) content_bottom = icon_y + icon_d;
+
+    int total_h = show_checkboxes ? (content_bottom + 114) : (content_bottom + 64);
+
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, total_h);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("ModalRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIXED((float)total_h) },
+            .padding = { 20, 20, 20, 20 }
+        }
+    }) {
+        CLAY(CLAY_ID("ModalContentRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .childGap = 16
+            }
+        }) {
+            CLAY(CLAY_ID("ModalBadge"), {
+                .layout = {
+                    .sizing = { CLAY_SIZING_FIXED((float)icon_d), CLAY_SIZING_FIXED((float)icon_d) }
+                }
+            }) {}
+
+            CLAY(CLAY_ID("ModalTextColumn"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() }
+                }
+            }) {
+                CLAY(CLAY_ID("ModalHeader"), {
+                    .layout = {
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)hdr_h) }
+                    }
+                }) {}
+                CLAY(CLAY_ID("ModalGapHdrBody"), {
+                    .layout = {
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(8) }
+                    }
+                }) {}
+                CLAY(CLAY_ID("ModalBody"), {
+                    .layout = {
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)body_h) }
+                    }
+                }) {}
+                if (show_checkboxes) {
+                    CLAY(CLAY_ID("ModalGapBodyChk"), {
+                        .layout = {
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(14) }
+                        }
+                    }) {}
+                    CLAY(CLAY_ID("ModalChkSession"), {
+                        .layout = {
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) }
+                        }
+                    }) {}
+                    CLAY(CLAY_ID("ModalGapChkInner"), {
+                        .layout = {
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(4) }
+                        }
+                    }) {}
+                    CLAY(CLAY_ID("ModalChkPerm"), {
+                        .layout = {
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) }
+                        }
+                    }) {}
+                }
+            }
+        }
+
+        CLAY(CLAY_ID("ModalGapContentButtons"), {
+            .layout = {
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) }
+            }
+        }) {}
+
+        CLAY(CLAY_ID("ModalButtonRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)btn_h) },
+                .childAlignment = { .x = CLAY_ALIGN_X_RIGHT, .y = CLAY_ALIGN_Y_CENTER },
+                .childGap = 10
+            }
+        }) {
+            if (has_cancel) {
+                CLAY(CLAY_ID("ModalBtnPrimary"), {
+                    .layout = {
+                        .sizing = { CLAY_SIZING_FIXED((float)btn_w), CLAY_SIZING_FIXED((float)btn_h) }
+                    }
+                }) {}
+                CLAY(CLAY_ID("ModalBtnCancel"), {
+                    .layout = {
+                        .sizing = { CLAY_SIZING_FIXED((float)btn_w), CLAY_SIZING_FIXED((float)btn_h) }
+                    }
+                }) {}
+            } else {
+                CLAY(CLAY_ID("ModalBtnPrimary"), {
+                    .layout = {
+                        .sizing = { CLAY_SIZING_FIXED((float)btn_w), CLAY_SIZING_FIXED((float)btn_h) }
+                    }
+                }) {}
+            }
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    /* Retrieve exact bounding boxes from Clay layout */
+    Clay_ElementData badgeData = Clay_GetElementData(CLAY_ID("ModalBadge"));
+    if (badgeData.found) {
+        out_layout->rc_badge = (RECT){
+            (int)badgeData.boundingBox.x,
+            (int)badgeData.boundingBox.y,
+            (int)(badgeData.boundingBox.x + badgeData.boundingBox.width),
+            (int)(badgeData.boundingBox.y + badgeData.boundingBox.height)
+        };
+    } else {
+        out_layout->rc_badge = (RECT){ icon_x, icon_y, icon_x + icon_d, icon_y + icon_d };
+    }
+
+    Clay_ElementData hdrData = Clay_GetElementData(CLAY_ID("ModalHeader"));
+    if (hdrData.found) {
+        out_layout->rc_header = (RECT){
+            (int)hdrData.boundingBox.x,
+            (int)hdrData.boundingBox.y,
+            (int)(hdrData.boundingBox.x + hdrData.boundingBox.width),
+            (int)(hdrData.boundingBox.y + hdrData.boundingBox.height)
+        };
+    } else {
+        out_layout->rc_header = (RECT){ text_x, icon_y + 2, text_r, icon_y + 2 + hdr_h };
+    }
+
+    Clay_ElementData bodyData = Clay_GetElementData(CLAY_ID("ModalBody"));
+    if (bodyData.found) {
+        out_layout->rc_body = (RECT){
+            (int)bodyData.boundingBox.x,
+            (int)bodyData.boundingBox.y,
+            (int)(bodyData.boundingBox.x + bodyData.boundingBox.width),
+            (int)(bodyData.boundingBox.y + bodyData.boundingBox.height)
+        };
+    } else {
+        int body_y = icon_y + hdr_h + 8;
+        out_layout->rc_body = (RECT){ text_x, body_y, text_r, body_y + body_h };
+    }
+
+    if (show_checkboxes) {
+        Clay_ElementData chkSessData = Clay_GetElementData(CLAY_ID("ModalChkSession"));
+        if (chkSessData.found) {
+            out_layout->rc_chk_session = (RECT){
+                (int)chkSessData.boundingBox.x,
+                (int)chkSessData.boundingBox.y,
+                (int)(chkSessData.boundingBox.x + chkSessData.boundingBox.width),
+                (int)(chkSessData.boundingBox.y + chkSessData.boundingBox.height)
+            };
+        }
+        Clay_ElementData chkPermData = Clay_GetElementData(CLAY_ID("ModalChkPerm"));
+        if (chkPermData.found) {
+            out_layout->rc_chk_perm = (RECT){
+                (int)chkPermData.boundingBox.x,
+                (int)chkPermData.boundingBox.y,
+                (int)(chkPermData.boundingBox.x + chkPermData.boundingBox.width),
+                (int)(chkPermData.boundingBox.y + chkPermData.boundingBox.height)
+            };
+        }
+    }
+
+    Clay_ElementData btnPrimaryData = Clay_GetElementData(CLAY_ID("ModalBtnPrimary"));
+    if (btnPrimaryData.found) {
+        out_layout->rc_btn_primary = (RECT){
+            (int)btnPrimaryData.boundingBox.x,
+            (int)btnPrimaryData.boundingBox.y,
+            (int)(btnPrimaryData.boundingBox.x + btnPrimaryData.boundingBox.width),
+            (int)(btnPrimaryData.boundingBox.y + btnPrimaryData.boundingBox.height)
+        };
+    } else {
+        int btn_y = total_h - 20 - btn_h;
+        int btn_x = width - 20 - btn_w;
+        if (has_cancel) btn_x -= (btn_w + 10);
+        out_layout->rc_btn_primary = (RECT){ btn_x, btn_y, btn_x + btn_w, btn_y + btn_h };
+    }
+
+    if (has_cancel) {
+        Clay_ElementData btnCancelData = Clay_GetElementData(CLAY_ID("ModalBtnCancel"));
+        if (btnCancelData.found) {
+            out_layout->rc_btn_cancel = (RECT){
+                (int)btnCancelData.boundingBox.x,
+                (int)btnCancelData.boundingBox.y,
+                (int)(btnCancelData.boundingBox.x + btnCancelData.boundingBox.width),
+                (int)(btnCancelData.boundingBox.y + btnCancelData.boundingBox.height)
+            };
+        } else {
+            int btn_y = total_h - 20 - btn_h;
+            int btn_x = width - 20 - btn_w;
+            out_layout->rc_btn_cancel = (RECT){ btn_x, btn_y, btn_x + btn_w, btn_y + btn_h };
+        }
+    }
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = total_h;
+    return true;
+}
