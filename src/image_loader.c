@@ -167,6 +167,7 @@ static bool is_webp_file(const char *filepath, const uint8_t *header, size_t hea
 }
 
 static HBITMAP create_premultiplied_dib(int width, int height, const uint8_t *bgra, void **out_bits, HDC *out_dc) {
+    if (width <= 0 || height <= 0) return NULL;
     BITMAPINFO bmi;
     memset(&bmi, 0, sizeof(bmi));
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -175,6 +176,7 @@ static HBITMAP create_premultiplied_dib(int width, int height, const uint8_t *bg
     bmi.bmiHeader.biPlanes = 1;
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
+    bmi.bmiHeader.biSizeImage = (DWORD)((size_t)width * height * 4);
 
     void *bits = NULL;
     HBITMAP hbm = CreateDIBSection(NULL, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
@@ -214,11 +216,12 @@ static bool load_webp_internal(const char *filepath, CanvasImage *out_img) {
         return false;
     }
 
-    uint8_t *file_data = (uint8_t*)malloc(fsize);
+    uint8_t *file_data = (uint8_t*)malloc((size_t)fsize + 64);
     if (!file_data) {
         fclose(f);
         return false;
     }
+    memset(file_data + fsize, 0, 64);
 
     if (fread(file_data, 1, fsize, f) != (size_t)fsize) {
         free(file_data);
@@ -235,7 +238,7 @@ static bool load_webp_internal(const char *filepath, CanvasImage *out_img) {
     WebPAnimDecoderOptions dec_opt;
     WebPAnimDecoderOptionsInit(&dec_opt);
     dec_opt.color_mode = MODE_BGRA;
-    dec_opt.use_threads = 1;
+    dec_opt.use_threads = 0;
 
     WebPAnimDecoder *dec = WebPAnimDecoderNew(&webp_data, &dec_opt);
     if (dec) {
@@ -283,9 +286,7 @@ static bool load_webp_internal(const char *filepath, CanvasImage *out_img) {
             wctx->cur_frame_delay_ms = first_dur;
             wctx->prev_timestamp_ms = first_timestamp;
 
-            out_img->webp_ctx = wctx;
             out_img->media_type = MEDIA_TYPE_ANIMATED_WEBP;
-            out_img->is_animated = true;
             out_img->is_video = false;
             out_img->frame_count = (int)info.frame_count;
             out_img->cur_frame_idx = 0;
@@ -301,9 +302,10 @@ static bool load_webp_internal(const char *filepath, CanvasImage *out_img) {
             out_img->first_frame_hbm = create_premultiplied_dib(w, h, first_buf, &out_img->first_frame_bits, &out_img->first_frame_hdc);
 
             if (bits && w > 0 && h > 0) {
-                out_img->orig_bits = malloc((size_t)w * h * 4);
+                out_img->orig_bits = malloc(((size_t)w * h * 4) + 64);
                 if (out_img->orig_bits) {
                     memcpy(out_img->orig_bits, bits, (size_t)w * h * 4);
+                    memset((uint8_t*)out_img->orig_bits + ((size_t)w * h * 4), 0, 64);
                     out_img->orig_width = w;
                     out_img->orig_height = h;
                 }
@@ -316,6 +318,11 @@ static bool load_webp_internal(const char *filepath, CanvasImage *out_img) {
             const char *name_start = last_slash ? (last_slash + 1) : filepath;
             strncpy(out_img->filename, name_start, sizeof(out_img->filename) - 1);
             image_get_basename_no_ext(filepath, out_img->display_name, sizeof(out_img->display_name));
+
+            /* Publish WebP animation context last with memory barrier */
+            MemoryBarrier();
+            out_img->webp_ctx = wctx;
+            out_img->is_animated = true;
             return true;
         }
         WebPAnimDecoderDelete(dec);
@@ -879,9 +886,10 @@ bool image_load_from_file(const char *filepath, CanvasImage *out_img) {
 
     if (ok) {
         if (out_img->bits && out_img->width > 0 && out_img->height > 0 && !out_img->orig_bits) {
-            out_img->orig_bits = malloc((size_t)out_img->width * out_img->height * 4);
+            out_img->orig_bits = malloc(((size_t)out_img->width * out_img->height * 4) + 64);
             if (out_img->orig_bits) {
                 memcpy(out_img->orig_bits, out_img->bits, (size_t)out_img->width * out_img->height * 4);
+                memset((uint8_t*)out_img->orig_bits + ((size_t)out_img->width * out_img->height * 4), 0, 64);
                 out_img->orig_width = out_img->width;
                 out_img->orig_height = out_img->height;
             }
@@ -1024,9 +1032,10 @@ bool image_load_from_memory(const void *data, size_t size, CanvasImage *out_img)
     strncpy(out_img->display_name, "embedded_resource", sizeof(out_img->display_name) - 1);
 
     if (bits && w > 0 && h > 0 && !out_img->orig_bits) {
-        out_img->orig_bits = malloc((size_t)w * h * 4);
+        out_img->orig_bits = malloc(((size_t)w * h * 4) + 64);
         if (out_img->orig_bits) {
             memcpy(out_img->orig_bits, bits, (size_t)w * h * 4);
+            memset((uint8_t*)out_img->orig_bits + ((size_t)w * h * 4), 0, 64);
             out_img->orig_width = w;
             out_img->orig_height = h;
         }
@@ -1090,10 +1099,13 @@ bool image_advance_animation(CanvasImage *img) {
                         dst[p * 4 + 2] = (uint8_t)(((int)buf[p * 4 + 2] * a) / 255);
                         dst[p * 4 + 3] = a;
                     }
-                } else if (img->width > 0 && img->height > 0) {
+                } else if (img->width > 0 && img->height > 0 && wctx->canvas_w > 0 && wctx->canvas_h > 0) {
                     /* Scaled animated WebP overlay - decode to full frame then resample */
                     if (!wctx->premul_buf) {
-                        wctx->premul_buf = (uint8_t*)malloc((size_t)wctx->canvas_w * wctx->canvas_h * 4);
+                        wctx->premul_buf = (uint8_t*)malloc(((size_t)wctx->canvas_w * wctx->canvas_h * 4) + 64);
+                        if (wctx->premul_buf) {
+                            memset(wctx->premul_buf + ((size_t)wctx->canvas_w * wctx->canvas_h * 4), 0, 64);
+                        }
                     }
                     if (wctx->premul_buf) {
                         int total_px = wctx->canvas_w * wctx->canvas_h;
@@ -1202,6 +1214,10 @@ bool image_advance_animation(CanvasImage *img) {
 
 void image_free(CanvasImage *img) {
     if (!img) return;
+
+    /* Mark animation inactive immediately and barrier before freeing animation contexts */
+    img->is_animated = false;
+    MemoryBarrier();
 
     if (img->video_ctx) {
 #if defined(_WIN32) && !defined(__APPLE__)
@@ -1891,7 +1907,7 @@ static bool export_webp_file(
             WebPAnimDecoderOptions dec_opt;
             WebPAnimDecoderOptionsInit(&dec_opt);
             dec_opt.color_mode = MODE_BGRA;
-            dec_opt.use_threads = 1;
+            dec_opt.use_threads = 0;
 
             WebPAnimDecoder *dec = WebPAnimDecoderNew(&webp_in, &dec_opt);
             if (dec) {
@@ -1914,9 +1930,11 @@ static bool export_webp_file(
 
                         uint8_t *scaled_bits = NULL;
                         if (place_w != img->width || place_h != img->height) {
-                            scaled_bits = (uint8_t*)malloc((size_t)place_w * place_h * 4);
+                            scaled_bits = (uint8_t*)malloc(((size_t)place_w * place_h * 4) + 64);
+                            if (scaled_bits) memset(scaled_bits + ((size_t)place_w * place_h * 4), 0, 64);
                         }
-                        uint8_t *canvas_bits = (place_w != out_w || place_h != out_h || place_x != 0 || place_y != 0) ? (uint8_t*)malloc((size_t)out_w * out_h * 4) : NULL;
+                        uint8_t *canvas_bits = (place_w != out_w || place_h != out_h || place_x != 0 || place_y != 0) ? (uint8_t*)malloc(((size_t)out_w * out_h * 4) + 64) : NULL;
+                        if (canvas_bits) memset(canvas_bits + ((size_t)out_w * out_h * 4), 0, 64);
                         int prev_timestamp_ms = 0;
                         int frame_idx = 0;
                         int max_frames = (max_frames_limit > 0) ? max_frames_limit : (int)info.frame_count;

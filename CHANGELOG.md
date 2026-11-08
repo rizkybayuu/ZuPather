@@ -5,6 +5,30 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-11-08
+
+### Added
+- **Hybrid ZPV1 Trailer Engine & Sub-Pixel Waypoint Reconstruction (`src/bezier_path.c`, `src/bezier_path.h`)**:
+  - Implemented lossless `ZPV1` EOF trailer serialization appended to CURV Version 2 containers, embedding unconstrained IEEE 754 32-bit float coordinates (`x`, `y`), tunnel flags, visual layer priorities, and departure portal flags (`ZPV1_FLAG_TELEPORT` = `0x80`).
+  - Added continuous Bezier curve reconstruction across portal gaps during `bezier_path_import_dat_ex`, dynamically reconstructing smooth control points and tangent handles directly from the primary CURV stream when a trailer is detected.
+  - Implemented sub-pixel arc-length ($S$) coordinate projection along cached path waypoints (`path->cache.S`), ensuring portal exit points on short spans (such as 10 px intervals) roundtrip with sub-pixel precision.
+- **Instant Portal Teleportation Authoring & Clump Integration (`src/canvas_render.c`, `src/hud_overlay.c`, `src/zupather_state.c`)**:
+  - Added instant portal teleportation authoring via dedicated Clump `+1.00` mode (`[1] Button` in HUD, Clump Brush, and property edit boxes).
+  - Integrated ZuCompleluxe v0.6.2+ detection badges and canvas tooltips informing users that portal teleportation is active.
+- **Testing-Only Extreme Curve Warning Safeguards (`src/dialog_modals.c`)**:
+  - Added modal warning dialog (`SaveCanvasModalProc`) detecting extreme chaos/testing configurations: Clump `-1.00` (Ball Trap / 0.0 px spacing where balls stall permanently) and 100% Full-Path Teleportation (instant loss where path start and end collide immediately).
+- **macOS Atomic Shims (`src/compat/win32_macos_shim.h`)**:
+  - Defined Win32 atomic intrinsic emulations (`MemoryBarrier`, `InterlockedIncrement`, `InterlockedDecrement`, `InterlockedCompareExchange`) via GCC/Clang `__sync_*` built-ins to maintain seamless compilation on macOS Apple Silicon and Intel targets.
+
+### Changed
+- **Asynchronous Canvas I/O Thread Safety & Animation Suppression (`src/dialog_modals.c`, `src/zupather_ui.c`)**:
+  - Introduced global atomic counter `g_bg_canvas_io_busy` safeguarding background save/open worker threads (`SaveWorkerThread`, `OpenWorkerThread`).
+  - Suppressed media animation timer ticks (`IDT_MEDIA_ANIMATION`) while background I/O operations are active, eliminating race conditions and rendering jitter.
+- **WebP Memory Safety & Decoupled Threading (`src/image_loader.c`)**:
+  - Added 64-byte zero-initialized SIMD padding across raw WebP file and premultiplied image allocations to eliminate potential out-of-bounds reads during multi-threaded rasterization.
+  - Set `dec_opt.use_threads = 0` during animated WebP export to guarantee deterministic single-threaded decoding stability.
+  - Placed explicit `MemoryBarrier()` calls prior to freeing animated WebP context memory in `image_free`.
+
 ## [0.4] - 2026-11-07
 
 Major performance and architecture milestone introducing the **Viewport GPU Acceleration & 60+ FPS Surface Caching Engine**, **Canvas & Bezier Coordinate Clamping Safeguards**, dedicated **Settings & Preferences (`Ctrl+,`)**, **In-App Asynchronous Update Checker**, a redesigned symmetrical **About ZuPather Modal Dialog**, and cross-platform **macOS Cocoa/CoreGraphics parity**.

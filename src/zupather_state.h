@@ -316,7 +316,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 
 #define RIGHT_PANEL_WIDTH         254
 #define TOOLBAR_NEEDED_WIDTH      620
-#define ZUPATHER_VERSION_STR      "v0.4"
+#define ZUPATHER_VERSION_STR      "v0.4.1"
 #define ZUPATHER_GITHUB_REPO_URL  "https://github.com/rizkybayuu/ZuPather"
 #define ZUPATHER_GITHUB_API_URL   "https://api.github.com/repos/rizkybayuu/ZuPather/releases/latest"
 #define ZUPATHER_KOFI_URL         "https://ko-fi.com/rizkybayuu_/tip"
@@ -514,6 +514,7 @@ extern AppTheme           g_current_theme;
 extern HMENU g_hmenu_action_history;
 
 extern bool        g_has_canvas;
+extern volatile LONG g_bg_canvas_io_busy;
 extern char        g_canvas_name[128];
 extern char        g_canvas_title[128];
 extern int         g_canvas_w;
@@ -740,6 +741,8 @@ extern bool g_in_clamp_dist_update;
 void sync_clamp_dist_edit_box(void);
 void sync_active_clamp_span_value(float new_val);
 void sync_active_prio_span_value(uint8_t new_val);
+bool canvas_has_zero_clump_trap(void);
+bool canvas_has_full_path_teleport(void);
 
 extern int  g_tb_scroll_x;
 extern bool g_is_dragging_thumb;

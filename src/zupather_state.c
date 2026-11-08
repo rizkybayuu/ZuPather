@@ -65,6 +65,7 @@ AutoUpdateMode g_auto_update_mode = AUTO_UPDATE_ASK; /* Default: Always Ask */
 
 /* Canvas State (Initial launch has NO canvas) */
 bool        g_has_canvas       = false;
+volatile LONG g_bg_canvas_io_busy = 0;
 char        g_canvas_name[128]  = "";
 char        g_canvas_title[128] = "";
 int         g_canvas_w          = DEFAULT_CANVAS_WIDTH;
@@ -318,6 +319,20 @@ void sync_active_prio_span_value(uint8_t new_val) {
         SetWindowTextA(g_edit_prio, buf);
         g_in_prio_update = false;
     }
+}
+
+bool canvas_has_zero_clump_trap(void) {
+    for (int p = 0; p < g_path_count; ++p) {
+        if (bezier_path_has_zero_clump_trap(&g_paths[p])) return true;
+    }
+    return false;
+}
+
+bool canvas_has_full_path_teleport(void) {
+    for (int p = 0; p < g_path_count; ++p) {
+        if (bezier_path_has_full_path_teleport(&g_paths[p])) return true;
+    }
+    return false;
 }
 
 /* Toolbar Scroll & Dragging State */
@@ -1648,6 +1663,12 @@ void bgalpha_generate_masks(LevelBackgroundAlpha *ba) {
                                     &ba->hbm_mask_dark, &ba->hdc_mask_dark);
 }
 
+static bool file_exists_regular(const char *path) {
+    if (!path || !path[0]) return false;
+    DWORD attr = GetFileAttributesA(path);
+    return (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY));
+}
+
 void load_default_cutout_sprite(void) {
     static bool s_attempted = false;
     if (s_attempted || g_has_default_cutout_img) return;
@@ -1663,12 +1684,11 @@ void load_default_cutout_sprite(void) {
     char cutout_path[MAX_PATH];
     snprintf(cutout_path, sizeof(cutout_path), "%sassets\\media\\CUTOUT.png", exe_dir);
 
-    bool loaded = image_load_from_file(cutout_path, &g_default_cutout_img);
-    if (!loaded) {
+    bool loaded = false;
+    if (file_exists_regular(cutout_path)) {
+        loaded = image_load_from_file(cutout_path, &g_default_cutout_img);
+    } else if (file_exists_regular("assets\\media\\CUTOUT.png")) {
         loaded = image_load_from_file("assets\\media\\CUTOUT.png", &g_default_cutout_img);
-    }
-    if (!loaded) {
-        loaded = image_load_from_file("D:\\Files\\Project\\Reverse Engineer\\ZuPather - Zuma Deluxe Path Maker\\assets\\media\\CUTOUT.png", &g_default_cutout_img);
     }
 
     if (loaded) {
@@ -1696,17 +1716,17 @@ void load_default_sprite_sprite(void) {
     char sprite_path[MAX_PATH];
     snprintf(sprite_path, sizeof(sprite_path), "%sassets\\media\\SPRITE.png", exe_dir);
 
-    if (image_load_from_file(sprite_path, &g_default_sprite_img)) {
-        g_has_default_sprite_img = true;
-        return;
+    if (file_exists_regular(sprite_path)) {
+        if (image_load_from_file(sprite_path, &g_default_sprite_img)) {
+            g_has_default_sprite_img = true;
+            return;
+        }
     }
-    if (image_load_from_file("assets\\media\\SPRITE.png", &g_default_sprite_img)) {
-        g_has_default_sprite_img = true;
-        return;
-    }
-    if (image_load_from_file("D:\\Files\\Project\\Reverse Engineer\\ZuPather - Zuma Deluxe Path Maker\\assets\\media\\SPRITE.png", &g_default_sprite_img)) {
-        g_has_default_sprite_img = true;
-        return;
+    if (file_exists_regular("assets\\media\\SPRITE.png")) {
+        if (image_load_from_file("assets\\media\\SPRITE.png", &g_default_sprite_img)) {
+            g_has_default_sprite_img = true;
+            return;
+        }
     }
 }
 
@@ -1726,12 +1746,16 @@ void load_default_bgalpha_sprite(void) {
     snprintf(bgalpha_path, sizeof(bgalpha_path), "%sassets\\media\\BGALPHA.png", exe_dir);
 
     bool loaded = false;
-    if (image_load_from_file(bgalpha_path, &g_default_bgalpha_img)) {
-        g_has_default_bgalpha_img = true;
-        loaded = true;
-    } else if (image_load_from_file("assets\\media\\BGALPHA.png", &g_default_bgalpha_img)) {
-        g_has_default_bgalpha_img = true;
-        loaded = true;
+    if (file_exists_regular(bgalpha_path)) {
+        if (image_load_from_file(bgalpha_path, &g_default_bgalpha_img)) {
+            g_has_default_bgalpha_img = true;
+            loaded = true;
+        }
+    } else if (file_exists_regular("assets\\media\\BGALPHA.png")) {
+        if (image_load_from_file("assets\\media\\BGALPHA.png", &g_default_bgalpha_img)) {
+            g_has_default_bgalpha_img = true;
+            loaded = true;
+        }
     }
     if (loaded && g_default_bgalpha_img.hbm && !g_default_bgalpha_hdc_light) {
         generate_bgalpha_masks_internal(
@@ -2595,7 +2619,7 @@ void update_status_bar(void) {
         const char *sub_name = "Draw Mode";
         if (g_curve_submode == CURVE_SUBMODE_PRIORITY) sub_name = "Priority Mode";
         else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) sub_name = "Tunnel Mode";
-        else if (g_curve_submode == CURVE_SUBMODE_CLAMP) sub_name = "Clamp Mode";
+        else if (g_curve_submode == CURVE_SUBMODE_CLAMP) sub_name = "Clump Mode";
         int sel_node_cnt = 0;
         for (int p = 0; p < g_path_count; ++p) {
             for (int i = 0; i < g_paths[p].node_count; ++i) {
@@ -2617,12 +2641,26 @@ void update_status_bar(void) {
                          sub_name, g_active_path_idx + 1, g_paths[g_active_path_idx].name, g_paths[g_active_path_idx].node_count);
             } else if (g_curve_submode == CURVE_SUBMODE_CLAMP) {
                 float sp_px = clamp_to_pixel_spacing(g_var_clamp_val);
-                if (sp_px == (float)INFINITY) {
+                if (g_var_clamp_val >= 0.995f) {
+                    bool full_tp = (g_active_path_idx >= 0 && g_active_path_idx < g_path_count) &&
+                                   bezier_path_has_full_path_teleport(&g_paths[g_active_path_idx]);
+                    if (full_tp) {
+                        snprintf(buf_info, sizeof(buf_info),
+                                 "Curve [Clump Mode] | Value: +1.00 (Teleport) | WARNING: Full-Path Teleport (Instant Loss [Testing])");
+                    } else {
+                        snprintf(buf_info, sizeof(buf_info),
+                                 "Curve [Clump Mode] | Value: +1.00 (Teleport / Gaps: Inf) [ZuCompleluxe v0.6.2+ | Vanilla & v0.6.1.4: Max Loose]");
+                    }
+                } else if (g_var_clamp_val <= -0.995f) {
                     snprintf(buf_info, sizeof(buf_info),
-                             "Curve [Clamp Mode] | Value: +1.00 (Infinity - Teleport) | LMB Drag: Paint Portal Teleport Span");
+                             "Curve [Clump Mode] | Value: -1.00 (0.0 px - Ball Trap | Len: Inf [Testing]) | LMB Drag: Paint Trap Span");
+                } else if (sp_px > 40.7f) {
+                    snprintf(buf_info, sizeof(buf_info),
+                             "Curve [Clump Mode] | Value: %+.2f (Spacing: %.1f px) [ZuCompleluxe v0.6.2+ Exact | Vanilla Cap: ~41-57 px]",
+                             g_var_clamp_val, sp_px);
                 } else {
                     snprintf(buf_info, sizeof(buf_info),
-                             "Curve [Clamp Mode] | Value: %+.2f (Spacing: %.1f px) | LMB Drag: Paint Clamping Span",
+                             "Curve [Clump Mode] | Value: %+.2f (Spacing: %.1f px) | LMB Drag: Paint Clump Span",
                              g_var_clamp_val, sp_px);
                 }
             } else {
@@ -3801,7 +3839,13 @@ static LONG WINAPI crash_exception_filter(EXCEPTION_POINTERS *ep) {
             case EXCEPTION_STACK_OVERFLOW: fprintf(f, " (EXCEPTION_STACK_OVERFLOW)"); break;
             default: break;
         }
-        fprintf(f, "\n Faulting Instruction Address: 0x%p\n", addr);
+        HMODULE h_mod = GetModuleHandleA(NULL);
+        ULONG_PTR mod_base = (ULONG_PTR)h_mod;
+        fprintf(f, "\n Faulting Instruction Address: 0x%p", addr);
+        if (h_mod && (ULONG_PTR)addr >= mod_base) {
+            fprintf(f, " (Module ImageBase: 0x%p, Faulting RVA: +0x%lX)", (void*)mod_base, (unsigned long)((ULONG_PTR)addr - mod_base));
+        }
+        fprintf(f, "\n");
 
         /* Context Record (CPU Registers) */
         if (ep->ContextRecord) {

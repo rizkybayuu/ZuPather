@@ -1613,6 +1613,23 @@ static inline DWORD GetFullPathNameA(LPCSTR lpFileName, DWORD nBufferLength, LPS
 }
 #define GetFullPathName GetFullPathNameA
 
+/* Win32 Memory Barrier and Interlocked Atomics Emulation */
+#ifndef MemoryBarrier
+#define MemoryBarrier() __sync_synchronize()
+#endif
+
+static inline LONG InterlockedIncrement(LONG volatile *addend) {
+    return __sync_add_and_fetch(addend, 1);
+}
+
+static inline LONG InterlockedDecrement(LONG volatile *addend) {
+    return __sync_sub_and_fetch(addend, 1);
+}
+
+static inline LONG InterlockedCompareExchange(LONG volatile *dest, LONG exch, LONG comp) {
+    return __sync_val_compare_and_swap(dest, comp, exch);
+}
+
 #ifdef __cplusplus
 }
 #endif

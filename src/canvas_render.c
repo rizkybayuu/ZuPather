@@ -3026,22 +3026,27 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
             if (g_curve_submode == CURVE_SUBMODE_CLAMP) {
                 float sp_px = clamp_to_pixel_spacing(g_var_hover_clamp);
                 if (g_var_hover_clamp >= 0.995f) {
-                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clamp: +1.00 (Infinity - Teleport)",
+                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clump: +1.00 (Teleport - ZuCompleluxe v0.6.2+)",
                              g_active_path_idx + 1, g_var_hover_s);
                     badge_border = RGB(255, 255, 255);
                     pt_col = RGB(255, 255, 255);
+                } else if (g_var_hover_clamp <= -0.995f) {
+                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clump: -1.00 (0.0 px - Ball Trap | Len: Inf [Testing])",
+                             g_active_path_idx + 1, g_var_hover_s);
+                    badge_border = RGB(255, 60, 60);
+                    pt_col = RGB(255, 60, 60);
                 } else if (g_var_hover_clamp < -0.005f) {
-                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clamp: %+.2f (%.1f px Clump)",
+                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clump: %+.2f (%.1f px Clump)",
                              g_active_path_idx + 1, g_var_hover_s, g_var_hover_clamp, sp_px);
                     badge_border = RGB(255, 60, 60);
                     pt_col = RGB(255, 60, 60);
                 } else if (g_var_hover_clamp > 0.005f) {
-                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clamp: %+.2f (%.1f px Loose)",
+                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clump: %+.2f (%.1f px Loose)",
                              g_active_path_idx + 1, g_var_hover_s, g_var_hover_clamp, sp_px);
                     badge_border = RGB(255, 255, 255);
                     pt_col = RGB(255, 255, 255);
                 } else {
-                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clamp: 0.00 (Normal - 32 px)",
+                    snprintf(badge_txt, sizeof(badge_txt), "Path #%d [s: %.0f px] | Clump: 0.00 (Normal - 32 px)",
                              g_active_path_idx + 1, g_var_hover_s);
                     badge_border = RGB(255, 215, 0); /* Kuning (Normal 0.00) */
                     pt_col = RGB(255, 215, 0);
@@ -3093,16 +3098,19 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
                 if (g_curve_submode == CURVE_SUBMODE_CLAMP) {
                     float sp_px = clamp_to_pixel_spacing(g_var_clamp_val);
                     if (g_var_clamp_val >= 0.995f) {
-                        snprintf(badge_txt, sizeof(badge_txt), "Clamp Brush | +1.00 (Infinity - Teleport)");
+                        snprintf(badge_txt, sizeof(badge_txt), "Clump Brush | +1.00 (Teleport - ZuCompleluxe v0.6.2+)");
                         badge_border = RGB(255, 255, 255);
+                    } else if (g_var_clamp_val <= -0.995f) {
+                        snprintf(badge_txt, sizeof(badge_txt), "Clump Brush | -1.00 (0.0 px - Ball Trap | Len: Inf [Testing])");
+                        badge_border = RGB(255, 60, 60);
                     } else if (g_var_clamp_val < -0.005f) {
-                        snprintf(badge_txt, sizeof(badge_txt), "Clamp Brush | %+.2f (%.1f px Clump)", g_var_clamp_val, sp_px);
+                        snprintf(badge_txt, sizeof(badge_txt), "Clump Brush | %+.2f (%.1f px Clump)", g_var_clamp_val, sp_px);
                         badge_border = RGB(255, 60, 60);
                     } else if (g_var_clamp_val > 0.005f) {
-                        snprintf(badge_txt, sizeof(badge_txt), "Clamp Brush | %+.2f (%.1f px Loose)", g_var_clamp_val, sp_px);
+                        snprintf(badge_txt, sizeof(badge_txt), "Clump Brush | %+.2f (%.1f px Loose)", g_var_clamp_val, sp_px);
                         badge_border = RGB(255, 255, 255);
                     } else {
-                        snprintf(badge_txt, sizeof(badge_txt), "Clamp Brush | 0.00 (Normal - 32 px)");
+                        snprintf(badge_txt, sizeof(badge_txt), "Clump Brush | 0.00 (Normal - 32 px)");
                         badge_border = RGB(255, 215, 0); /* Kuning (Normal 0.00) */
                     }
                 } else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) {
@@ -3856,6 +3864,15 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
     /* 2. Canvas Geometry */
     RECT rc_canvas;
     get_canvas_screen_rect(client_w, work_h, &rc_canvas);
+
+    if (InterlockedCompareExchange(&g_bg_canvas_io_busy, 0, 0) > 0) {
+        /* Render clean canvas sheet and return early while background worker thread is mutating assets */
+        HBRUSH canvas_brush = CreateSolidBrush(th->canvas_bg);
+        FillRect(mem_dc, &rc_canvas, canvas_brush);
+        DeleteObject(canvas_brush);
+        BitBlt(hdc, 0, TOOLBAR_HEIGHT, client_w, work_h, mem_dc, 0, TOOLBAR_HEIGHT, SRCCOPY);
+        return;
+    }
 
     /* 3. Outside Background Image (Anchored by Fit/Alignment - 50% Opacity) */
     if (g_has_bg_image && g_canvas_img.hbm && g_canvas_img.hdc_mem) {

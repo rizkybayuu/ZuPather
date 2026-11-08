@@ -2129,6 +2129,25 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 }
             } else {
                 RECT rc_empty = rc_strip;
+                bool has_trap = canvas_has_zero_clump_trap();
+                bool has_full_tp = canvas_has_full_path_teleport();
+                if (has_trap || has_full_tp) {
+                    char warn_body[1024];
+                    snprintf(warn_body, sizeof(warn_body),
+                        "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
+                        "One or more curve paths contain extreme ball flow configurations:\r\n"
+                        "%s%s\r\n"
+                        "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
+                        "not a functional playable game level.\r\n\r\n"
+                        "Do you want to proceed with saving this canvas project?",
+                        has_trap ? " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\r\n" : "",
+                        has_full_tp ? " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n" : "");
+                    int res = show_themed_choice_dialog_ex(hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body, "Proceed Anyway", "Cancel", NULL, 620, 390);
+                    if (res != 1) {
+                        break;
+                    }
+                }
+
                 if (g_map_is_space) {
                     COLORREF sp_card_bg = (g_current_theme == THEME_DARK) ? RGB(38, 24, 56) : RGB(244, 236, 252);
                     COLORREF sp_card_bd = (g_current_theme == THEME_DARK) ? RGB(140, 70, 220) : RGB(160, 90, 230);
@@ -3151,6 +3170,7 @@ void show_saving_canvas_modal(HWND parent_hwnd, const char *canvas_name, const c
 
     undo_ensure_baseline();
 
+    InterlockedIncrement(&g_bg_canvas_io_busy);
     HANDLE h_thread = CreateThread(NULL, 0, SaveWorkerThread, params, 0, NULL);
 
     MSG msg;
@@ -3162,6 +3182,10 @@ void show_saving_canvas_modal(HWND parent_hwnd, const char *canvas_name, const c
     if (h_thread) {
         WaitForSingleObject(h_thread, INFINITE);
         CloseHandle(h_thread);
+    }
+    InterlockedDecrement(&g_bg_canvas_io_busy);
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        InvalidateRect(parent_hwnd, NULL, FALSE);
     }
 
     if (state.save_success) {
@@ -3477,6 +3501,7 @@ void show_opening_canvas_modal(HWND parent_hwnd, const char *folder_path) {
         params->hwnd_parent = parent_hwnd;
     }
 
+    InterlockedIncrement(&g_bg_canvas_io_busy);
     HANDLE h_thread = CreateThread(NULL, 0, OpenWorkerThread, params, 0, NULL);
 
     MSG msg;
@@ -3488,6 +3513,10 @@ void show_opening_canvas_modal(HWND parent_hwnd, const char *folder_path) {
     if (h_thread) {
         WaitForSingleObject(h_thread, INFINITE);
         CloseHandle(h_thread);
+    }
+    InterlockedDecrement(&g_bg_canvas_io_busy);
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        InvalidateRect(parent_hwnd, NULL, FALSE);
     }
 
     if (state.open_success) {

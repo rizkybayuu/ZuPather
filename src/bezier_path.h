@@ -13,26 +13,26 @@
 #define INFINITY (__builtin_inff())
 #endif
 
-#define CLAMP_MIN_DIST_PX 0.5f
+#define CLAMP_MIN_DIST_PX 0.0f
 
-/* Map clamp value [-1.0 .. +1.0] to ball center-to-center pixel spacing:
- *   c = -1.0  -> 0.5 px (minimum non-zero threshold so balls still advance to skull)
- *   c =  0.0  -> 32.0 px (standard Zuma ball diameter)
- *   c -> +1.0 -> approaches INFINITY (Teleport at c >= 0.995f)
+/* Map clump value [-1.0 .. +1.0] to ball center-to-center pixel spacing:
+ *   c <= -0.995 -> 0.0 px (Ball Trap / Practical Length = Inf [Testing])
+ *   c =  0.0    -> 32.0 px (standard Zuma ball diameter)
+ *   c >= +0.995 -> INFINITY (Teleport / Gaps = Inf)
  */
 static inline float clamp_to_pixel_spacing(float c) {
     if (c >= 0.995f) return INFINITY;
-    if (c <= -1.0f) return CLAMP_MIN_DIST_PX;
+    if (c <= -0.995f) return 0.0f;
     float d = 32.0f * (1.0f + c) / (1.0f - c);
-    return (d < CLAMP_MIN_DIST_PX) ? CLAMP_MIN_DIST_PX : d;
+    return (d < 0.0f) ? 0.0f : d;
 }
 
-/* Inverse mapping: pixel spacing D -> slider clamp value [-1.0 .. +1.0] */
+/* Inverse mapping: pixel spacing D -> slider clump value [-1.0 .. +1.0] */
 static inline float pixel_spacing_to_clamp(float d) {
-    if (!isfinite(d) || d >= 12768.0f) return 1.0f;
-    if (d <= CLAMP_MIN_DIST_PX) return -1.0f;
+    if (!isfinite(d) || d >= 12608.0f) return 1.0f;
+    if (d <= 0.001f) return -1.0f;
     float c = (d - 32.0f) / (d + 32.0f);
-    if (c < -1.0f) c = -1.0f;
+    if (c < -0.994f) c = -0.994f;
     if (c > 0.994f) c = 0.994f;
     if (fabsf(c) < 0.001f) c = 0.0f;
     return c;
@@ -255,6 +255,14 @@ typedef enum {
 } DatImportError;
 
 const char* dat_import_error_to_string(DatImportError err);
+
+/* Extreme dynamics / testing checkers */
+#define ZPV1_FLAG_TELEPORT 0x80
+
+bool bezier_path_has_zero_clump_trap(const BezierPath *path);
+bool bezier_path_has_full_path_teleport(const BezierPath *path);
+bool bezier_path_has_teleport(const BezierPath *path);
+bool bezier_path_has_extended_loose(const BezierPath *path);
 
 bool bezier_path_export_dat(
     BezierPath *path,

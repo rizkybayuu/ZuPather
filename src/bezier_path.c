@@ -1445,7 +1445,108 @@ bool path_cache_update(BezierPath *path) {
     return true;
 }
 
-/* Resample Bezier curve at uniform arc-length distance or dynamic clamping density */
+static void polyline_point_at_s(const PathCache *c, double s, float *out_x, float *out_y) {
+    if (!c || c->count <= 0) {
+        if (out_x) *out_x = 0.0f;
+        if (out_y) *out_y = 0.0f;
+        return;
+    }
+    if (s <= 0.0 || c->count == 1) {
+        if (out_x) *out_x = c->x[0];
+        if (out_y) *out_y = c->y[0];
+        return;
+    }
+    if (s >= c->total_length) {
+        if (out_x) *out_x = c->x[c->count - 1];
+        if (out_y) *out_y = c->y[c->count - 1];
+        return;
+    }
+    int idx = 0;
+    while (idx < c->count - 1 && c->S[idx + 1] < s) {
+        idx++;
+    }
+    if (idx >= c->count - 1) {
+        if (out_x) *out_x = c->x[c->count - 1];
+        if (out_y) *out_y = c->y[c->count - 1];
+        return;
+    }
+    double s0 = c->S[idx];
+    double s1 = c->S[idx + 1];
+    double seg = s1 - s0;
+    double t = (seg > 1e-9) ? ((s - s0) / seg) : 0.0;
+    if (t < 0.0) t = 0.0;
+    if (t > 1.0) t = 1.0;
+    if (out_x) *out_x = (float)((1.0 - t) * (double)c->x[idx] + t * (double)c->x[idx + 1]);
+    if (out_y) *out_y = (float)((1.0 - t) * (double)c->y[idx] + t * (double)c->y[idx + 1]);
+}
+
+static void polyline_tangent_at_s(const PathCache *c, double s, double *out_tx, double *out_ty) {
+    float x0 = 0.0f, y0 = 0.0f;
+    float x1 = 0.0f, y1 = 0.0f;
+    double s_prev = (s > 0.5) ? (s - 0.5) : 0.0;
+    double s_next = (s + 0.5 < c->total_length) ? (s + 0.5) : c->total_length;
+    polyline_point_at_s(c, s_prev, &x0, &y0);
+    polyline_point_at_s(c, s_next, &x1, &y1);
+    double dx = (double)(x1 - x0);
+    double dy = (double)(y1 - y0);
+    double len = hypot(dx, dy);
+    if (len > 1e-4) {
+        if (out_tx) *out_tx = dx / len;
+        if (out_ty) *out_ty = dy / len;
+    } else {
+        if (out_tx) *out_tx = 1.0;
+        if (out_ty) *out_ty = 0.0;
+    }
+}
+
+bool bezier_path_has_zero_clump_trap(const BezierPath *path) {
+    if (!path) return false;
+    for (int k = 0; k < path->span_count; ++k) {
+        if (path->spans[k].has_clamp && path->spans[k].clamp_val <= -0.995f) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool bezier_path_has_teleport(const BezierPath *path) {
+    if (!path) return false;
+    for (int k = 0; k < path->span_count; ++k) {
+        if (path->spans[k].has_clamp && path->spans[k].clamp_val >= 0.995f) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool bezier_path_has_extended_loose(const BezierPath *path) {
+    if (!path) return false;
+    for (int k = 0; k < path->span_count; ++k) {
+        if (path->spans[k].has_clamp && path->spans[k].clamp_val < 0.995f) {
+            float sp = clamp_to_pixel_spacing(path->spans[k].clamp_val);
+            if (sp > 40.7f) return true;
+        }
+    }
+    return false;
+}
+
+bool bezier_path_has_full_path_teleport(const BezierPath *path) {
+    if (!path || path->node_count < 2 || path->cache.total_length < 1.0) return false;
+    const PathCache *c = &path->cache;
+    if (!c->baked_spans || c->baked_span_count == 0) return false;
+    const int num_samples = 20;
+    for (int i = 0; i < num_samples; ++i) {
+        double s = c->total_length * ((double)i + 0.5) / (double)num_samples;
+        float cl = 0.0f;
+        attrs_at(c->baked_spans, c->baked_span_count, s, NULL, NULL, &cl);
+        if (cl < 0.995f) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* Resample Bezier curve at uniform arc-length distance or dynamic clumping density */
 ResampledPathPoint* bezier_path_resample(
     BezierPath *path,
     double step_size,
@@ -1542,6 +1643,11 @@ ResampledPathPoint* bezier_path_resample(
             cur_target_s += 1.0;
             continue;
         }
+        if (cl <= -0.995f || spacing <= 0.001f) {
+            /* 0 px Ball Trap in live UI: step 1.0 px along curve to keep UI fast & lightweight without eating MBs of cache */
+            cur_target_s += 1.0;
+            continue;
+        }
         double local_step = step_size * ((double)spacing / 32.0);
         if (local_step < 0.015625) local_step = 0.015625; /* 0.5 px / 32 = 0.015625 px min step */
         double next_target_s = cur_target_s + local_step;
@@ -1612,30 +1718,271 @@ bool bezier_path_export_dat(BezierPath *path, const char *out_filepath) {
         return false;
     }
 
-    /* Check if path requires PopCap Version 1 (float32 fidelity for clump, loose spacing, or teleportation) */
-    bool needs_v1 = false;
-    if (path->spans) {
-        for (int i = 0; i < path->span_count; ++i) {
-            if (path->spans[i].has_clamp && (fabsf(path->spans[i].clamp_val) > 0.001f || path->spans[i].clamp_val >= 0.995f)) {
-                needs_v1 = true;
-                break;
-            }
+    /* Encode primary CURV Version 2 delta body (100% compatible with unpatched Zuma Vanilla,
+     * where standard ball diameter/spacing is 0x20 = 32.0 px at 1.00 px/waypoint, Tight Clump is < 32.0 px,
+     * and Loose Clump is > 32.0 px).
+     *
+     * In CURV Version 2 deltas (read by Zuma Vanilla):
+     *   1. Teleport spans (clump >= 0.995f / Gaps = Inf) follow the ACTUAL curved Bezier trajectory
+     *      along path->cache at CURV v2's maximum loose step (1.27 px/axis = ~40.6 - 57.5 px ball spacing)
+     *      with real in_tunnel & priority flags from the curve, NEVER a straight Euclidean chord or fake tunnel!
+     *   2. Ball Trap spans (clump <= -0.995f / 0.0 px Spacing) emit a budgeted block of stationary waypoints
+     *      (16,384 total waypoints budgeted per path, safe against Zuma's 1024-ball DrawBuckets limit) with a
+     *      0.01 px tangent nudge every 512 steps to maintain ball orientation, trapping balls for ~5.5+ minutes.
+     *   3. At EOF (ignored by Zuma Vanilla's CurveData::Load), an optional 'ZPV1' unconstrained float32 trailer
+     *      preserves true 1-step portal jumps (Gaps = Inf) and exact ball trap blocks for ZuCompleluxe (zumadisplay.dll)
+     *      and lossless ZuPather re-import.
+     */
+    typedef struct {
+        int8_t dx;
+        int8_t dy;
+        uint8_t in_tunnel;
+        uint8_t priority;
+    } DatDelta;
+
+    typedef struct {
+        float x;
+        float y;
+        uint8_t in_tunnel;
+        uint8_t priority;
+    } Zpv1Point;
+
+    int trap_count = 0;
+    if (pts[0].clamp_val <= -0.995f) trap_count++;
+    for (int i = 1; i < res_count; ++i) {
+        if (pts[i].clamp_val <= -0.995f && pts[i - 1].clamp_val > -0.995f) {
+            trap_count++;
         }
     }
-    if (!needs_v1) {
-        for (int i = 0; i < res_count; ++i) {
-            if (pts[i].is_teleport_bridge) {
-                needs_v1 = true;
-                break;
-            }
-            if (i > 0) {
-                double d = hypot((double)(pts[i].x - pts[i - 1].x), (double)(pts[i].y - pts[i - 1].y));
-                if (d > 1.05 || d < 0.95) {
-                    needs_v1 = true;
-                    break;
+    int trap_budget_per_span = (trap_count > 0) ? (16384 / trap_count) : 0;
+
+    int delta_cap = res_count + 16384 + 2048;
+    DatDelta *deltas = (DatDelta*)malloc((size_t)delta_cap * sizeof(DatDelta));
+    if (!deltas) {
+        free(pts);
+        return false;
+    }
+    int delta_count = 0;
+    bool needs_zpv1 = false;
+
+    int zpv1_cap = res_count + 16384 + 2048;
+    Zpv1Point *zpv1_pts = (Zpv1Point*)malloc((size_t)zpv1_cap * sizeof(Zpv1Point));
+    if (!zpv1_pts) {
+        free(deltas);
+        free(pts);
+        return false;
+    }
+    int zpv1_count = 0;
+
+    // Add first point to ZPV1
+    zpv1_pts[0].x = pts[0].x;
+    zpv1_pts[0].y = pts[0].y;
+    zpv1_pts[0].in_tunnel = pts[0].in_tunnel ? 1 : 0;
+    zpv1_pts[0].priority = pts[0].priority;
+    zpv1_count = 1;
+
+    double dec_x = (double)pts[0].x;
+    double dec_y = (double)pts[0].y;
+
+    for (int i = 1; i < res_count; ++i) {
+        bool is_tp = pts[i].is_teleport_bridge;
+        bool entering_trap = (i == 1 && pts[0].clamp_val <= -0.995f) ||
+                             (pts[i].clamp_val <= -0.995f && pts[i - 1].clamp_val > -0.995f);
+
+        if (entering_trap && trap_budget_per_span > 0) {
+            needs_zpv1 = true;
+            double tx = 1.0, ty = 0.0;
+            polyline_tangent_at_s(&path->cache, (double)pts[i - 1].arc_s, &tx, &ty);
+            for (int k = 0; k < trap_budget_per_span; ++k) {
+                if (delta_count >= delta_cap - 8) {
+                    delta_cap *= 2;
+                    DatDelta *nd = (DatDelta*)realloc(deltas, (size_t)delta_cap * sizeof(DatDelta));
+                    if (!nd) { free(zpv1_pts); free(deltas); free(pts); return false; }
+                    deltas = nd;
                 }
+                if (zpv1_count >= zpv1_cap - 8) {
+                    zpv1_cap *= 2;
+                    Zpv1Point *nz = (Zpv1Point*)realloc(zpv1_pts, (size_t)zpv1_cap * sizeof(Zpv1Point));
+                    if (!nz) { free(zpv1_pts); free(deltas); free(pts); return false; }
+                    zpv1_pts = nz;
+                }
+                int idx = 0;
+                int idy = 0;
+                if (k > 0 && (k % 512 == 0)) {
+                    idx = (int)round(tx * 1.0);
+                    idy = (int)round(ty * 1.0);
+                    if (idx == 0 && idy == 0) idx = 1;
+                } else if (k > 0 && (k % 512 == 1)) {
+                    idx = -(int)round(tx * 1.0);
+                    idy = -(int)round(ty * 1.0);
+                    if (idx == 0 && idy == 0) idx = -1;
+                }
+                deltas[delta_count].dx = (int8_t)idx;
+                deltas[delta_count].dy = (int8_t)idy;
+                deltas[delta_count].in_tunnel = pts[i - 1].in_tunnel ? 1 : 0;
+                deltas[delta_count].priority = pts[i - 1].priority;
+                delta_count++;
+
+                dec_x += (double)idx * 0.01;
+                dec_y += (double)idy * 0.01;
+
+                zpv1_pts[zpv1_count].x = (float)dec_x;
+                zpv1_pts[zpv1_count].y = (float)dec_y;
+                zpv1_pts[zpv1_count].in_tunnel = pts[i - 1].in_tunnel ? 1 : 0;
+                zpv1_pts[zpv1_count].priority = pts[i - 1].priority;
+                zpv1_count++;
             }
         }
+
+        if (is_tp) {
+            needs_zpv1 = true;
+            if (zpv1_count > 0) {
+                zpv1_pts[zpv1_count - 1].in_tunnel |= ZPV1_FLAG_TELEPORT;
+            }
+            // In ZPV1, add the single jump waypoint (Gaps = Inf) with genuine tunnel state
+            if (zpv1_count >= zpv1_cap - 8) {
+                zpv1_cap *= 2;
+                Zpv1Point *nz = (Zpv1Point*)realloc(zpv1_pts, (size_t)zpv1_cap * sizeof(Zpv1Point));
+                if (!nz) { free(zpv1_pts); free(deltas); free(pts); return false; }
+                zpv1_pts = nz;
+            }
+            zpv1_pts[zpv1_count].x = pts[i].x;
+            zpv1_pts[zpv1_count].y = pts[i].y;
+            zpv1_pts[zpv1_count].in_tunnel = pts[i].in_tunnel ? 1 : 0;
+            zpv1_pts[zpv1_count].priority = pts[i].priority;
+            zpv1_count++;
+
+            // In CURV Version 2 (Zuma Vanilla), walk the REAL curve geometry along path->cache
+            // at max loose step (~1.25 px per axis) with genuine curve attributes
+            double s_cur = (double)pts[i - 1].arc_s;
+            double s_end = (double)pts[i].arc_s;
+            while (s_cur < s_end - 0.1) {
+                double next_s = s_cur + 1.25;
+                if (next_s > s_end) next_s = s_end;
+                s_cur = next_s;
+
+                float cur_x = 0.0f, cur_y = 0.0f;
+                polyline_point_at_s(&path->cache, s_cur, &cur_x, &cur_y);
+                uint8_t cur_tun = 0, cur_prio = 0;
+                attrs_at(path->cache.baked_spans, path->cache.baked_span_count, s_cur, &cur_tun, &cur_prio, NULL);
+
+                int idx = (int)round(((double)cur_x - dec_x) * 100.0);
+                int idy = (int)round(((double)cur_y - dec_y) * 100.0);
+                if (idx < -127) idx = -127;
+                if (idx > 127)  idx = 127;
+                if (idy < -127) idy = -127;
+                if (idy > 127)  idy = 127;
+                if (idx == 0 && idy == 0) continue;
+
+                if (delta_count >= delta_cap - 8) {
+                    delta_cap *= 2;
+                    DatDelta *nd = (DatDelta*)realloc(deltas, (size_t)delta_cap * sizeof(DatDelta));
+                    if (!nd) { free(zpv1_pts); free(deltas); free(pts); return false; }
+                    deltas = nd;
+                }
+                deltas[delta_count].dx = (int8_t)idx;
+                deltas[delta_count].dy = (int8_t)idy;
+                deltas[delta_count].in_tunnel = cur_tun ? 1 : 0;
+                deltas[delta_count].priority = cur_prio;
+                delta_count++;
+
+                dec_x += (double)idx * 0.01;
+                dec_y += (double)idy * 0.01;
+            }
+            continue;
+        }
+
+        double ideal_x = (double)pts[i].x;
+        double ideal_y = (double)pts[i].y;
+        uint8_t target_tunnel = pts[i].in_tunnel ? 1 : 0;
+        uint8_t target_prio = pts[i].priority;
+
+        // Add to ZPV1
+        if (zpv1_count >= zpv1_cap - 8) {
+            zpv1_cap *= 2;
+            Zpv1Point *nz = (Zpv1Point*)realloc(zpv1_pts, (size_t)zpv1_cap * sizeof(Zpv1Point));
+            if (!nz) { free(zpv1_pts); free(deltas); free(pts); return false; }
+            zpv1_pts = nz;
+        }
+        zpv1_pts[zpv1_count].x = pts[i].x;
+        zpv1_pts[zpv1_count].y = pts[i].y;
+        zpv1_pts[zpv1_count].in_tunnel = target_tunnel;
+        zpv1_pts[zpv1_count].priority = target_prio;
+        zpv1_count++;
+
+        bool entered_catchup = false;
+        while (fabs(ideal_x - dec_x) > 1.27 || fabs(ideal_y - dec_y) > 1.27) {
+            entered_catchup = true;
+            needs_zpv1 = true;
+            if (delta_count >= delta_cap - 8) {
+                delta_cap *= 2;
+                DatDelta *nd = (DatDelta*)realloc(deltas, (size_t)delta_cap * sizeof(DatDelta));
+                if (!nd) {
+                    free(zpv1_pts);
+                    free(deltas);
+                    free(pts);
+                    return false;
+                }
+                deltas = nd;
+            }
+
+            double rem_x = ideal_x - dec_x;
+            double rem_y = ideal_y - dec_y;
+            double max_rem = fmax(fabs(rem_x), fabs(rem_y));
+            double scale = 1.27 / max_rem;
+            int idx = (int)round((rem_x * scale) * 100.0);
+            int idy = (int)round((rem_y * scale) * 100.0);
+            if (idx < -127) idx = -127;
+            if (idx > 127)  idx = 127;
+            if (idy < -127) idy = -127;
+            if (idy > 127)  idy = 127;
+            if (idx == 0 && idy == 0) break;
+
+            deltas[delta_count].dx = (int8_t)idx;
+            deltas[delta_count].dy = (int8_t)idy;
+            deltas[delta_count].in_tunnel = target_tunnel;
+            deltas[delta_count].priority = target_prio;
+            delta_count++;
+
+            dec_x += (double)idx * 0.01;
+            dec_y += (double)idy * 0.01;
+        }
+
+        /* Inside a continuous Loose span (> 32 px) that exceeded V2's 1.27 px axis cap,
+         * carry the sub-step residual forward along the curve instead of emitting a tiny stub
+         * waypoint (which would double waypoint density and turn Loose into Tight Clump in Vanilla). */
+        if (entered_catchup && pts[i].clamp_val > 0.0f &&
+            (i + 1 < res_count) && !pts[i + 1].is_teleport_bridge && pts[i + 1].clamp_val > 0.0f) {
+            continue;
+        }
+
+        if (delta_count >= delta_cap - 8) {
+            delta_cap *= 2;
+            DatDelta *nd = (DatDelta*)realloc(deltas, (size_t)delta_cap * sizeof(DatDelta));
+            if (!nd) {
+                free(zpv1_pts);
+                free(deltas);
+                free(pts);
+                return false;
+            }
+            deltas = nd;
+        }
+
+        int idx = (int)round((ideal_x - dec_x) * 100.0);
+        int idy = (int)round((ideal_y - dec_y) * 100.0);
+        if (idx < -127) idx = -127;
+        if (idx > 127)  idx = 127;
+        if (idy < -127) idy = -127;
+        if (idy > 127)  idy = 127;
+
+        deltas[delta_count].dx = (int8_t)idx;
+        deltas[delta_count].dy = (int8_t)idy;
+        deltas[delta_count].in_tunnel = target_tunnel;
+        deltas[delta_count].priority = target_prio;
+        delta_count++;
+
+        dec_x += (double)idx * 0.01;
+        dec_y += (double)idy * 0.01;
     }
 
     char tmp_filepath[1024];
@@ -1643,13 +1990,15 @@ bool bezier_path_export_dat(BezierPath *path, const char *out_filepath) {
 
     FILE *f = fopen(tmp_filepath, "wb");
     if (!f) {
+        if (zpv1_pts) free(zpv1_pts);
+        free(deltas);
         free(pts);
         return false;
     }
 
-    /* 1. Header */
+    /* 1. Header (Always Version 2 primary container for 100% Zuma Vanilla safety) */
     fwrite("CURV", 1, 4, f);
-    uint32_t version = needs_v1 ? 1 : 2;
+    uint32_t version = 2;
     fwrite(&version, 4, 1, f);
     uint32_t edit_type = 1;
     fwrite(&edit_type, 4, 1, f);
@@ -1676,141 +2025,45 @@ bool bezier_path_export_dat(BezierPath *path, const char *out_filepath) {
         fwrite(&c_prio, 1, 1, f);
     }
 
-    if (needs_v1) {
-        /* Version 1: Exact unconstrained float32 waypoint positions for arbitrary loose spacing & instant portal jump */
-        uint32_t total_points = (uint32_t)res_count;
-        fwrite(&total_points, 4, 1, f);
+    /* 3. Primary Version 2 Delta Stream */
+    uint32_t total_v2_points = (uint32_t)(1 + delta_count);
+    fwrite(&total_v2_points, 4, 1, f);
 
-        for (int i = 0; i < res_count; ++i) {
-            float px = pts[i].x;
-            float py = pts[i].y;
-            uint8_t target_tunnel = (pts[i].is_teleport_bridge || pts[i].in_tunnel) ? 1 : 0;
-            uint8_t target_prio = pts[i].priority;
+    float first_x = pts[0].x;
+    float first_y = pts[0].y;
+    uint8_t first_tunnel = pts[0].in_tunnel ? 1 : 0;
+    uint8_t first_prio = pts[0].priority;
+    fwrite(&first_x, 4, 1, f);
+    fwrite(&first_y, 4, 1, f);
+    fwrite(&first_tunnel, 1, 1, f);
+    fwrite(&first_prio, 1, 1, f);
+
+    for (int i = 0; i < delta_count; ++i) {
+        fwrite(&deltas[i].dx, 1, 1, f);
+        fwrite(&deltas[i].dy, 1, 1, f);
+        fwrite(&deltas[i].in_tunnel, 1, 1, f);
+        fwrite(&deltas[i].priority, 1, 1, f);
+    }
+    free(deltas);
+
+    /* 4. Optional 'ZPV1' Unconstrained Float32 Trailer at EOF (ignored by Zuma Vanilla,
+     *    read by ZuCompleluxe zumadisplay.dll & ZuPather importer) */
+    if (needs_zpv1) {
+        fwrite("ZPV1", 1, 4, f);
+        uint32_t zpv1_cnt = (uint32_t)zpv1_count;
+        fwrite(&zpv1_cnt, 4, 1, f);
+        for (int i = 0; i < zpv1_count; ++i) {
+            float px = zpv1_pts[i].x;
+            float py = zpv1_pts[i].y;
+            uint8_t tun = zpv1_pts[i].in_tunnel;
+            uint8_t prio = zpv1_pts[i].priority;
             fwrite(&px, 4, 1, f);
             fwrite(&py, 4, 1, f);
-            fwrite(&target_tunnel, 1, 1, f);
-            fwrite(&target_prio, 1, 1, f);
+            fwrite(&tun, 1, 1, f);
+            fwrite(&prio, 1, 1, f);
         }
-    } else {
-        /* Version 2: Standard delta-encoded format for vanilla Zuma Deluxe paths & tight clumping */
-        typedef struct {
-            int8_t dx;
-            int8_t dy;
-            uint8_t in_tunnel;
-            uint8_t priority;
-        } DatDelta;
-
-        int delta_cap = res_count + 64;
-        DatDelta *deltas = (DatDelta*)malloc(delta_cap * sizeof(DatDelta));
-        if (!deltas) {
-            free(pts);
-            fclose(f);
-            remove(tmp_filepath);
-            return false;
-        }
-        int delta_count = 0;
-
-        double dec_x = (double)pts[0].x;
-        double dec_y = (double)pts[0].y;
-
-        for (int i = 1; i < res_count; ++i) {
-            double ideal_x = (double)pts[i].x;
-            double ideal_y = (double)pts[i].y;
-            bool is_tp = pts[i].is_teleport_bridge;
-            uint8_t target_tunnel = (is_tp || pts[i].in_tunnel) ? 1 : 0;
-            uint8_t target_prio = pts[i].priority;
-
-            /* Catch-up loop for any remaining residual displacement */
-            while (fabs(ideal_x - dec_x) > 1.27 || fabs(ideal_y - dec_y) > 1.27) {
-                if (delta_count >= delta_cap - 8) {
-                    delta_cap *= 2;
-                    DatDelta *nd = (DatDelta*)realloc(deltas, delta_cap * sizeof(DatDelta));
-                    if (!nd) {
-                        free(deltas);
-                        free(pts);
-                        fclose(f);
-                        remove(tmp_filepath);
-                        return false;
-                    }
-                    deltas = nd;
-                }
-
-                double rem_x = ideal_x - dec_x;
-                double rem_y = ideal_y - dec_y;
-                double max_rem = fmax(fabs(rem_x), fabs(rem_y));
-                double scale = 1.27 / max_rem;
-                int idx = (int)round((rem_x * scale) * 100.0);
-                int idy = (int)round((rem_y * scale) * 100.0);
-                if (idx < -127) idx = -127;
-                if (idx > 127)  idx = 127;
-                if (idy < -127) idy = -127;
-                if (idy > 127)  idy = 127;
-                if (idx == 0 && idy == 0) break;
-
-                deltas[delta_count].dx = (int8_t)idx;
-                deltas[delta_count].dy = (int8_t)idy;
-                deltas[delta_count].in_tunnel = target_tunnel;
-                deltas[delta_count].priority = target_prio;
-                delta_count++;
-
-                dec_x += (double)idx * 0.01;
-                dec_y += (double)idy * 0.01;
-            }
-
-            /* Final step to reach ideal point pts[i] */
-            if (delta_count >= delta_cap - 8) {
-                delta_cap *= 2;
-                DatDelta *nd = (DatDelta*)realloc(deltas, delta_cap * sizeof(DatDelta));
-                if (!nd) {
-                    free(deltas);
-                    free(pts);
-                    fclose(f);
-                    remove(tmp_filepath);
-                    return false;
-                }
-                deltas = nd;
-            }
-
-            int idx = (int)round((ideal_x - dec_x) * 100.0);
-            int idy = (int)round((ideal_y - dec_y) * 100.0);
-            if (idx < -127) idx = -127;
-            if (idx > 127)  idx = 127;
-            if (idy < -127) idy = -127;
-            if (idy > 127)  idy = 127;
-
-            deltas[delta_count].dx = (int8_t)idx;
-            deltas[delta_count].dy = (int8_t)idy;
-            deltas[delta_count].in_tunnel = (is_tp || pts[i].in_tunnel) ? 1 : 0;
-            deltas[delta_count].priority = pts[i].priority;
-            delta_count++;
-
-            dec_x += (double)idx * 0.01;
-            dec_y += (double)idy * 0.01;
-        }
-
-        uint32_t total_points = (uint32_t)(1 + delta_count);
-        fwrite(&total_points, 4, 1, f);
-
-        /* Anchor point (Point #0) */
-        float first_x = pts[0].x;
-        float first_y = pts[0].y;
-        uint8_t first_tunnel = pts[0].in_tunnel ? 1 : 0;
-        uint8_t first_prio = pts[0].priority;
-        fwrite(&first_x, 4, 1, f);
-        fwrite(&first_y, 4, 1, f);
-        fwrite(&first_tunnel, 1, 1, f);
-        fwrite(&first_prio, 1, 1, f);
-
-        /* Write all subsequent delta points */
-        for (int i = 0; i < delta_count; ++i) {
-            fwrite(&deltas[i].dx, 1, 1, f);
-            fwrite(&deltas[i].dy, 1, 1, f);
-            fwrite(&deltas[i].in_tunnel, 1, 1, f);
-            fwrite(&deltas[i].priority, 1, 1, f);
-        }
-
-        free(deltas);
     }
+    free(zpv1_pts);
     free(pts);
 
     if (ferror(f) || fclose(f) != 0) {
@@ -2159,6 +2412,12 @@ static uint32_t* extract_adaptive_control_points(
  * Follows the exact Zuma.exe binary parsing engine: supports vanilla files, mods (e.g. ZGR),
  * and third-party tools (GScienceStudio, DeathKnight Bessel Generator, stripped .dat). */
 bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float alpha, DatImportError *out_error) {
+    float *v2_x = NULL;
+    float *v2_y = NULL;
+    uint8_t *v2_tunnel = NULL;
+    uint8_t *v2_priority = NULL;
+    double *v2_s = NULL;
+    uint32_t v2_count = 0;
     if (out_error) *out_error = DAT_ERR_OK;
     if (!path || !in_filepath) {
         if (out_error) *out_error = DAT_ERR_INVALID_PARAM;
@@ -2268,6 +2527,8 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
     uint8_t *pt_tunnel = NULL;
     uint8_t *pt_priority = NULL;
     double *pt_s = NULL;
+    uint8_t *pt_tp = NULL;
+    bool zpv1_loaded = false;
 
     if (has_points) {
         pt_x = (float*)malloc(pt_count * sizeof(float));
@@ -2275,15 +2536,18 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
         pt_tunnel = (uint8_t*)malloc(pt_count * sizeof(uint8_t));
         pt_priority = (uint8_t*)malloc(pt_count * sizeof(uint8_t));
         pt_s = (double*)malloc(pt_count * sizeof(double));
+        pt_tp = (uint8_t*)calloc(pt_count, sizeof(uint8_t));
+        zpv1_loaded = false;
 
-        if (!pt_x || !pt_y || !pt_tunnel || !pt_priority || !pt_s) {
+        if (!pt_x || !pt_y || !pt_tunnel || !pt_priority || !pt_s || !pt_tp) {
             has_points = false;
             if (pt_x) free(pt_x);
             if (pt_y) free(pt_y);
             if (pt_tunnel) free(pt_tunnel);
             if (pt_priority) free(pt_priority);
             if (pt_s) free(pt_s);
-            pt_x = NULL; pt_y = NULL; pt_tunnel = NULL; pt_priority = NULL; pt_s = NULL;
+            if (pt_tp) free(pt_tp);
+            pt_x = NULL; pt_y = NULL; pt_tunnel = NULL; pt_priority = NULL; pt_s = NULL; pt_tp = NULL;
         } else {
             if (version == 1) {
                 bool ok = true;
@@ -2353,7 +2617,62 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                         double step = hypot((double)dx * 0.01, (double)dy * 0.01);
                         pt_s[i] = pt_s[i - 1] + step;
                     }
-                    if (!ok) has_points = false;
+                    if (!ok) {
+                        has_points = false;
+                    } else if (version == 2 && has_tunnels) {
+                        /* Check for optional 'ZPV1' unconstrained float32 trailer at EOF */
+                        char zpv1_magic[4];
+                        uint32_t zpv1_count = 0;
+                        if (fread(zpv1_magic, 1, 4, f) == 4 && memcmp(zpv1_magic, "ZPV1", 4) == 0 &&
+                            fread(&zpv1_count, 4, 1, f) == 1 && zpv1_count >= 2 && zpv1_count <= 500000) {
+                            float *zx = (float*)malloc((size_t)zpv1_count * sizeof(float));
+                            float *zy = (float*)malloc((size_t)zpv1_count * sizeof(float));
+                            uint8_t *zt = (uint8_t*)malloc((size_t)zpv1_count * sizeof(uint8_t));
+                            uint8_t *zp = (uint8_t*)malloc((size_t)zpv1_count * sizeof(uint8_t));
+                            double *zs = (double*)malloc((size_t)zpv1_count * sizeof(double));
+                            uint8_t *ztp = (uint8_t*)calloc((size_t)zpv1_count, sizeof(uint8_t));
+                            bool zok = (zx && zy && zt && zp && zs && ztp);
+                            if (zok) {
+                                for (uint32_t i = 0; i < zpv1_count; ++i) {
+                                    if (fread(&zx[i], 4, 1, f) != 1 || fread(&zy[i], 4, 1, f) != 1 ||
+                                        fread(&zt[i], 1, 1, f) != 1 || fread(&zp[i], 1, 1, f) != 1) {
+                                        zok = false;
+                                        break;
+                                    }
+                                    if ((zt[i] & ZPV1_FLAG_TELEPORT) != 0 && (i + 1 < zpv1_count)) {
+                                        ztp[i + 1] = 1; /* portal jump into i + 1 */
+                                    }
+                                    zt[i] = zt[i] & 0x7F;
+                                    if (i == 0) {
+                                        zs[0] = 0.0;
+                                    } else {
+                                        double d = hypot((double)(zx[i] - zx[i - 1]), (double)(zy[i] - zy[i - 1]));
+                                        zs[i] = zs[i - 1] + d;
+                                    }
+                                }
+                            }
+                            if (zok) {
+                                v2_x = pt_x;
+                                v2_y = pt_y;
+                                v2_tunnel = pt_tunnel;
+                                v2_priority = pt_priority;
+                                v2_s = pt_s;
+                                v2_count = pt_count;
+                                pt_x = zx; pt_y = zy; pt_tunnel = zt; pt_priority = zp; pt_s = zs;
+                                pt_count = zpv1_count;
+                                zpv1_loaded = true;
+                                if (pt_tp) free(pt_tp);
+                                pt_tp = ztp;
+                            } else {
+                                if (zx) free(zx);
+                                if (zy) free(zy);
+                                if (zt) free(zt);
+                                if (zp) free(zp);
+                                if (zs) free(zs);
+                                if (ztp) free(ztp);
+                            }
+                        }
+                    }
                 } else {
                     has_points = false;
                 }
@@ -2361,7 +2680,8 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
 
             if (!has_points) {
                 free(pt_x); free(pt_y); free(pt_tunnel); free(pt_priority); free(pt_s);
-                pt_x = NULL; pt_y = NULL; pt_tunnel = NULL; pt_priority = NULL; pt_s = NULL;
+                if (pt_tp) free(pt_tp);
+                pt_x = NULL; pt_y = NULL; pt_tunnel = NULL; pt_priority = NULL; pt_s = NULL; pt_tp = NULL;
             }
         }
     }
@@ -2375,25 +2695,37 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
     bezier_path_clear(path);
 
     if (has_points) {
-        uint32_t *cp_idx = NULL;
-        bool *cp_matched = NULL;
+        /* When a ZPV1 trailer is present, the primary CURV v2 stream (v2_x, v2_y, v2_s)
+         * preserves the complete, unbroken curved Bezier trajectory across teleport portals
+         * and bypassed interior control points. Reconstruct vector curve geometry from v2
+         * first, then map ZPV1 points (pt_x, pt_y, pt_tp) onto the reconstructed curve! */
+        bool use_v2_geom = (zpv1_loaded && v2_x && v2_y && v2_s && v2_count > 1);
+        float *geom_x = use_v2_geom ? v2_x : pt_x;
+        float *geom_y = use_v2_geom ? v2_y : pt_y;
+        uint8_t *geom_tunnel = use_v2_geom ? v2_tunnel : pt_tunnel;
+        uint8_t *geom_priority = use_v2_geom ? v2_priority : pt_priority;
+        double *geom_s = use_v2_geom ? v2_s : pt_s;
+        uint32_t geom_count = use_v2_geom ? v2_count : pt_count;
+
+        uint32_t *geom_cp_idx = NULL;
+        bool *geom_cp_matched = NULL;
         if (has_popcap_cp) {
-            cp_idx = (uint32_t*)malloc(cp_count * sizeof(uint32_t));
-            cp_matched = (bool*)calloc(cp_count, sizeof(bool));
-            if (cp_idx && cp_matched) {
-                cp_idx[0] = 0;
-                cp_matched[0] = true;
-                cp_idx[cp_count - 1] = pt_count - 1;
-                cp_matched[cp_count - 1] = true;
+            geom_cp_idx = (uint32_t*)malloc(cp_count * sizeof(uint32_t));
+            geom_cp_matched = (bool*)calloc(cp_count, sizeof(bool));
+            if (geom_cp_idx && geom_cp_matched) {
+                geom_cp_idx[0] = 0;
+                geom_cp_matched[0] = true;
+                geom_cp_idx[cp_count - 1] = geom_count - 1;
+                geom_cp_matched[cp_count - 1] = true;
                 uint32_t cur_start = 0;
                 for (uint32_t i = 1; i + 1 < cp_count; ++i) {
                     float cx = (float)raw_x[i];
                     float cy = (float)raw_y[i];
                     uint32_t best_k = cur_start;
                     double best_d2 = 1e18;
-                    for (uint32_t k = cur_start; k < pt_count; ++k) {
-                        double d2 = (double)(pt_x[k] - cx) * (double)(pt_x[k] - cx) +
-                                    (double)(pt_y[k] - cy) * (double)(pt_y[k] - cy);
+                    for (uint32_t k = cur_start; k < geom_count; ++k) {
+                        double d2 = (double)(geom_x[k] - cx) * (double)(geom_x[k] - cx) +
+                                    (double)(geom_y[k] - cy) * (double)(geom_y[k] - cy);
                         if (d2 < best_d2) {
                             best_d2 = d2;
                             best_k = k;
@@ -2405,43 +2737,43 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                     /* Only accept match if the trajectory actually passes within 5 px of this control point.
                      * Control points bypassed by a teleport portal will have best_d2 > 25.0 and must NOT advance cur_start! */
                     if (best_d2 <= 25.0) {
-                        cp_idx[i] = best_k;
-                        cp_matched[i] = true;
-                        if (best_k + 1 < pt_count) {
+                        geom_cp_idx[i] = best_k;
+                        geom_cp_matched[i] = true;
+                        if (best_k + 1 < geom_count) {
                             cur_start = best_k;
                         }
                     } else {
-                        cp_idx[i] = cur_start;
-                        cp_matched[i] = false;
+                        geom_cp_idx[i] = cur_start;
+                        geom_cp_matched[i] = false;
                     }
                 }
             }
         } else {
             /* Adaptive node reconstruction for mod / custom / stripped .dat files */
-            cp_idx = extract_adaptive_control_points(pt_x, pt_y, pt_tunnel, pt_priority, pt_s, pt_count, &cp_count);
-            if (cp_idx && cp_count >= 2) {
-                cp_matched = (bool*)calloc(cp_count, sizeof(bool));
-                if (cp_matched) {
-                    for (uint32_t i = 0; i < cp_count; ++i) cp_matched[i] = true;
+            geom_cp_idx = extract_adaptive_control_points(geom_x, geom_y, geom_tunnel, geom_priority, geom_s, geom_count, &cp_count);
+            if (geom_cp_idx && cp_count >= 2) {
+                geom_cp_matched = (bool*)calloc(cp_count, sizeof(bool));
+                if (geom_cp_matched) {
+                    for (uint32_t i = 0; i < cp_count; ++i) geom_cp_matched[i] = true;
                 }
             }
         }
 
-        if (cp_idx && cp_matched && cp_count >= 2) {
+        if (geom_cp_idx && geom_cp_matched && cp_count >= 2) {
             /* Step 1: Add all nodes using sub-pixel trajectory coordinates when matched, or raw CP when bypassed */
             for (uint32_t i = 0; i < cp_count; ++i) {
                 BezierNode node;
                 memset(&node, 0, sizeof(BezierNode));
-                uint32_t k = cp_idx[i];
-                if (cp_matched[i] && k < pt_count) {
-                    node.x = pt_x[k];
-                    node.y = pt_y[k];
+                uint32_t k = geom_cp_idx[i];
+                if (geom_cp_matched[i] && k < geom_count) {
+                    node.x = geom_x[k];
+                    node.y = geom_y[k];
                 } else if (has_popcap_cp) {
                     node.x = (float)raw_x[i];
                     node.y = (float)raw_y[i];
-                } else if (k < pt_count) {
-                    node.x = pt_x[k];
-                    node.y = pt_y[k];
+                } else if (k < geom_count) {
+                    node.x = geom_x[k];
+                    node.y = geom_y[k];
                 }
                 node.type = (i == 0 || i == cp_count - 1) ? NODE_CORNER : NODE_SMOOTH;
                 bezier_path_add_node(path, &node);
@@ -2500,21 +2832,23 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
 
             /* Step 2B: Refine handles via least-squares on segments that have continuous trajectory points */
             for (uint32_t i = 0; i + 1 < cp_count; ++i) {
-                if (cp_matched[i] && cp_matched[i + 1]) {
-                    uint32_t k0 = cp_idx[i];
-                    uint32_t k1 = cp_idx[i + 1];
+                if (geom_cp_matched[i] && geom_cp_matched[i + 1]) {
+                    uint32_t k0 = geom_cp_idx[i];
+                    uint32_t k1 = geom_cp_idx[i + 1];
                     if (k1 > k0 + 2) {
                         bool has_jump = false;
-                        for (uint32_t m = k0 + 1; m <= k1; ++m) {
-                            double step = hypot((double)(pt_x[m] - pt_x[m - 1]), (double)(pt_y[m] - pt_y[m - 1]));
-                            if (step > 36.0) {
-                                has_jump = true;
-                                break;
+                        if (!use_v2_geom) {
+                            for (uint32_t m = k0 + 1; m <= k1; ++m) {
+                                bool is_jump = zpv1_loaded ? (pt_tp && pt_tp[m] != 0) : (hypot((double)(geom_x[m] - geom_x[m - 1]), (double)(geom_y[m] - geom_y[m - 1])) > 36.0);
+                                if (is_jump) {
+                                    has_jump = true;
+                                    break;
+                                }
                             }
                         }
                         if (!has_jump) {
                             float h1x = 0.0f, h1y = 0.0f, h2x = 0.0f, h2y = 0.0f;
-                            fit_bezier_segment_points(pt_x, pt_y, pt_s, k0, k1, &h1x, &h1y, &h2x, &h2y, NULL, NULL);
+                            fit_bezier_segment_points(geom_x, geom_y, geom_s, k0, k1, &h1x, &h1y, &h2x, &h2y, NULL, NULL);
                             path->nodes[i].hout_x = h1x;
                             path->nodes[i].hout_y = h1y;
                             path->nodes[i + 1].hin_x = h2x;
@@ -2524,35 +2858,35 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                     }
                 }
 
-                /* Partial segment fitting at teleport jump boundaries */
-                if (cp_matched[i]) {
-                    uint32_t k0 = cp_idx[i];
+                /* Partial segment fitting at teleport jump boundaries (legacy CURV v1 without v2 curve) */
+                if (geom_cp_matched[i]) {
+                    uint32_t k0 = geom_cp_idx[i];
                     uint32_t k_end = k0;
-                    while (k_end + 1 < pt_count) {
-                        double step = hypot((double)(pt_x[k_end + 1] - pt_x[k_end]), (double)(pt_y[k_end + 1] - pt_y[k_end]));
-                        if (step > 36.0) break;
+                    while (k_end + 1 < geom_count) {
+                        bool is_jump = use_v2_geom ? false : (zpv1_loaded ? (pt_tp && pt_tp[k_end + 1] != 0) : (hypot((double)(geom_x[k_end + 1] - geom_x[k_end]), (double)(geom_y[k_end + 1] - geom_y[k_end])) > 36.0));
+                        if (is_jump) break;
                         k_end++;
-                        if (cp_matched[i + 1] && k_end >= cp_idx[i + 1]) break;
+                        if (geom_cp_matched[i + 1] && k_end >= geom_cp_idx[i + 1]) break;
                     }
                     if (k_end >= k0 + 4) {
                         float h1x = 0.0f, h1y = 0.0f;
-                        fit_bezier_segment_points(pt_x, pt_y, pt_s, k0, k_end, &h1x, &h1y, NULL, NULL, NULL, NULL);
+                        fit_bezier_segment_points(geom_x, geom_y, geom_s, k0, k_end, &h1x, &h1y, NULL, NULL, NULL, NULL);
                         path->nodes[i].hout_x = h1x;
                         path->nodes[i].hout_y = h1y;
                     }
                 }
-                if (cp_matched[i + 1]) {
-                    uint32_t k1 = cp_idx[i + 1];
+                if (geom_cp_matched[i + 1]) {
+                    uint32_t k1 = geom_cp_idx[i + 1];
                     uint32_t k_start = k1;
                     while (k_start > 0) {
-                        double step = hypot((double)(pt_x[k_start] - pt_x[k_start - 1]), (double)(pt_y[k_start] - pt_y[k_start - 1]));
-                        if (step > 36.0) break;
+                        bool is_jump = use_v2_geom ? false : (zpv1_loaded ? (pt_tp && pt_tp[k_start] != 0) : (hypot((double)(geom_x[k_start] - geom_x[k_start - 1]), (double)(geom_y[k_start] - geom_y[k_start - 1])) > 36.0));
+                        if (is_jump) break;
                         k_start--;
-                        if (cp_matched[i] && k_start <= cp_idx[i]) break;
+                        if (geom_cp_matched[i] && k_start <= geom_cp_idx[i]) break;
                     }
                     if (k1 >= k_start + 4) {
                         float h2x = 0.0f, h2y = 0.0f;
-                        fit_bezier_segment_points(pt_x, pt_y, pt_s, k_start, k1, NULL, NULL, &h2x, &h2y, NULL, NULL);
+                        fit_bezier_segment_points(geom_x, geom_y, geom_s, k_start, k1, NULL, NULL, &h2x, &h2y, NULL, NULL);
                         path->nodes[i + 1].hin_x = h2x;
                         path->nodes[i + 1].hin_y = h2y;
                     }
@@ -2664,7 +2998,7 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
             /* Determine smooth vs corner node types based on tangent alignment if not adopted from companion .zupath */
             if (!adopted_zupath) {
                 for (uint32_t i = 1; i + 1 < cp_count; ++i) {
-                    if (!cp_matched[i - 1] || !cp_matched[i] || !cp_matched[i + 1]) {
+                    if (!geom_cp_matched[i - 1] || !geom_cp_matched[i] || !geom_cp_matched[i + 1]) {
                         continue;
                     }
                     float hix = path->nodes[i].hin_x;
@@ -2687,14 +3021,63 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
 
         path_cache_update(path);
 
-        /* Step 3: Map each trajectory point to its true arc-length along the reconstructed Bezier path cache */
-        if (path->cache.node_s && path->cache.node_count >= (int)cp_count && path->cache.total_length > 1.0 && pt_s && pt_count > 1) {
+        /* Match reconstructed path nodes onto active runtime trajectory (pt_x, pt_y) for Step 3 span extraction */
+        uint32_t *cp_idx = NULL;
+        bool *cp_matched = NULL;
+        if (!use_v2_geom) {
+            cp_idx = geom_cp_idx;
+            cp_matched = geom_cp_matched;
+            geom_cp_idx = NULL;
+            geom_cp_matched = NULL;
+        } else if (cp_count >= 2 && path->node_count >= (int)cp_count) {
+            cp_idx = (uint32_t*)malloc(cp_count * sizeof(uint32_t));
+            cp_matched = (bool*)calloc(cp_count, sizeof(bool));
+            if (cp_idx && cp_matched) {
+                cp_idx[0] = 0;
+                cp_matched[0] = true;
+                cp_idx[cp_count - 1] = pt_count - 1;
+                cp_matched[cp_count - 1] = true;
+                uint32_t cur_start = 0;
+                for (uint32_t i = 1; i + 1 < cp_count; ++i) {
+                    float cx = path->nodes[i].x;
+                    float cy = path->nodes[i].y;
+                    uint32_t best_k = cur_start;
+                    double best_d2 = 1e18;
+                    for (uint32_t k = cur_start; k < pt_count; ++k) {
+                        double d2 = (double)(pt_x[k] - cx) * (double)(pt_x[k] - cx) +
+                                    (double)(pt_y[k] - cy) * (double)(pt_y[k] - cy);
+                        if (d2 < best_d2) {
+                            best_d2 = d2;
+                            best_k = k;
+                        } else if (best_d2 <= 16.0 && d2 > best_d2 + 36.0) {
+                            break;
+                        }
+                    }
+                    if (best_d2 <= 25.0) {
+                        cp_idx[i] = best_k;
+                        cp_matched[i] = true;
+                        if (best_k + 1 < pt_count) {
+                            cur_start = best_k;
+                        }
+                    } else {
+                        cp_idx[i] = cur_start;
+                        cp_matched[i] = false;
+                    }
+                }
+            }
+        }
+        if (geom_cp_idx) free(geom_cp_idx);
+        if (geom_cp_matched) free(geom_cp_matched);
+
+        /* Step 3: Map each trajectory point to its true sub-pixel arc-length along the reconstructed Bezier path cache */
+        if (cp_idx && cp_matched && path->cache.node_s && path->cache.count >= 2 &&
+            path->cache.node_count >= (int)cp_count && path->cache.total_length > 1.0 && pt_s && pt_count > 1) {
             double* bez_pt_s = (double*)calloc(pt_count, sizeof(double));
             if (bez_pt_s) {
-                int N_seg = path->node_count - 1;
-                double *seg_s0 = path->cache.node_s;
+                PathCache *c = &path->cache;
+                double *seg_s0 = c->node_s;
 
-                /* Segment-bounded mapping: bound search between consecutive matched control points */
+                /* Segment-bounded mapping: project continuously onto high-res cache chords between matched CPs */
                 uint32_t n_start = 0;
                 while (n_start < cp_count && !cp_matched[n_start]) n_start++;
 
@@ -2705,36 +3088,84 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
 
                     uint32_t k_start = cp_idx[n_start];
                     uint32_t k_end   = cp_idx[n_end];
+                    double s_min = seg_s0[n_start];
+                    double s_max = seg_s0[n_end];
+
+                    /* Locate polyline vertex interval [m_start .. m_end] covering [s_min, s_max] */
+                    int lo = 0, hi = c->count - 2;
+                    while (lo < hi) {
+                        int mid = lo + (hi - lo + 1) / 2;
+                        if (c->S[mid] <= s_min + 1e-6) lo = mid;
+                        else hi = mid - 1;
+                    }
+                    int m_start = lo;
+
+                    lo = m_start; hi = c->count - 2;
+                    while (lo < hi) {
+                        int mid = lo + (hi - lo) / 2;
+                        if (c->S[mid + 1] >= s_max - 1e-6) hi = mid;
+                        else lo = mid + 1;
+                    }
+                    int m_end = lo;
+
                     if (k_end > k_start) {
+                        int cur_hint_m = m_start;
                         for (uint32_t i = k_start; i <= k_end && i < pt_count; i++) {
                             double ptx = (double)pt_x[i], pty = (double)pt_y[i];
+                            bool is_jump = (i > 0) && (zpv1_loaded ? (pt_tp && pt_tp[i] != 0) : (hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0));
                             double best_d2 = 1e30;
-                            double best_s = seg_s0[n_start];
+                            double best_s = s_min;
+                            int best_m = cur_hint_m;
 
-                            for (uint32_t n = n_start; n < n_end && (int)n < N_seg; n++) {
-                                double p0x = (double)path->nodes[n].x, p0y = (double)path->nodes[n].y;
-                                double p1x = p0x + (double)path->nodes[n].hout_x, p1y = p0y + (double)path->nodes[n].hout_y;
-                                double p3x = (double)path->nodes[n + 1].x, p3y = (double)path->nodes[n + 1].y;
-                                double p2x = p3x + (double)path->nodes[n + 1].hin_x, p2y = p3y + (double)path->nodes[n + 1].hin_y;
-
-                                double s_loc = 0.0;
-                                double prev_x = p0x, prev_y = p0y;
-                                for (int step = 0; step <= 64; step++) {
-                                    double t = (double)step / 64.0;
-                                    double u = 1.0 - t;
-                                    double bx = u*u*u*p0x + 3.0*u*u*t*p1x + 3.0*u*t*t*p2x + t*t*t*p3x;
-                                    double by = u*u*u*p0y + 3.0*u*u*t*p1y + 3.0*u*t*t*p2y + t*t*t*p3y;
-                                    if (step > 0) s_loc += hypot(bx - prev_x, by - prev_y);
-                                    prev_x = bx; prev_y = by;
-
-                                    double d2 = (ptx - bx)*(ptx - bx) + (pty - by)*(pty - by);
+                            /* Fast local forward scan for continuous steps (avoids self-intersection branch flips) */
+                            if (i > k_start && !is_jump) {
+                                double step_d = hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1]));
+                                double win_hi = bez_pt_s[i - 1] + step_d * 2.0 + 10.0;
+                                int w0 = (cur_hint_m > m_start) ? (cur_hint_m - 1) : m_start;
+                                for (int m = w0; m <= m_end; ++m) {
+                                    if (m > w0 && c->S[m] > win_hi) break;
+                                    double x0 = c->x[m], y0 = c->y[m];
+                                    double x1 = c->x[m + 1], y1 = c->y[m + 1];
+                                    double vx = x1 - x0, vy = y1 - y0;
+                                    double seg_len_sq = vx * vx + vy * vy;
+                                    double t = (seg_len_sq > 1e-12) ? (((ptx - x0) * vx + (pty - y0) * vy) / seg_len_sq) : 0.0;
+                                    if (t < 0.0) t = 0.0;
+                                    if (t > 1.0) t = 1.0;
+                                    double px = x0 + t * vx, py = y0 + t * vy;
+                                    double d2 = (ptx - px) * (ptx - px) + (pty - py) * (pty - py);
                                     if (d2 < best_d2) {
                                         best_d2 = d2;
-                                        best_s = seg_s0[n] + s_loc;
+                                        best_s = c->S[m] + t * (c->S[m + 1] - c->S[m]);
+                                        best_m = m;
                                     }
                                 }
                             }
+
+                            /* Full bounded scan on jump exits, start points, or if local window diverged > 2 px */
+                            if (best_d2 > 4.0) {
+                                best_d2 = 1e30;
+                                for (int m = m_start; m <= m_end; ++m) {
+                                    double x0 = c->x[m], y0 = c->y[m];
+                                    double x1 = c->x[m + 1], y1 = c->y[m + 1];
+                                    double vx = x1 - x0, vy = y1 - y0;
+                                    double seg_len_sq = vx * vx + vy * vy;
+                                    double t = (seg_len_sq > 1e-12) ? (((ptx - x0) * vx + (pty - y0) * vy) / seg_len_sq) : 0.0;
+                                    if (t < 0.0) t = 0.0;
+                                    if (t > 1.0) t = 1.0;
+                                    double px = x0 + t * vx, py = y0 + t * vy;
+                                    double d2 = (ptx - px) * (ptx - px) + (pty - py) * (pty - py);
+                                    if (d2 < best_d2) {
+                                        best_d2 = d2;
+                                        best_s = c->S[m] + t * (c->S[m + 1] - c->S[m]);
+                                        best_m = m;
+                                    }
+                                }
+                            }
+
+                            if (best_s < s_min) best_s = s_min;
+                            if (best_s > s_max) best_s = s_max;
                             bez_pt_s[i] = best_s;
+                            cur_hint_m = best_m;
                         }
                     }
                     n_start = n_end;
@@ -2754,8 +3185,8 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
 
                 /* Ensure monotonicity between points that are not teleport jumps */
                 for (uint32_t i = 1; i < pt_count; i++) {
-                    double step_d = hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1]));
-                    if (step_d <= 36.0 && bez_pt_s[i] < bez_pt_s[i - 1]) {
+                    bool is_jump = zpv1_loaded ? (pt_tp && pt_tp[i] != 0) : (hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
+                    if (!is_jump && bez_pt_s[i] < bez_pt_s[i - 1]) {
                         bez_pt_s[i] = bez_pt_s[i - 1];
                     }
                 }
@@ -2764,7 +3195,7 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                 uint32_t t_start = 0;
                 bool in_t = false;
                 for (uint32_t i = 0; i < pt_count; ++i) {
-                    bool jumped = (i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
+                    bool jumped = zpv1_loaded ? (i > 0 && pt_tp && pt_tp[i] != 0) : (i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
                     if (jumped && in_t) {
                         double s_start = bez_pt_s[t_start];
                         double s_end   = bez_pt_s[i - 1];
@@ -2798,7 +3229,7 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                 uint8_t cur_prio = 0;
                 bool in_p = false;
                 for (uint32_t i = 0; i < pt_count; ++i) {
-                    bool jumped = (i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
+                    bool jumped = zpv1_loaded ? (i > 0 && pt_tp && pt_tp[i] != 0) : (i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
                     if (jumped && in_p) {
                         double s_start = bez_pt_s[p_start];
                         double s_end   = bez_pt_s[i - 1];
@@ -2840,8 +3271,9 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                 float* pt_cl = (float*)calloc(pt_count, sizeof(float));
                 if (pt_cl) {
                     for (uint32_t i = 1; i < pt_count; ++i) {
+                        bool is_jump = zpv1_loaded ? (pt_tp && pt_tp[i] != 0) : (hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
                         double step = hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1]));
-                        if (step > 36.0) {
+                        if (is_jump) {
                             /* Direct Teleport Portal between i-1 and i */
                             double s_start = bez_pt_s[i - 1];
                             double s_end   = bez_pt_s[i];
@@ -2849,7 +3281,10 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                                 bezier_path_add_span_from_s_ex(path, s_start, s_end, false, 0, false, 0, true, 1.0f);
                             }
                             pt_cl[i] = 0.0f;
-                        } else if (version == 1) {
+                        } else if (step <= 0.02) {
+                            /* Stationary Ball Trap (0.0 px spacing) */
+                            pt_cl[i] = -1.0f;
+                        } else if (version == 1 || zpv1_loaded) {
                             if (step > 1.04 || step < 0.96) {
                                 float cl = pixel_spacing_to_clamp((float)(step * 32.0));
                                 pt_cl[i] = roundf(cl * 20.0f) / 20.0f;
@@ -2860,9 +3295,9 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                             double sum_s = 0.0;
                             uint32_t cnt_s = 0;
                             for (uint32_t w = w0; w <= w1; ++w) {
-                                double ds = hypot((double)(pt_x[w] - pt_x[w - 1]), (double)(pt_y[w] - pt_y[w - 1]));
-                                if (ds <= 36.0) {
-                                    sum_s += ds;
+                                bool w_jump = zpv1_loaded ? (pt_tp && pt_tp[w] != 0) : (hypot((double)(pt_x[w] - pt_x[w - 1]), (double)(pt_y[w] - pt_y[w - 1])) > 36.0);
+                                if (!w_jump) {
+                                    sum_s += hypot((double)(pt_x[w] - pt_x[w - 1]), (double)(pt_y[w] - pt_y[w - 1]));
                                     cnt_s++;
                                 }
                             }
@@ -2879,7 +3314,7 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                     double accum_cl = 0.0;
                     uint32_t accum_cnt = 0;
                     for (uint32_t i = 1; i <= pt_count; ++i) {
-                        bool jumped = (i < pt_count && i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
+                        bool jumped = zpv1_loaded ? (i < pt_count && i > 0 && pt_tp && pt_tp[i] != 0) : (i < pt_count && i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
                         float cl = (i < pt_count && !jumped) ? pt_cl[i] : 0.0f;
                         bool same_run = false;
                         if (!jumped) {
@@ -2925,6 +3360,12 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
         free(pt_tunnel);
         free(pt_priority);
         free(pt_s);
+        if (pt_tp) free(pt_tp);
+        if (v2_x) free(v2_x);
+        if (v2_y) free(v2_y);
+        if (v2_tunnel) free(v2_tunnel);
+        if (v2_priority) free(v2_priority);
+        if (v2_s) free(v2_s);
     } else {
         /* Fallback when no discrete trajectory points are present: Catmull-Rom from control points */
         for (uint32_t i = 0; i < cp_count; ++i) {

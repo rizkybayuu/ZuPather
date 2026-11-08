@@ -159,25 +159,26 @@ static const GuideRow s_tunnel_guide[] = {
 
 static const GuideRow s_clamp_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clamp)", true },
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
     { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
     { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
     { "F1",              "Toggle Guide panel",            true },
     { "F2",              "Toggle Curve Tools panel",      true },
 
-    /* Clamping & Teleport Controls */
-    { "LMB Drag",        "Paint Clamp/Teleport span on track", false },
-    { "Slider Drag",     "Adjust clamp: -1 tight .. +1 teleport", false },
-    { "Dist Box",        "Type exact ball spacing (>= 0.5 px)", false },
-    { "[-1] Button",     "Instant Clump: -1.00 (0.5 px gap)", false },
+    /* Clump & Teleport Controls */
+    { "LMB Drag",        "Paint Clump/Teleport span on track", false },
+    { "Slider Drag",     "Adjust clump: -1 trap .. +1 teleport", false },
+    { "Dist Box",        "Type exact ball spacing (0.0 px .. Inf)", false },
+    { "[-1] Button",     "Instant Trap: -1.00 (0.0 px trap [Testing])", false },
     { "[0] Button",      "Instant Normal: 0.00 (32.0 px gap)", false },
-    { "[1] Button",      "Instant Teleport: +1.00 (Infinity)", false },
-    { "Mouse Wheel",     "Scroll canvas: Clamp +/- 0.05", false },
-    { "+ / - Keys",      "Step clamp value up / down",    false },
-    { "RMB Click",       "Quick reset Clamp to Normal (0.00)", false },
-    { "Shift + RMB",     "Remove Clamp attribute at cursor", false },
+    { "[1] Button",      "Instant Teleport: +1.00 (ZuCompleluxe v0.6.2+)", false },
+    { "Engine Support",  "Teleport requires ZuCompleluxe v0.6.2+ (Vanilla falls back to max loose)", false },
+    { "Mouse Wheel",     "Scroll canvas: Clump +/- 0.05", false },
+    { "+ / - Keys",      "Step clump value up / down",    false },
+    { "RMB Click",       "Quick reset Clump to Normal (0.00)", false },
+    { "Shift + RMB",     "Remove Clump attribute at cursor", false },
     { "Ctrl + LMB",      "Switch active path under cursor", false },
-    { "Hover Track",     "Inspect Clamp & Spacing badge", false }
+    { "Hover Track",     "Inspect Clump & Spacing badge", false }
 };
 
 static const GuideRow* get_active_curve_guide(int *out_count) {
@@ -843,7 +844,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
             { 118, 50 + sy, 173, 72 + sy },
             { 173, 50 + sy, 228, 72 + sy }
         };
-        const char *sw_labels[4] = { "Draw", "Prio", "Tunnel", "Clamp" };
+        const char *sw_labels[4] = { "Draw", "Prio", "Tunnel", "Clump" };
 
         for (int m = 0; m < 4; ++m) {
             bool is_active = ((int)g_curve_submode == m);
@@ -1028,6 +1029,9 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
             if (g_var_clamp_val >= 0.995f) {
                 status_tag = "Teleport";
                 tag_col = RGB(255, 255, 255);
+            } else if (g_var_clamp_val <= -0.995f) {
+                status_tag = "(Trap 0px)";
+                tag_col = RGB(255, 60, 60);
             } else if (fabsf(g_var_clamp_val) < 0.005f) {
                 status_tag = "(Normal)";
                 tag_col = RGB(255, 215, 0);
@@ -1157,7 +1161,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         const char *hdr = "Guide: Draw Mode";
         if (g_curve_submode == CURVE_SUBMODE_PRIORITY) hdr = "Guide: Priority Mode";
         else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) hdr = "Guide: Tunnel Mode";
-        else if (g_curve_submode == CURVE_SUBMODE_CLAMP) hdr = "Guide: Clamp Mode";
+        else if (g_curve_submode == CURVE_SUBMODE_CLAMP) hdr = "Guide: Clump Mode";
         DrawTextA(dc_tl, hdr, -1, &rc_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         /* Clear small keyboard shortcut hint */

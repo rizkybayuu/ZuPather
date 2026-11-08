@@ -448,6 +448,32 @@ void handle_export_path(HWND hwnd) {
 
     if (!is_svg) {
         /* Zuma Deluxe Binary .dat Export */
+        bool has_trap = false;
+        bool has_full_tp = false;
+        if (g_path_count == 1) {
+            has_trap = bezier_path_has_zero_clump_trap(&g_paths[0]);
+            has_full_tp = bezier_path_has_full_path_teleport(&g_paths[0]);
+        } else {
+            has_trap = canvas_has_zero_clump_trap();
+            has_full_tp = canvas_has_full_path_teleport();
+        }
+        if (has_trap || has_full_tp) {
+            char warn_body[1024];
+            snprintf(warn_body, sizeof(warn_body),
+                "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
+                "One or more curve paths being exported contain extreme ball dynamics:\r\n"
+                "%s%s\r\n"
+                "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
+                "not a functional playable game level.\r\n\r\n"
+                "Do you want to proceed with exporting this Zuma Deluxe binary path (.dat)?",
+                has_trap ? " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\r\n" : "",
+                has_full_tp ? " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n" : "");
+            int res = show_themed_choice_dialog_ex(hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body, "Proceed Anyway", "Cancel", NULL, 620, 390);
+            if (res != 1) {
+                return;
+            }
+        }
+
         if (g_path_count == 1) {
             DWORD attrs = GetFileAttributesA(file_buf);
             bool file_already_exists = (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY));
@@ -473,19 +499,33 @@ void handle_export_path(HWND hwnd) {
                 return;
             }
 
-            char msg[512];
-            snprintf(msg, sizeof(msg),
-                "Export complete.\n\n"
-                "Successfully exported 1 curve path to Zuma Deluxe binary format (.dat).\n\n"
-                "File: %s\n"
-                "Nodes: %d, Spans: %d, Length: %.1f px",
-                file_buf, g_paths[0].node_count, g_paths[0].span_count, g_paths[0].cache.total_length);
+            bool has_tp = bezier_path_has_teleport(&g_paths[0]);
+            bool has_ext_loose = bezier_path_has_extended_loose(&g_paths[0]);
+            char msg[1024];
+            if (has_tp || has_ext_loose) {
+                snprintf(msg, sizeof(msg),
+                    "Export complete.\n\n"
+                    "Successfully exported 1 curve path to Zuma Deluxe binary format (.dat).\n\n"
+                    "File: %s\n"
+                    "Nodes: %d, Spans: %d, Length: %.1f px\n\n"
+                    "Compatibility Note:\n"
+                    "Instant Teleportation (+1.00) and ultra-loose spacing (>40.6 px) require ZuCompleluxe v0.6.2+ (with zumateleport.dll).\n"
+                    "In Zuma Deluxe Vanilla and ZuCompleluxe v0.6.1.4 or earlier, the path automatically and safely falls back to maximum loose curve traversal (~40.6-57.5 px) without errors.",
+                    file_buf, g_paths[0].node_count, g_paths[0].span_count, g_paths[0].cache.total_length);
+            } else {
+                snprintf(msg, sizeof(msg),
+                    "Export complete.\n\n"
+                    "Successfully exported 1 curve path to Zuma Deluxe binary format (.dat).\n\n"
+                    "File: %s\n"
+                    "Nodes: %d, Spans: %d, Length: %.1f px",
+                    file_buf, g_paths[0].node_count, g_paths[0].span_count, g_paths[0].cache.total_length);
+            }
             show_themed_notice_dialog(
                 hwnd,
                 "Export Complete - ZuPather",
                 "Zuma Path Export Succeeded",
                 msg,
-                540, 270
+                580, (has_tp || has_ext_loose) ? 360 : 270
             );
             return;
         } else {
@@ -560,19 +600,38 @@ void handle_export_path(HWND hwnd) {
                 return;
             }
 
-            char msg[600];
-            snprintf(msg, sizeof(msg),
-                "Multi-track export complete.\n\n"
-                "Successfully exported %d curve tracks to Zuma Deluxe binary format (.dat).\n\n"
-                "Directory: %s\n"
-                "Files: %s-1.dat ... %s-%d.dat",
-                g_path_count, dir_buf, base_buf, base_buf, g_path_count);
+            bool has_tp_any = false;
+            bool has_ext_loose_any = false;
+            for (int p = 0; p < g_path_count; ++p) {
+                if (bezier_path_has_teleport(&g_paths[p])) has_tp_any = true;
+                if (bezier_path_has_extended_loose(&g_paths[p])) has_ext_loose_any = true;
+            }
+
+            char msg[1024];
+            if (has_tp_any || has_ext_loose_any) {
+                snprintf(msg, sizeof(msg),
+                    "Multi-track export complete.\n\n"
+                    "Successfully exported %d curve tracks to Zuma Deluxe binary format (.dat).\n\n"
+                    "Directory: %s\n"
+                    "Files: %s-1.dat ... %s-%d.dat\n\n"
+                    "Compatibility Note:\n"
+                    "Instant Teleportation (+1.00) and ultra-loose spacing (>40.6 px) require ZuCompleluxe v0.6.2+ (with zumateleport.dll).\n"
+                    "In Zuma Deluxe Vanilla and ZuCompleluxe v0.6.1.4 or earlier, tracks automatically and safely fall back to maximum loose curve traversal (~40.6-57.5 px) without errors.",
+                    g_path_count, dir_buf, base_buf, base_buf, g_path_count);
+            } else {
+                snprintf(msg, sizeof(msg),
+                    "Multi-track export complete.\n\n"
+                    "Successfully exported %d curve tracks to Zuma Deluxe binary format (.dat).\n\n"
+                    "Directory: %s\n"
+                    "Files: %s-1.dat ... %s-%d.dat",
+                    g_path_count, dir_buf, base_buf, base_buf, g_path_count);
+            }
             show_themed_notice_dialog(
                 hwnd,
                 "Export Complete - ZuPather",
                 "Multi-Track Zuma Export Succeeded",
                 msg,
-                560, 280
+                580, (has_tp_any || has_ext_loose_any) ? 365 : 280
             );
             return;
         }

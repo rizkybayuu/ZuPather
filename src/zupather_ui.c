@@ -1943,6 +1943,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_TIMER: {
             if (wParam == IDT_MEDIA_ANIMATION) {
+                if (InterlockedCompareExchange(&g_bg_canvas_io_busy, 0, 0) > 0) {
+                    break;
+                }
                 bool redraw = false;
                 static DWORD s_last_preview_tick = 0;
                 if (g_level_preview_active) {
@@ -6877,7 +6880,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                 false, 0,
                                 true, g_var_clamp_val
                             );
-                            undo_snapshot_capture("Set Curve Clamping");
+                            undo_snapshot_capture("Set Curve Clumping");
                         }
                     }
                 }
