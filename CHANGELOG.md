@@ -5,6 +5,15 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1.1] - 2026-11-08
+
+### Fixed
+- **In-App Auto-Update & JSON Parsing Robustness (`src/dialog_modals.c`)**:
+  - Corrected output index increment in `extract_json_value` (`out[out_idx++] = *p;`) fixing a critical bug where non-escaped JSON characters failed to advance the buffer pointer, causing `tag_name`, release titles, and download URLs to terminate as empty strings and falsely reporting "ZuPather is Up to Date".
+  - Introduced smart 3-attempt connection retry loop (`INTERNET_OPEN_TYPE_DIRECT` on attempts 1 & 3, `INTERNET_OPEN_TYPE_PRECONFIG` on attempt 2) with dynamic backoff sleep, eliminating false "Unable to Connect to GitHub" failures caused by Windows WPAD proxy auto-discovery latency and transient ISP network resets (`ECONNRESET`).
+  - Added visual live progress & status modal popup (`ZuPatherUpdateStatusModal`) displaying real-time connection state (`"Connecting to GitHub Releases..."` -> `"Connection slow, retrying (Attempt %d of 3)..."`), interactive download progress bar with KB counter, and in-memory extraction/integrity verification steps.
+  - Implemented anti-spam UI guard locking the "Check for Updates" button (`"Checking..."` disabled state) during background update checks.
+
 ## [0.4.1] - 2026-11-08
 
 ### Added

@@ -12228,7 +12228,7 @@ static bool extract_json_value(const char *json, const char *key, char *out, siz
                 out[out_idx++] = *p;
             }
         } else {
-            out[out_idx] = *p;
+            out[out_idx++] = *p;
         }
         if (*p) p++;
     }
@@ -12495,6 +12495,199 @@ static void select_best_release_asset(const char *json_buf, char *out_url, size_
     }
 }
 
+#ifndef WM_APP_UPDATE_STATUS_TEXT
+#define WM_APP_UPDATE_STATUS_TEXT (WM_APP + 102)
+#endif
+
+static HWND g_hwnd_update_status = NULL;
+static char g_update_status_title[128] = "Checking for Updates";
+static char g_update_status_msg[256] = "Connecting to GitHub Releases...";
+static int  g_update_status_progress = -1; /* -1 for indeterminate, 0-100 for percentage */
+static volatile LONG s_update_check_busy = 0;
+static HWND s_about_btn_check_hwnd = NULL;
+
+static LRESULT CALLBACK UpdateStatusModalProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    const ThemeColors *th = get_theme();
+    switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
+        case WM_APP_UPDATE_STATUS_TEXT:
+            InvalidateRect(hwnd, NULL, TRUE);
+            UpdateWindow(hwnd);
+            return 0;
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+
+            HDC mem_dc = CreateCompatibleDC(hdc);
+            HBITMAP mem_bm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+            HBITMAP old_bm = (HBITMAP)SelectObject(mem_dc, mem_bm);
+
+            /* Fill background */
+            COLORREF bg_col = (g_current_theme == THEME_DARK) ? RGB(22, 26, 33) : RGB(248, 250, 252);
+            HBRUSH bg_brush = CreateSolidBrush(bg_col);
+            FillRect(mem_dc, &rc, bg_brush);
+            DeleteObject(bg_brush);
+
+            /* Draw 1px border */
+            COLORREF border_col = (g_current_theme == THEME_DARK) ? RGB(56, 68, 85) : RGB(203, 213, 225);
+            HPEN border_pen = CreatePen(PS_SOLID, 1, border_col);
+            HPEN old_pen = (HPEN)SelectObject(mem_dc, border_pen);
+            SelectObject(mem_dc, GetStockObject(NULL_BRUSH));
+            Rectangle(mem_dc, rc.left, rc.top, rc.right, rc.bottom);
+            SelectObject(mem_dc, old_pen);
+            DeleteObject(border_pen);
+
+            /* Draw Icon circle (accent blue) */
+            int icon_cx = 36;
+            int icon_cy = 36;
+            int icon_r = 16;
+            COLORREF icon_bg = th->text_accent_blue;
+            HBRUSH icon_brush = CreateSolidBrush(icon_bg);
+            HPEN icon_pen = CreatePen(PS_SOLID, 1, icon_bg);
+            SelectObject(mem_dc, icon_brush);
+            SelectObject(mem_dc, icon_pen);
+            Ellipse(mem_dc, icon_cx - icon_r, icon_cy - icon_r, icon_cx + icon_r, icon_cy + icon_r);
+            DeleteObject(icon_brush);
+            DeleteObject(icon_pen);
+
+            /* Draw 'i' inside circle */
+            SetBkMode(mem_dc, TRANSPARENT);
+            SetTextColor(mem_dc, RGB(255, 255, 255));
+            HFONT icon_font = g_font_title_bold ? g_font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+            HFONT old_f = (HFONT)SelectObject(mem_dc, icon_font);
+            RECT rc_icon = {icon_cx - icon_r, icon_cy - icon_r, icon_cx + icon_r, icon_cy + icon_r};
+            DrawTextA(mem_dc, "i", 1, &rc_icon, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+
+            /* Draw Title */
+            COLORREF title_col = th->text_primary;
+            SetTextColor(mem_dc, title_col);
+            SelectObject(mem_dc, g_font_title_bold ? g_font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+            RECT rc_title = {64, 18, rc.right - 18, 42};
+            DrawTextA(mem_dc, g_update_status_title, -1, &rc_title, DT_LEFT | DT_SINGLELINE | DT_NOPREFIX);
+
+            /* Draw Status message */
+            COLORREF msg_col = th->text_secondary;
+            SetTextColor(mem_dc, msg_col);
+            SelectObject(mem_dc, g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+            RECT rc_msg = {64, 44, rc.right - 18, 80};
+            DrawTextA(mem_dc, g_update_status_msg, -1, &rc_msg, DT_LEFT | DT_WORDBREAK | DT_NOPREFIX);
+
+            /* Draw Progress bar if progress >= 0 */
+            if (g_update_status_progress >= 0) {
+                int bar_x = 64;
+                int bar_y = 88;
+                int bar_w = rc.right - 22 - bar_x;
+                int bar_h = 7;
+                RECT rc_bar_bg = {bar_x, bar_y, bar_x + bar_w, bar_y + bar_h};
+                HBRUSH bar_bg_br = CreateSolidBrush((g_current_theme == THEME_DARK) ? RGB(35, 42, 54) : RGB(226, 232, 240));
+                FillRect(mem_dc, &rc_bar_bg, bar_bg_br);
+                DeleteObject(bar_bg_br);
+
+                int fill_w = (int)((double)bar_w * ((double)g_update_status_progress / 100.0));
+                if (fill_w > bar_w) fill_w = bar_w;
+                if (fill_w > 0) {
+                    RECT rc_bar_fill = {bar_x, bar_y, bar_x + fill_w, bar_y + bar_h};
+                    HBRUSH bar_fill_br = CreateSolidBrush(th->text_accent_blue);
+                    FillRect(mem_dc, &rc_bar_fill, bar_fill_br);
+                    DeleteObject(bar_fill_br);
+                }
+            }
+
+            SelectObject(mem_dc, old_f);
+            BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bm);
+            DeleteObject(mem_bm);
+            DeleteDC(mem_dc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_DESTROY:
+            g_hwnd_update_status = NULL;
+            return 0;
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+static void update_status_modal_show(HWND parent_hwnd, const char *title, const char *msg) {
+    if (title) strncpy(g_update_status_title, title, sizeof(g_update_status_title) - 1);
+    if (msg) strncpy(g_update_status_msg, msg, sizeof(g_update_status_msg) - 1);
+    g_update_status_progress = -1;
+
+    if (g_hwnd_update_status && IsWindow(g_hwnd_update_status)) {
+        InvalidateRect(g_hwnd_update_status, NULL, TRUE);
+        UpdateWindow(g_hwnd_update_status);
+        return;
+    }
+
+    HINSTANCE hinst = GetModuleHandle(NULL);
+    static bool s_status_class_registered = false;
+    if (!s_status_class_registered) {
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc   = UpdateStatusModalProc;
+        wc.hInstance     = hinst;
+        wc.lpszClassName = "ZuPatherUpdateStatusModal";
+        wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
+        RegisterClassA(&wc);
+        s_status_class_registered = true;
+    }
+
+    int dlg_w = 420;
+    int dlg_h = 116;
+
+    RECT rc_parent = {0};
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        GetWindowRect(parent_hwnd, &rc_parent);
+    } else if (g_hwnd_main && IsWindow(g_hwnd_main)) {
+        GetWindowRect(g_hwnd_main, &rc_parent);
+    } else {
+        GetWindowRect(GetDesktopWindow(), &rc_parent);
+    }
+
+    int x = rc_parent.left + ((rc_parent.right - rc_parent.left) - dlg_w) / 2;
+    int y = rc_parent.top + ((rc_parent.bottom - rc_parent.top) - dlg_h) / 2;
+
+    HWND hwnd_owner = (parent_hwnd && IsWindow(parent_hwnd)) ? parent_hwnd : g_hwnd_main;
+
+    g_hwnd_update_status = CreateWindowExA(
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+        "ZuPatherUpdateStatusModal",
+        g_update_status_title,
+        WS_POPUP | WS_VISIBLE,
+        x, y, dlg_w, dlg_h,
+        hwnd_owner, NULL, hinst, NULL
+    );
+
+    if (g_hwnd_update_status) {
+        UpdateWindow(g_hwnd_update_status);
+    }
+}
+
+static void update_status_modal_set_text(const char *msg) {
+    if (!msg) return;
+    strncpy(g_update_status_msg, msg, sizeof(g_update_status_msg) - 1);
+    if (g_hwnd_update_status && IsWindow(g_hwnd_update_status)) {
+        PostMessageA(g_hwnd_update_status, WM_APP_UPDATE_STATUS_TEXT, 0, 0);
+    }
+}
+
+static void update_status_modal_set_progress(int progress) {
+    g_update_status_progress = progress;
+    if (g_hwnd_update_status && IsWindow(g_hwnd_update_status)) {
+        PostMessageA(g_hwnd_update_status, WM_APP_UPDATE_STATUS_TEXT, 0, 0);
+    }
+}
+
+static void update_status_modal_close(void) {
+    if (g_hwnd_update_status && IsWindow(g_hwnd_update_status)) {
+        DestroyWindow(g_hwnd_update_status);
+        g_hwnd_update_status = NULL;
+    }
+}
+
 static void download_and_apply_update(HWND parent_hwnd, const char *download_url, const char *asset_name, const char *html_url) {
     if (!download_url || !download_url[0]) {
         ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
@@ -12528,76 +12721,129 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     const char *target_dl_path = is_zip ? zip_path : new_path;
     DeleteFileA(target_dl_path);
 
+    update_status_modal_show(parent_hwnd, "Updating ZuPather", "Connecting to download server...");
+
     HCURSOR hPrevCursor = SetCursor(LoadCursorA(NULL, IDC_WAIT));
+    bool download_ok = false;
 
-    HINTERNET hInternet = InternetOpenA("ZuPather-Updater/0.4", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
-    if (!hInternet) {
-        SetCursor(hPrevCursor);
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
-        return;
-    }
+    for (int attempt = 1; attempt <= 3; attempt++) {
+        if (attempt > 1) {
+            char retry_msg[128];
+            snprintf(retry_msg, sizeof(retry_msg), "Download interrupted, retrying (Attempt %d of 3)...", attempt);
+            update_status_modal_set_text(retry_msg);
+            update_status_modal_set_progress(-1);
+            Sleep(800 * attempt);
+        }
 
-    DWORD timeout_ms = 15000;
-    InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
-    InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
+        DWORD access_type = (attempt == 2) ? INTERNET_OPEN_TYPE_PRECONFIG : INTERNET_OPEN_TYPE_DIRECT;
+        HINTERNET hInternet = InternetOpenA("ZuPather-Updater/" ZUPATHER_VERSION_STR, access_type, NULL, NULL, 0);
+        if (!hInternet) continue;
 
-    HINTERNET hUrl = InternetOpenUrlA(hInternet, download_url, NULL, 0,
-                                      INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE, 0);
-    if (!hUrl) {
-        InternetCloseHandle(hInternet);
-        SetCursor(hPrevCursor);
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
-        return;
-    }
+        DWORD timeout_connect = 15000;
+        DWORD timeout_receive = 20000;
+        InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
+        InternetSetOptionA(hInternet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
+        InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_receive, sizeof(timeout_receive));
 
-    DWORD status_code = 0;
-    DWORD status_len = sizeof(status_code);
-    if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
-        if (status_code != 200) {
+        HINTERNET hUrl = InternetOpenUrlA(hInternet, download_url, NULL, 0,
+                                          INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_KEEP_CONNECTION, 0);
+        if (!hUrl) {
+            InternetCloseHandle(hInternet);
+            continue;
+        }
+
+        DWORD status_code = 0;
+        DWORD status_len = sizeof(status_code);
+        if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
+            if (status_code != 200) {
+                InternetCloseHandle(hUrl);
+                InternetCloseHandle(hInternet);
+                continue;
+            }
+        }
+
+        DWORD content_len = 0;
+        DWORD cl_size = sizeof(content_len);
+        bool has_content_len = (HttpQueryInfoA(hUrl, HTTP_QUERY_CONTENT_LENGTH | HTTP_QUERY_FLAG_NUMBER, &content_len, &cl_size, NULL) && content_len > 0);
+
+        FILE *fp = fopen(target_dl_path, "wb");
+        if (!fp) {
             InternetCloseHandle(hUrl);
             InternetCloseHandle(hInternet);
-            SetCursor(hPrevCursor);
-            ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
-            return;
-        }
-    }
-
-    FILE *fp = fopen(target_dl_path, "wb");
-    if (!fp) {
-        InternetCloseHandle(hUrl);
-        InternetCloseHandle(hInternet);
-        SetCursor(hPrevCursor);
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
-        return;
-    }
-
-    char chunk[16384];
-    DWORD bytes_read = 0;
-    bool download_ok = true;
-    while (InternetReadFile(hUrl, chunk, sizeof(chunk), &bytes_read) && bytes_read > 0) {
-        if (fwrite(chunk, 1, bytes_read, fp) != bytes_read) {
-            download_ok = false;
             break;
         }
+
+        char chunk[16384];
+        DWORD bytes_read = 0;
+        DWORD total_downloaded = 0;
+        bool chunk_ok = true;
+
+        while (InternetReadFile(hUrl, chunk, sizeof(chunk), &bytes_read) && bytes_read > 0) {
+            if (fwrite(chunk, 1, bytes_read, fp) != bytes_read) {
+                chunk_ok = false;
+                break;
+            }
+            total_downloaded += bytes_read;
+
+            /* Live status & UI pump every chunk */
+            char prog_msg[128];
+            if (has_content_len) {
+                int pct = (int)((double)total_downloaded * 100.0 / (double)content_len);
+                snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB / %lu KB (%d%%)...",
+                         total_downloaded / 1024, content_len / 1024, pct);
+                update_status_modal_set_progress(pct);
+            } else {
+                snprintf(prog_msg, sizeof(prog_msg), "Downloading update: %lu KB...", total_downloaded / 1024);
+                update_status_modal_set_progress(-1);
+            }
+            update_status_modal_set_text(prog_msg);
+
+            /* Pump messages to keep UI responsive */
+            MSG msg;
+            while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageA(&msg);
+            }
+        }
+
+        fclose(fp);
+        InternetCloseHandle(hUrl);
+        InternetCloseHandle(hInternet);
+
+        if (chunk_ok && total_downloaded > 200000) {
+            download_ok = true;
+            break;
+        }
+
+        DeleteFileA(target_dl_path);
     }
 
-    fclose(fp);
-    InternetCloseHandle(hUrl);
-    InternetCloseHandle(hInternet);
     SetCursor(hPrevCursor);
 
     if (!download_ok) {
+        update_status_modal_close();
         DeleteFileA(target_dl_path);
+        show_themed_notice_dialog(parent_hwnd, "Update Download Failed", "Download Interrupted",
+                                  "Could not download the update package after 3 attempts.\nPlease check your connection or download directly from GitHub.", 480, 0);
         ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
 
     /* Extract binary from ZIP archive in pure C via zlib */
     if (is_zip) {
+        update_status_modal_set_text("Extracting and verifying ZuPather.exe...");
+        update_status_modal_set_progress(-1);
+        MSG msg;
+        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageA(&msg);
+        }
+
         DeleteFileA(new_path);
         bool extracted = zip_extract_file(zip_path, "ZuPather.exe", new_path);
         DeleteFileA(zip_path);
         if (!extracted) {
+            update_status_modal_close();
             DeleteFileA(new_path);
             show_themed_notice_dialog(parent_hwnd, "Update Extraction Failed", "Archive Corrupted",
                                       "Could not extract ZuPather.exe from the downloaded archive.\nOpening the release page in your browser...", 480, 0);
@@ -12607,8 +12853,10 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     }
 
     /* Verify PE signature & size (> 200 KB, 'M', 'Z') */
+    update_status_modal_set_text("Verifying binary integrity...");
     FILE *fnew = fopen(new_path, "rb");
     if (!fnew) {
+        update_status_modal_close();
         ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
@@ -12620,6 +12868,7 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     fclose(fnew);
 
     if (n_read != 2 || new_size < 200000 || magic[0] != 'M' || magic[1] != 'Z') {
+        update_status_modal_close();
         DeleteFileA(new_path);
         show_themed_notice_dialog(parent_hwnd, "Update Verification Failed", "Invalid Binary",
                                   "The downloaded binary appears to be corrupted or invalid.\nOpening release page...", 480, 0);
@@ -12628,8 +12877,10 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     }
 
     /* Atomic In-Process Swap (NTFS Rename of Running Executable) */
+    update_status_modal_set_text("Applying update and restarting...");
     DeleteFileA(old_path);
     if (!MoveFileExA(exe_path, old_path, MOVEFILE_REPLACE_EXISTING)) {
+        update_status_modal_close();
         DeleteFileA(new_path);
         show_themed_notice_dialog(parent_hwnd, "Update Failed", "Access Denied",
                                   "Could not rename current executable. Please check folder permissions.", 480, 0);
@@ -12639,6 +12890,7 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     if (!MoveFileExA(new_path, exe_path, MOVEFILE_REPLACE_EXISTING)) {
         /* Immediate Rollback */
         MoveFileExA(old_path, exe_path, MOVEFILE_REPLACE_EXISTING);
+        update_status_modal_close();
         DeleteFileA(new_path);
         show_themed_notice_dialog(parent_hwnd, "Update Failed", "Rollback Successful",
                                   "Could not place new executable. The original version was restored safely.", 480, 0);
@@ -12651,10 +12903,12 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     if (CreateProcessA(exe_path, NULL, NULL, NULL, FALSE, 0, NULL, exe_dir, &si, &pi)) {
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
+        update_status_modal_close();
         ExitProcess(0);
     } else {
         /* Rollback if spawn failed */
         MoveFileExA(old_path, exe_path, MOVEFILE_REPLACE_EXISTING);
+        update_status_modal_close();
         show_themed_notice_dialog(parent_hwnd, "Launch Failed", "Rollback Successful",
                                   "Failed to start the new version of ZuPather. Restored original version.", 480, 0);
     }
@@ -12675,7 +12929,7 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
         PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
         return 0;
     }
-    const char *cmd = "curl -sL -m 8 -A 'ZuPather-Updater/0.4' -H 'Accept: application/vnd.github.v3+json' '" ZUPATHER_GITHUB_API_URL "'";
+    const char *cmd = "curl -sL --retry 3 --retry-delay 1 --connect-timeout 8 -m 20 -A 'ZuPather-Updater/" ZUPATHER_VERSION_STR "' -H 'Accept: application/vnd.github.v3+json' '" ZUPATHER_GITHUB_API_URL "'";
     FILE *fp = popen(cmd, "r");
     if (!fp) {
         free(json_buf);
@@ -12701,64 +12955,104 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
         Sleep(1200);
     }
 
-    HINTERNET hInternet = InternetOpenA("ZuPather-Updater/0.4", INTERNET_OPEN_TYPE_PRECONFIG, NULL, NULL, 0);
-    if (!hInternet) {
+    char *json_buf = (char*)malloc(65536);
+    if (!json_buf) {
         res->network_ok = false;
         PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
         return 0;
     }
 
-    DWORD timeout_ms = 8000;
-    InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
-    InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_ms, sizeof(timeout_ms));
+    bool fetch_success = false;
+    for (int attempt = 1; attempt <= 3; attempt++) {
+        if (res->is_manual) {
+            if (attempt == 1) {
+                update_status_modal_set_text("Connecting to GitHub Releases...");
+            } else {
+                char retry_msg[128];
+                snprintf(retry_msg, sizeof(retry_msg), "Connection slow, retrying (Attempt %d of 3)...", attempt);
+                update_status_modal_set_text(retry_msg);
+            }
+        }
 
-    const char *headers = "User-Agent: ZuPather-Updater/0.4\r\nAccept: application/vnd.github.v3+json\r\n";
-    HINTERNET hUrl = InternetOpenUrlA(hInternet, ZUPATHER_GITHUB_API_URL, headers, (DWORD)strlen(headers),
-                                      INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE, 0);
-    if (!hUrl) {
+        /* Attempt 1 & 3: DIRECT (bypasses WPAD proxy delays)
+           Attempt 2: PRECONFIG (uses system proxy if configured) */
+        DWORD access_type = (attempt == 2) ? INTERNET_OPEN_TYPE_PRECONFIG : INTERNET_OPEN_TYPE_DIRECT;
+        HINTERNET hInternet = InternetOpenA("ZuPather-Updater/" ZUPATHER_VERSION_STR, access_type, NULL, NULL, 0);
+        if (!hInternet) {
+            if (attempt < 3) {
+                Sleep(800 * attempt);
+                continue;
+            }
+            break;
+        }
+
+        DWORD timeout_connect = 10000;
+        DWORD timeout_receive = 12000;
+        InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
+        InternetSetOptionA(hInternet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
+        InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_receive, sizeof(timeout_receive));
+
+        const char *headers = "User-Agent: ZuPather-Updater/" ZUPATHER_VERSION_STR "\r\nAccept: application/vnd.github.v3+json\r\n";
+        HINTERNET hUrl = InternetOpenUrlA(hInternet, ZUPATHER_GITHUB_API_URL, headers, (DWORD)strlen(headers),
+                                          INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_KEEP_CONNECTION, 0);
+        if (!hUrl) {
+            InternetCloseHandle(hInternet);
+            if (attempt < 3) {
+                Sleep(800 * attempt);
+                continue;
+            }
+            break;
+        }
+
+        DWORD status_code = 0;
+        DWORD status_len = sizeof(status_code);
+        if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
+            if (status_code == 404) {
+                /* Valid response: repository has no releases */
+                res->network_ok = true;
+                res->has_release = false;
+                res->update_available = false;
+                InternetCloseHandle(hUrl);
+                InternetCloseHandle(hInternet);
+                free(json_buf);
+                PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+                return 0;
+            } else if (status_code != 200) {
+                InternetCloseHandle(hUrl);
+                InternetCloseHandle(hInternet);
+                if (attempt < 3) {
+                    Sleep(800 * attempt);
+                    continue;
+                }
+                break;
+            }
+        }
+
+        DWORD total_read = 0;
+        DWORD bytes_read = 0;
+        while (total_read + 1024 < 65535 && InternetReadFile(hUrl, json_buf + total_read, 1024, &bytes_read) && bytes_read > 0) {
+            total_read += bytes_read;
+        }
+        json_buf[total_read] = '\0';
+        InternetCloseHandle(hUrl);
         InternetCloseHandle(hInternet);
-        res->network_ok = false;
-        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-        return 0;
-    }
 
-    DWORD status_code = 0;
-    DWORD status_len = sizeof(status_code);
-    if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
-        if (status_code == 404) {
-            res->network_ok = true;
-            res->has_release = false;
-            res->update_available = false;
-            InternetCloseHandle(hUrl);
-            InternetCloseHandle(hInternet);
-            PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-            return 0;
-        } else if (status_code != 200) {
-            res->network_ok = false;
-            InternetCloseHandle(hUrl);
-            InternetCloseHandle(hInternet);
-            PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-            return 0;
+        if (total_read > 0) {
+            fetch_success = true;
+            break;
+        }
+
+        if (attempt < 3) {
+            Sleep(800 * attempt);
         }
     }
 
-    char *json_buf = (char*)malloc(65536);
-    if (!json_buf) {
-        InternetCloseHandle(hUrl);
-        InternetCloseHandle(hInternet);
+    if (!fetch_success) {
+        free(json_buf);
         res->network_ok = false;
         PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
         return 0;
     }
-
-    DWORD total_read = 0;
-    DWORD bytes_read = 0;
-    while (total_read + 1024 < 65535 && InternetReadFile(hUrl, json_buf + total_read, 1024, &bytes_read) && bytes_read > 0) {
-        total_read += bytes_read;
-    }
-    json_buf[total_read] = '\0';
-    InternetCloseHandle(hUrl);
-    InternetCloseHandle(hInternet);
 #endif
 
     res->network_ok = true;
@@ -12783,8 +13077,15 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
 }
 
 void trigger_update_check(HWND parent_hwnd, bool is_manual) {
+    if (is_manual) {
+        update_status_modal_show(parent_hwnd, "Checking for Updates", "Connecting to GitHub Releases...");
+    }
+
     UpdateCheckResult *res = (UpdateCheckResult*)calloc(1, sizeof(UpdateCheckResult));
-    if (!res) return;
+    if (!res) {
+        if (is_manual) update_status_modal_close();
+        return;
+    }
     res->parent_hwnd = parent_hwnd;
     res->is_manual = is_manual;
 
@@ -12792,6 +13093,7 @@ void trigger_update_check(HWND parent_hwnd, bool is_manual) {
     if (hThread) {
         CloseHandle(hThread);
     } else {
+        if (is_manual) update_status_modal_close();
         free(res);
     }
 }
@@ -12799,6 +13101,19 @@ void trigger_update_check(HWND parent_hwnd, bool is_manual) {
 void handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
     (void)wParam;
     UpdateCheckResult *res = (UpdateCheckResult*)lParam;
+
+    /* Close status popup */
+    update_status_modal_close();
+
+    /* Restore About dialog check button if it was disabled */
+    if (s_about_btn_check_hwnd && IsWindow(s_about_btn_check_hwnd)) {
+        SetWindowTextA(s_about_btn_check_hwnd, "Check for Updates");
+        EnableWindow(s_about_btn_check_hwnd, TRUE);
+        InvalidateRect(s_about_btn_check_hwnd, NULL, TRUE);
+    }
+    s_about_btn_check_hwnd = NULL;
+    s_update_check_busy = 0;
+
     if (!res) return;
 
     if (!res->network_ok) {
@@ -13076,6 +13391,15 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
         case WM_COMMAND: {
             int cmd = LOWORD(wParam);
             if (cmd == ID_ABOUT_BTN_CHECK_UPDATES) {
+                if (InterlockedCompareExchange(&s_update_check_busy, 1, 0) != 0) {
+                    return 0; /* Already busy */
+                }
+                s_about_btn_check_hwnd = data ? data->hwnd_btn_check : NULL;
+                if (s_about_btn_check_hwnd && IsWindow(s_about_btn_check_hwnd)) {
+                    SetWindowTextA(s_about_btn_check_hwnd, "Checking...");
+                    EnableWindow(s_about_btn_check_hwnd, FALSE);
+                    InvalidateRect(s_about_btn_check_hwnd, NULL, TRUE);
+                }
                 trigger_update_check(hwnd, true);
                 return 0;
             } else if (cmd == ID_ABOUT_BTN_BUY_COFFEE) {
@@ -13096,6 +13420,14 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             if (data) data->is_done = true;
             DestroyWindow(hwnd);
             return 0;
+        }
+
+        case WM_DESTROY: {
+            if (s_about_btn_check_hwnd == (data ? data->hwnd_btn_check : NULL)) {
+                s_about_btn_check_hwnd = NULL;
+            }
+            s_update_check_busy = 0;
+            break;
         }
     }
     return DefWindowProcA(hwnd, msg, wParam, lParam);
