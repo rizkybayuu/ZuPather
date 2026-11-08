@@ -279,6 +279,8 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_SETTINGS_BTN_CHANGE_ZUMA     5815
 #define ID_SETTINGS_CHK_USE_ZUMA_ASSETS 5816
 #define ID_SETTINGS_COMBO_AUTO_UPDATE   5817
+#define ID_SETTINGS_BTN_RESET_SESSION_WARN 5818
+#define ID_SETTINGS_BTN_RESET_ALL_WARN     5819
 
 /* About ZuPather Modal Control IDs */
 #define ID_ABOUT_BTN_CHECK_UPDATES      5831
@@ -316,7 +318,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 
 #define RIGHT_PANEL_WIDTH         254
 #define TOOLBAR_NEEDED_WIDTH      620
-#define ZUPATHER_VERSION_STR      "v0.4.1.1"
+#define ZUPATHER_VERSION_STR      "v0.4.2"
 #define ZUPATHER_GITHUB_REPO_URL  "https://github.com/rizkybayuu/ZuPather"
 #define ZUPATHER_GITHUB_API_URL   "https://api.github.com/repos/rizkybayuu/ZuPather/releases/latest"
 #define ZUPATHER_KOFI_URL         "https://ko-fi.com/rizkybayuu_/tip"
@@ -1095,6 +1097,30 @@ void reload_all_game_assets(void);
 
 void load_zuma_config(void);
 void save_zuma_config(void);
+
+/* Dismissed Warning Prompts (Session & Permanent) */
+extern bool g_suppress_warn_teleport_session;
+extern bool g_suppress_warn_teleport_perm;
+extern bool g_suppress_warn_clump_trap_session;
+extern bool g_suppress_warn_clump_trap_perm;
+extern bool g_suppress_warn_clump_loose_session;
+extern bool g_suppress_warn_clump_loose_perm;
+extern bool g_suppress_warn_extra_paths_session;
+extern bool g_suppress_warn_extra_paths_perm;
+extern bool g_suppress_warn_path_limit_session;
+extern bool g_suppress_warn_path_limit_perm;
+extern bool g_suppress_warn_webp_session;
+extern bool g_suppress_warn_webp_perm;
+
+bool is_warning_suppressed_teleport(void);
+bool is_warning_suppressed_clump_trap(void);
+bool is_warning_suppressed_clump_loose(void);
+bool is_warning_suppressed_extra_paths(void);
+bool is_warning_suppressed_path_limit(void);
+bool is_warning_suppressed_webp(void);
+
+void reset_session_warnings(void);
+void reset_all_warnings(void);
 
 /* Splash Screen State & Assets */
 extern CanvasImage g_splash_img;

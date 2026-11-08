@@ -2129,25 +2129,6 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 }
             } else {
                 RECT rc_empty = rc_strip;
-                bool has_trap = canvas_has_zero_clump_trap();
-                bool has_full_tp = canvas_has_full_path_teleport();
-                if (has_trap || has_full_tp) {
-                    char warn_body[1024];
-                    snprintf(warn_body, sizeof(warn_body),
-                        "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
-                        "One or more curve paths contain extreme ball flow configurations:\r\n"
-                        "%s%s\r\n"
-                        "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
-                        "not a functional playable game level.\r\n\r\n"
-                        "Do you want to proceed with saving this canvas project?",
-                        has_trap ? " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\r\n" : "",
-                        has_full_tp ? " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n" : "");
-                    int res = show_themed_choice_dialog_ex(hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body, "Proceed Anyway", "Cancel", NULL, 620, 390);
-                    if (res != 1) {
-                        break;
-                    }
-                }
-
                 if (g_map_is_space) {
                     COLORREF sp_card_bg = (g_current_theme == THEME_DARK) ? RGB(38, 24, 56) : RGB(244, 236, 252);
                     COLORREF sp_card_bd = (g_current_theme == THEME_DARK) ? RGB(140, 70, 220) : RGB(160, 90, 230);
@@ -2795,6 +2776,26 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                         break;
                     }
                     if (!check_and_show_webp_limit_warning(hwnd, &g_save_dlg_data->plan, true)) {
+                        break;
+                    }
+                }
+
+                /* Check extreme ball flow / curve clamp configurations */
+                bool has_trap = canvas_has_zero_clump_trap();
+                bool has_full_tp = canvas_has_full_path_teleport();
+                if (has_trap || has_full_tp) {
+                    char warn_body[1024];
+                    snprintf(warn_body, sizeof(warn_body),
+                        "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
+                        "One or more curve paths contain extreme ball flow configurations:\r\n"
+                        "%s%s\r\n"
+                        "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
+                        "not a functional playable game level.\r\n\r\n"
+                        "Do you want to proceed with saving this canvas project?",
+                        has_trap ? " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\r\n" : "",
+                        has_full_tp ? " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n" : "");
+                    int res = show_themed_choice_dialog_ex(hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body, "Proceed Anyway", "Cancel", NULL, 620, 390);
+                    if (res != 1) {
                         break;
                     }
                 }
@@ -5078,7 +5079,108 @@ typedef struct {
     bool        has_cancel;
     bool        result;
     bool        is_done;
+    bool        show_checkboxes;
+    bool        chk_session_checked;
+    bool        chk_perm_checked;
+    RECT        rc_chk_session;
+    RECT        rc_chk_perm;
 } ThemedNoticeData;
+
+static void draw_dialog_dual_checkboxes(
+    HDC hdc,
+    const ThemeColors *th,
+    int x,
+    int y,
+    int right,
+    bool chk_session,
+    bool chk_perm,
+    RECT *out_rc_session,
+    RECT *out_rc_perm
+) {
+    bool is_dark = (g_current_theme == THEME_DARK);
+    HFONT hfont_chk = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT old_f = (HFONT)SelectObject(hdc, hfont_chk);
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, is_dark ? RGB(220, 228, 242) : RGB(30, 40, 55));
+
+    int box_sz = 13;
+    int line_h = 16;
+    int gap_inner = 4;
+
+    /* Checkbox 1: Session */
+    int y1 = y;
+    int box_y1 = y1 + (line_h - box_sz) / 2;
+    RECT rc_box1 = { x, box_y1, x + box_sz, box_y1 + box_sz };
+    COLORREF box_bg = is_dark ? RGB(24, 32, 47) : RGB(255, 255, 255);
+    COLORREF box_bd = is_dark ? RGB(100, 120, 150) : th->btn_border;
+
+    HBRUSH br1 = CreateSolidBrush(box_bg);
+    HPEN pen1 = CreatePen(PS_SOLID, 1, box_bd);
+    HBRUSH old_br = (HBRUSH)SelectObject(hdc, br1);
+    HPEN old_pen = (HPEN)SelectObject(hdc, pen1);
+    Rectangle(hdc, rc_box1.left, rc_box1.top, rc_box1.right, rc_box1.bottom);
+
+    if (chk_session) {
+        HPEN chk_pen = CreatePen(PS_SOLID, 2, is_dark ? RGB(80, 170, 250) : RGB(20, 100, 210));
+        SelectObject(hdc, chk_pen);
+        MoveToEx(hdc, x + 2, box_y1 + 6, NULL);
+        LineTo(hdc, x + 5, box_y1 + 10);
+        LineTo(hdc, x + 10, box_y1 + 3);
+        DeleteObject(chk_pen);
+    }
+
+    SelectObject(hdc, old_br);
+    SelectObject(hdc, old_pen);
+    DeleteObject(br1);
+    DeleteObject(pen1);
+
+    RECT rc_txt1 = { x + box_sz + 8, y1, right, y1 + line_h };
+    DrawTextA(hdc, "Don't show this warning again this session", -1, &rc_txt1, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+
+    if (out_rc_session) {
+        out_rc_session->left = x;
+        out_rc_session->top = y1;
+        out_rc_session->right = right;
+        out_rc_session->bottom = y1 + line_h;
+    }
+
+    /* Checkbox 2: Permanent */
+    int y2 = y1 + line_h + gap_inner;
+    int box_y2 = y2 + (line_h - box_sz) / 2;
+    RECT rc_box2 = { x, box_y2, x + box_sz, box_y2 + box_sz };
+
+    HBRUSH br2 = CreateSolidBrush(box_bg);
+    HPEN pen2 = CreatePen(PS_SOLID, 1, box_bd);
+    old_br = (HBRUSH)SelectObject(hdc, br2);
+    old_pen = (HPEN)SelectObject(hdc, pen2);
+    Rectangle(hdc, rc_box2.left, rc_box2.top, rc_box2.right, rc_box2.bottom);
+
+    if (chk_perm) {
+        HPEN chk_pen = CreatePen(PS_SOLID, 2, is_dark ? RGB(80, 170, 250) : RGB(20, 100, 210));
+        SelectObject(hdc, chk_pen);
+        MoveToEx(hdc, x + 2, box_y2 + 6, NULL);
+        LineTo(hdc, x + 5, box_y2 + 10);
+        LineTo(hdc, x + 10, box_y2 + 3);
+        DeleteObject(chk_pen);
+    }
+
+    SelectObject(hdc, old_br);
+    SelectObject(hdc, old_pen);
+    DeleteObject(br2);
+    DeleteObject(pen2);
+
+    RECT rc_txt2 = { x + box_sz + 8, y2, right, y2 + line_h };
+    DrawTextA(hdc, "Don't show this warning again permanently", -1, &rc_txt2, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
+
+    if (out_rc_perm) {
+        out_rc_perm->left = x;
+        out_rc_perm->top = y2;
+        out_rc_perm->right = right;
+        out_rc_perm->bottom = y2 + line_h;
+    }
+
+    SelectObject(hdc, old_f);
+}
 
 static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     const ThemeColors *th = get_theme();
@@ -5114,21 +5216,41 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
             if (data && data->hwnd_btn_ok) {
                 int cw = LOWORD(lParam);
                 int ch = HIWORD(lParam);
-                int btn_w = 90;
+                int btn_w = 92;
                 int btn_h = 28;
-                int btn_y = ch - 24 - btn_h;
+                int btn_y = ch - 20 - btn_h;
                 if (data->has_cancel && data->hwnd_btn_cancel) {
-                    int cancel_x = cw - 24 - btn_w;
-                    int ok_x = cancel_x - 12 - btn_w;
+                    int cancel_x = cw - 20 - btn_w;
+                    int ok_x = cancel_x - 10 - btn_w;
                     SetWindowPos(data->hwnd_btn_ok, NULL, ok_x, btn_y, btn_w, btn_h, SWP_NOZORDER);
                     SetWindowPos(data->hwnd_btn_cancel, NULL, cancel_x, btn_y, btn_w, btn_h, SWP_NOZORDER);
                 } else {
-                    int btn_x = cw - 24 - btn_w;
+                    int btn_x = cw - 20 - btn_w;
                     SetWindowPos(data->hwnd_btn_ok, NULL, btn_x, btn_y, btn_w, btn_h, SWP_NOZORDER);
                 }
             }
             InvalidateRect(hwnd, NULL, TRUE);
             return 0;
+        }
+
+        case WM_LBUTTONUP: {
+            if (data && data->show_checkboxes) {
+                POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
+                if (PtInRect(&data->rc_chk_session, pt)) {
+                    data->chk_session_checked = !data->chk_session_checked;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+                if (PtInRect(&data->rc_chk_perm, pt)) {
+                    data->chk_perm_checked = !data->chk_perm_checked;
+                    if (data->chk_perm_checked) {
+                        data->chk_session_checked = true;
+                    }
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+            }
+            break;
         }
 
         case WM_ERASEBKGND:
@@ -5174,24 +5296,41 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
 
             if (data) {
                 int text_x = icon_x + icon_d + 16;
-                int text_r = rc_client.right - 24;
+                int text_r = rc_client.right - 20;
 
                 /* Header Title */
                 SetTextColor(hdc, th->text_primary);
                 HFONT hfont_hdr = g_font_title_bold ? g_font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
                 SelectObject(hdc, hfont_hdr);
-                RECT rc_hdr = { text_x, icon_y + 2, text_r, icon_y + 28 };
+                RECT rc_hdr_calc = {0, 0, text_r - text_x, 0};
+                DrawTextA(hdc, data->header ? data->header : "", -1, &rc_hdr_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                int hdr_h = rc_hdr_calc.bottom - rc_hdr_calc.top;
+                if (hdr_h < 24) hdr_h = 24;
+
+                RECT rc_hdr = { text_x, icon_y + 2, text_r, icon_y + 2 + hdr_h };
                 if (data->header) {
-                    DrawTextA(hdc, data->header, -1, &rc_hdr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+                    DrawTextA(hdc, data->header, -1, &rc_hdr, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
                 }
 
                 /* Multi-line Body text */
                 SetTextColor(hdc, th->text_secondary);
                 HFONT hfont_body = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
                 SelectObject(hdc, hfont_body);
-                RECT rc_body = { text_x, icon_y + 36, text_r, rc_client.bottom - 24 - 28 - 18 };
+                RECT rc_body_calc = {0, 0, text_r - text_x, 0};
+                DrawTextA(hdc, data->body ? data->body : "", -1, &rc_body_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                int body_h = rc_body_calc.bottom - rc_body_calc.top;
+
+                int body_y = icon_y + hdr_h + 8;
+                RECT rc_body = { text_x, body_y, text_r, body_y + body_h };
                 if (data->body) {
                     DrawTextA(hdc, data->body, -1, &rc_body, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
+                }
+
+                if (data->show_checkboxes) {
+                    int chk_y = body_y + body_h + 14;
+                    draw_dialog_dual_checkboxes(hdc, th, text_x, chk_y, text_r,
+                                                data->chk_session_checked, data->chk_perm_checked,
+                                                &data->rc_chk_session, &data->rc_chk_perm);
                 }
             }
 
@@ -5436,6 +5575,158 @@ void show_themed_notice_dialog(
     show_themed_notice_dialog_ex(parent_hwnd, title, header, body, dlg_w, dlg_h, false);
 }
 
+bool show_themed_notice_dialog_with_checkbox(
+    HWND parent_hwnd,
+    const char *title,
+    const char *header,
+    const char *body,
+    int dlg_w,
+    int dlg_h,
+    bool has_cancel,
+    bool *out_chk_session,
+    bool *out_chk_perm
+) {
+    HINSTANCE hinst = GetModuleHandle(NULL);
+    static bool s_class_registered = false;
+    if (!s_class_registered) {
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc   = ThemedNoticeModalProc;
+        wc.hInstance     = hinst;
+        wc.lpszClassName = "ZuPatherNoticeModal";
+        wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
+        RegisterClassA(&wc);
+        s_class_registered = true;
+    }
+
+    if (dlg_w <= 0) dlg_w = 560;
+
+    int client_w = dlg_w;
+    int icon_x = 22;
+    int icon_y = 20;
+    int icon_d = 36;
+    int text_x = icon_x + icon_d + 16;
+    int text_r = client_w - 20;
+    int text_w = text_r - text_x;
+    if (text_w < 120) text_w = 120;
+
+    HDC screen_dc = GetDC(NULL);
+    HFONT hfont_hdr = g_font_title_bold ? g_font_title_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT old_f = (HFONT)SelectObject(screen_dc, hfont_hdr);
+    RECT rc_calc_hdr = {0, 0, text_w, 0};
+    DrawTextA(screen_dc, (header && header[0]) ? header : "", -1, &rc_calc_hdr, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    int hdr_h = rc_calc_hdr.bottom - rc_calc_hdr.top;
+    if (hdr_h < 24) hdr_h = 24;
+
+    HFONT hfont_body = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    SelectObject(screen_dc, hfont_body);
+    RECT rc_calc_b = {0, 0, text_w, 0};
+    DrawTextA(screen_dc, (body && body[0]) ? body : "", -1, &rc_calc_b, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    int body_h = rc_calc_b.bottom - rc_calc_b.top;
+    SelectObject(screen_dc, old_f);
+    ReleaseDC(NULL, screen_dc);
+
+    int content_bottom = icon_y + hdr_h + 8 + body_h;
+    if (content_bottom < icon_y + icon_d) content_bottom = icon_y + icon_d;
+
+    /* V3 Proportional Spacing:
+       Body to Checkbox 1: 14px
+       Checkbox 1: 16px
+       Checkbox 1 to Checkbox 2: 4px
+       Checkbox 2: 16px
+       Checkbox 2 to Buttons: 16px
+       Button Height: 28px
+       Bottom Margin: 20px
+       Total below body = 14 + 16 + 4 + 16 + 16 + 28 + 20 = 114px
+    */
+    int client_h = content_bottom + 114;
+
+    RECT rc_dlg = {0, 0, client_w, client_h};
+    AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
+    int final_dlg_w = rc_dlg.right - rc_dlg.left;
+    int final_dlg_h = rc_dlg.bottom - rc_dlg.top;
+
+    RECT rc_parent = {0};
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        GetWindowRect(parent_hwnd, &rc_parent);
+    } else {
+        GetWindowRect(GetDesktopWindow(), &rc_parent);
+    }
+    int cx = rc_parent.left + ((rc_parent.right - rc_parent.left) - final_dlg_w) / 2;
+    int cy = rc_parent.top + ((rc_parent.bottom - rc_parent.top) - final_dlg_h) / 2;
+
+    ThemedNoticeData data;
+    memset(&data, 0, sizeof(data));
+    data.title = title;
+    data.header = header;
+    data.body = body;
+    data.dlg_w = final_dlg_w;
+    data.dlg_h = final_dlg_h;
+    data.has_cancel = has_cancel;
+    data.result = false;
+    data.is_done = false;
+    data.show_checkboxes = true;
+    data.chk_session_checked = false;
+    data.chk_perm_checked = false;
+
+    HWND prev_modal = g_active_modal_dlg;
+    BOOL parent_was_enabled = TRUE;
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        parent_was_enabled = IsWindowEnabled(parent_hwnd);
+        if (parent_was_enabled) {
+            EnableWindow(parent_hwnd, FALSE);
+        }
+    }
+
+    HWND hwnd_dlg = CreateWindowExA(
+        WS_EX_DLGMODALFRAME, "ZuPatherNoticeModal",
+        (title && title[0]) ? title : "Warning",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        cx, cy, final_dlg_w, final_dlg_h,
+        parent_hwnd, NULL, hinst, &data
+    );
+
+    update_window_theme_attributes(hwnd_dlg, g_current_theme == THEME_DARK);
+    g_active_modal_dlg = hwnd_dlg;
+    if (data.hwnd_btn_ok) {
+        SetFocus(data.hwnd_btn_ok);
+    }
+
+    MSG msg;
+    while (!data.is_done && IsWindow(hwnd_dlg) && GetMessageA(&msg, NULL, 0, 0)) {
+        if (data.is_done) break;
+        if (msg.message == WM_KEYDOWN) {
+            if (msg.wParam == VK_RETURN) {
+                data.result = true;
+                data.is_done = true;
+                DestroyWindow(hwnd_dlg);
+                break;
+            } else if (msg.wParam == VK_ESCAPE) {
+                data.result = false;
+                data.is_done = true;
+                DestroyWindow(hwnd_dlg);
+                break;
+            }
+        }
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+
+    g_active_modal_dlg = prev_modal;
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        if (parent_was_enabled) {
+            EnableWindow(parent_hwnd, TRUE);
+        }
+        SetForegroundWindow(parent_hwnd);
+        SetFocus(parent_hwnd);
+    }
+
+    if (out_chk_session) *out_chk_session = data.chk_session_checked;
+    if (out_chk_perm) *out_chk_perm = data.chk_perm_checked;
+
+    return data.result;
+}
+
 void show_video_load_warning(HWND hwnd_parent) {
     const char *title = "Video Media Notice - ZuPather";
     const char *header = "Video Animation File Loaded";
@@ -5450,6 +5741,9 @@ void show_video_load_warning(HWND hwnd_parent) {
 }
 
 bool show_webp_patch_warning_ex(HWND hwnd_parent, bool allow_cancel) {
+    if (is_warning_suppressed_webp()) {
+        return true;
+    }
     const char *title = "WebP Compatibility - ZuCompleluxe";
     const char *header = "Animated WebP Compatibility Notice";
     const char *body =
@@ -5457,7 +5751,18 @@ bool show_webp_patch_warning_ex(HWND hwnd_parent, bool allow_cancel) {
         "Original vanilla Zuma Deluxe only supports standard formats (.jpg, .png, .gif) and does not natively read WebP images.\n\n"
         "To run WebP assets in-game, please ensure your Zuma Deluxe game executable is patched with ZuCompleluxe. ZuCompleluxe will be released on GitHub alongside the official launch of the Zuma Compleluxe mod.";
 
-    return show_themed_notice_dialog_ex(hwnd_parent, title, header, body, 560, 350, allow_cancel);
+    bool chk_sess = false, chk_perm = false;
+    bool res = show_themed_notice_dialog_with_checkbox(hwnd_parent, title, header, body, 560, 0, allow_cancel, &chk_sess, &chk_perm);
+    if (res) {
+        if (chk_perm) {
+            g_suppress_warn_webp_perm = true;
+            g_suppress_warn_webp_session = true;
+            save_zuma_config();
+        } else if (chk_sess) {
+            g_suppress_warn_webp_session = true;
+        }
+    }
+    return res;
 }
 
 void show_webp_patch_warning(HWND hwnd_parent) {
@@ -5481,6 +5786,9 @@ bool show_animation_flatten_warning(HWND hwnd_parent, const char *asset_names, b
 }
 
 bool show_extra_paths_warning_ex(HWND hwnd_parent, int path_count, bool allow_cancel) {
+    if (is_warning_suppressed_extra_paths()) {
+        return true;
+    }
     char body[1024];
     snprintf(
         body, sizeof(body),
@@ -5495,7 +5803,18 @@ bool show_extra_paths_warning_ex(HWND hwnd_parent, int path_count, bool allow_ca
 
     const char *title = "Extra Paths Compatibility - ZuCompleluxe";
     const char *header = "Multi-Track Level Compatibility (4 to 10 Paths)";
-    return show_themed_notice_dialog_ex(hwnd_parent, title, header, body, 580, 390, allow_cancel);
+    bool chk_sess = false, chk_perm = false;
+    bool res = show_themed_notice_dialog_with_checkbox(hwnd_parent, title, header, body, 580, 0, allow_cancel, &chk_sess, &chk_perm);
+    if (res) {
+        if (chk_perm) {
+            g_suppress_warn_extra_paths_perm = true;
+            g_suppress_warn_extra_paths_session = true;
+            save_zuma_config();
+        } else if (chk_sess) {
+            g_suppress_warn_extra_paths_session = true;
+        }
+    }
+    return res;
 }
 
 void show_extra_paths_warning(HWND hwnd_parent, int path_count) {
@@ -5957,6 +6276,11 @@ typedef struct {
     int         choice_result; /* 1 = btn1, 2 = btn2, 0 = cancel / closed */
     bool        result;
     bool        is_done;
+    bool        show_checkboxes;
+    bool        chk_session_checked;
+    bool        chk_perm_checked;
+    RECT        rc_chk_session;
+    RECT        rc_chk_perm;
 } ThemedConfirmData;
 
 static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -6009,7 +6333,7 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
                 int ch = HIWORD(lParam);
                 int btn_w = 100;
                 int btn_h = 28;
-                int btn_y = ch - 14 - btn_h;
+                int btn_y = ch - 20 - btn_h;
                 if (data->hwnd_btn_cancel) {
                     int c_x = cw - 20 - btn_w;
                     int no_x = c_x - 10 - btn_w;
@@ -6026,6 +6350,26 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
             }
             InvalidateRect(hwnd, NULL, TRUE);
             return 0;
+        }
+
+        case WM_LBUTTONUP: {
+            if (data && data->show_checkboxes) {
+                POINT pt = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
+                if (PtInRect(&data->rc_chk_session, pt)) {
+                    data->chk_session_checked = !data->chk_session_checked;
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+                if (PtInRect(&data->rc_chk_perm, pt)) {
+                    data->chk_perm_checked = !data->chk_perm_checked;
+                    if (data->chk_perm_checked) {
+                        data->chk_session_checked = true;
+                    }
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+            }
+            break;
         }
 
         case WM_ERASEBKGND:
@@ -6076,7 +6420,7 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
 
             if (data) {
                 int text_x = icon_x + icon_d + 16;
-                int text_r = rc_client.right - 24;
+                int text_r = rc_client.right - 20;
                 int text_w = text_r - text_x;
                 if (text_w < 120) text_w = 120;
 
@@ -6095,9 +6439,21 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
 
                 SetTextColor(hdc, th->text_secondary);
                 SelectObject(hdc, g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
-                RECT rc_body = { text_x, icon_y + hdr_h + 8, text_r, sep_y - 8 };
+                RECT rc_body_calc = {0, 0, text_w, 0};
+                DrawTextA(hdc, (data->body && data->body[0]) ? data->body : "", -1, &rc_body_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+                int body_h = rc_body_calc.bottom - rc_body_calc.top;
+
+                int body_y = icon_y + hdr_h + 8;
+                RECT rc_body = { text_x, body_y, text_r, body_y + body_h };
                 if (data->body) {
                     DrawTextA(hdc, data->body, -1, &rc_body, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
+                }
+
+                if (data->show_checkboxes) {
+                    int chk_y = body_y + body_h + 14;
+                    draw_dialog_dual_checkboxes(hdc, th, text_x, chk_y, text_r,
+                                                data->chk_session_checked, data->chk_perm_checked,
+                                                &data->rc_chk_session, &data->rc_chk_perm);
                 }
             }
 
@@ -6372,6 +6728,272 @@ bool show_themed_confirm_dialog(
         NULL
     );
     return (res == 1);
+}
+
+int show_themed_choice_dialog_with_checkbox(
+    HWND parent_hwnd,
+    const char *title,
+    const char *header,
+    const char *body,
+    const char *btn1_label,
+    const char *btn2_label,
+    const char *btn3_label,
+    int dlg_w,
+    int dlg_h,
+    bool *out_chk_session,
+    bool *out_chk_perm
+) {
+    HINSTANCE hinst = GetModuleHandle(NULL);
+    static bool s_class_registered = false;
+    if (!s_class_registered) {
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.lpfnWndProc   = ThemedConfirmModalProc;
+        wc.hInstance     = hinst;
+        wc.lpszClassName = "ZuPatherConfirmModal";
+        wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
+        RegisterClassA(&wc);
+        s_class_registered = true;
+    }
+
+    if (dlg_w <= 0) dlg_w = (btn3_label && btn3_label[0]) ? 580 : 560;
+
+    int client_w = dlg_w;
+    int icon_x = 22;
+    int icon_y = 20;
+    int icon_d = 38;
+    int text_x = icon_x + icon_d + 16;
+    int text_r = client_w - 20;
+    int text_w = text_r - text_x;
+    if (text_w < 120) text_w = 120;
+
+    HDC screen_dc = GetDC(NULL);
+    HFONT hfont_hdr = g_font_primary_bold ? g_font_primary_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    HFONT old_f = (HFONT)SelectObject(screen_dc, hfont_hdr);
+    RECT rc_calc_hdr = {0, 0, text_w, 0};
+    DrawTextA(screen_dc, (header && header[0]) ? header : "", -1, &rc_calc_hdr, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    int hdr_h = rc_calc_hdr.bottom - rc_calc_hdr.top;
+    if (hdr_h < 26) hdr_h = 26;
+
+    HFONT hfont_body = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    SelectObject(screen_dc, hfont_body);
+    RECT rc_calc_b = {0, 0, text_w, 0};
+    DrawTextA(screen_dc, (body && body[0]) ? body : "", -1, &rc_calc_b, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+    int body_h = rc_calc_b.bottom - rc_calc_b.top;
+    SelectObject(screen_dc, old_f);
+    ReleaseDC(NULL, screen_dc);
+
+    int content_bottom = icon_y + hdr_h + 8 + body_h;
+    if (content_bottom < icon_y + icon_d) content_bottom = icon_y + icon_d;
+
+    int client_h = content_bottom + 114;
+
+    RECT rc_dlg = {0, 0, dlg_w, client_h};
+    AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
+    int final_dlg_w = rc_dlg.right - rc_dlg.left;
+    int final_dlg_h = rc_dlg.bottom - rc_dlg.top;
+
+    if (final_dlg_w > dlg_w) dlg_w = final_dlg_w;
+    if (dlg_h <= 0 || final_dlg_h > dlg_h) dlg_h = final_dlg_h;
+
+    RECT rc_parent = {0};
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        GetWindowRect(parent_hwnd, &rc_parent);
+    } else {
+        GetWindowRect(GetDesktopWindow(), &rc_parent);
+    }
+    int cx = rc_parent.left + ((rc_parent.right - rc_parent.left) - dlg_w) / 2;
+    int cy = rc_parent.top + ((rc_parent.bottom - rc_parent.top) - dlg_h) / 2;
+
+    ThemedConfirmData data;
+    memset(&data, 0, sizeof(data));
+    data.title = title;
+    data.header = header;
+    data.body = body;
+    data.btn1_label = btn1_label;
+    data.btn2_label = btn2_label;
+    data.btn3_label = btn3_label;
+    data.is_danger = false;
+    data.choice_result = 0;
+    data.result = false;
+    data.is_done = false;
+    data.show_checkboxes = true;
+    data.chk_session_checked = false;
+    data.chk_perm_checked = false;
+
+    HWND prev_modal = g_active_modal_dlg;
+    BOOL parent_was_enabled = TRUE;
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        parent_was_enabled = IsWindowEnabled(parent_hwnd);
+        if (parent_was_enabled) {
+            EnableWindow(parent_hwnd, FALSE);
+        }
+    }
+
+    HWND hwnd_dlg = CreateWindowExA(
+        WS_EX_DLGMODALFRAME, "ZuPatherConfirmModal",
+        (title && title[0]) ? title : "Confirmation",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        cx, cy, dlg_w, dlg_h,
+        parent_hwnd, NULL, hinst, &data
+    );
+
+    update_window_theme_attributes(hwnd_dlg, g_current_theme == THEME_DARK);
+    g_active_modal_dlg = hwnd_dlg;
+    if (data.hwnd_btn_no) {
+        SetFocus(data.hwnd_btn_no);
+    }
+
+    MSG msg;
+    while (!data.is_done && IsWindow(hwnd_dlg) && GetMessageA(&msg, NULL, 0, 0)) {
+        if (data.is_done) break;
+        if (msg.message == WM_KEYDOWN) {
+            if (msg.wParam == VK_ESCAPE) {
+                data.choice_result = 0;
+                data.result = false;
+                data.is_done = true;
+                DestroyWindow(hwnd_dlg);
+                break;
+            }
+        }
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+
+    g_active_modal_dlg = prev_modal;
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        if (parent_was_enabled) {
+            EnableWindow(parent_hwnd, TRUE);
+        }
+        SetForegroundWindow(parent_hwnd);
+        SetFocus(parent_hwnd);
+    }
+
+    if (out_chk_session) *out_chk_session = data.chk_session_checked;
+    if (out_chk_perm) *out_chk_perm = data.chk_perm_checked;
+
+    return data.choice_result;
+}
+
+bool show_teleport_warning_dialog(HWND parent_hwnd) {
+    if (is_warning_suppressed_teleport()) {
+        return true;
+    }
+    const char *title = "Curve Clamp Hazard - ZuPather";
+    const char *header = "Teleport Clump Hazard Detected (+1.00)";
+    const char *body =
+        "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
+        "Do you want to proceed with this extreme teleportation value?";
+
+    bool chk_sess = false, chk_perm = false;
+    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 560, 0, true, &chk_sess, &chk_perm);
+    if (res) {
+        if (chk_perm) {
+            g_suppress_warn_teleport_perm = true;
+            g_suppress_warn_teleport_session = true;
+            save_zuma_config();
+        } else if (chk_sess) {
+            g_suppress_warn_teleport_session = true;
+        }
+    }
+    return res;
+}
+
+bool show_clump_trap_warning_dialog(HWND parent_hwnd) {
+    if (is_warning_suppressed_clump_trap()) {
+        return true;
+    }
+    const char *title = "Curve Clamp Hazard - ZuPather";
+    const char *header = "Clump Trap Hazard Detected (-1.00 / 0.0 px)";
+    const char *body =
+        "A curve clamp value of -1.00 sets ball spacing to 0.0 px (infinite practical curve length). Balls will clump permanently and freeze in place, making the level unwinnable.\n\n"
+        "Do you want to proceed with this clump trap value?";
+
+    bool chk_sess = false, chk_perm = false;
+    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 560, 0, true, &chk_sess, &chk_perm);
+    if (res) {
+        if (chk_perm) {
+            g_suppress_warn_clump_trap_perm = true;
+            g_suppress_warn_clump_trap_session = true;
+            save_zuma_config();
+        } else if (chk_sess) {
+            g_suppress_warn_clump_trap_session = true;
+        }
+    }
+    return res;
+}
+
+bool show_clump_loose_warning_dialog(HWND parent_hwnd) {
+    if (is_warning_suppressed_clump_loose()) {
+        return true;
+    }
+    const char *title = "Curve Clamp Warning - ZuPather";
+    const char *header = "Extended Loose Spacing (> 40.7 px)";
+    const char *body =
+        "The current curve clamp creates ball spacing exceeding Zuma Deluxe's standard 40.7 px limit. Balls will have noticeable loose gaps between them during gameplay.\n\n"
+        "Do you want to keep this extended loose spacing?";
+
+    bool chk_sess = false, chk_perm = false;
+    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 560, 0, true, &chk_sess, &chk_perm);
+    if (res) {
+        if (chk_perm) {
+            g_suppress_warn_clump_loose_perm = true;
+            g_suppress_warn_clump_loose_session = true;
+            save_zuma_config();
+        } else if (chk_sess) {
+            g_suppress_warn_clump_loose_session = true;
+        }
+    }
+    return res;
+}
+
+void check_first_draw_clamp_warning(HWND hwnd) {
+    if (g_active_path_idx < 0 || g_active_path_idx >= g_path_count) return;
+    BezierPath *bp = &g_paths[g_active_path_idx];
+
+    if (g_var_clamp_val >= 0.995f || bezier_path_has_teleport(bp)) {
+        if (!show_teleport_warning_dialog(hwnd)) {
+            sync_active_clamp_span_value(0.0f);
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+    } else if (g_var_clamp_val <= -0.995f || bezier_path_has_zero_clump_trap(bp)) {
+        if (!show_clump_trap_warning_dialog(hwnd)) {
+            sync_active_clamp_span_value(0.0f);
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+    } else if (clamp_to_pixel_spacing(g_var_clamp_val) > 40.7f || bezier_path_has_extended_loose(bp)) {
+        if (!show_clump_loose_warning_dialog(hwnd)) {
+            sync_active_clamp_span_value(0.0f);
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+    }
+}
+
+bool show_extra_paths_warning_dialog(HWND parent_hwnd, int path_idx) {
+    if (is_warning_suppressed_extra_paths()) {
+        return true;
+    }
+    char body[1024];
+    snprintf(body, sizeof(body),
+        "Zuma Deluxe engine natively supports up to 3 curve paths per level.\n\n"
+        "Adding Path #%d may cause Zuma Deluxe to crash or fail to load unless custom engine mods or patches (such as ZuCompleluxe) are applied.\n\n"
+        "Do you want to proceed adding this path?",
+        path_idx);
+
+    bool chk_sess = false, chk_perm = false;
+    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, "Multi-Track Warning - ZuCompleluxe",
+                                                       "Zuma Deluxe Multi-Track Warning (> 3 Paths)",
+                                                       body, 560, 0, true, &chk_sess, &chk_perm);
+    if (res) {
+        if (chk_perm) {
+            g_suppress_warn_extra_paths_perm = true;
+            g_suppress_warn_extra_paths_session = true;
+            save_zuma_config();
+        } else if (chk_sess) {
+            g_suppress_warn_extra_paths_session = true;
+        }
+    }
+    return res;
 }
 
 /* ========================================================================= */
@@ -11416,6 +12038,8 @@ typedef struct {
     HWND hwnd_chk_show_grid;
     HWND hwnd_chk_use_zuma_assets;
     HWND hwnd_btn_change_zuma;
+    HWND hwnd_btn_reset_session_warn;
+    HWND hwnd_btn_reset_all_warn;
     HWND hwnd_btn_save;
     HWND hwnd_btn_cancel;
     HWND hwnd_btn_reset;
@@ -11718,24 +12342,34 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             MAKE_CHK(ID_SETTINGS_CHK_USE_ZUMA_ASSETS, "Use Assets from Linked Zuma Folder",
                      30, 419, 468, 18, &data->use_zuma_assets);
 
-            /* Change button: x=418, w=80 -> ends at 498 (12px from card right 510), bottom=465 (11px from card bottom 476) */
+            /* Change button: x=418, w=80 -> ends at 498 (12px from card right 510) */
             data->hwnd_btn_change_zuma = CreateWindowA(
                 "BUTTON", "Change...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
                 418, 441, 80, 24, hwnd, (HMENU)ID_SETTINGS_BTN_CHANGE_ZUMA, hinst, NULL
             );
 
-            /* Bottom Action Buttons (x=18..510, y=488, h=30) */
+            /* Dismissed Warnings Reset Buttons: y=473, h=24 */
+            data->hwnd_btn_reset_session_warn = CreateWindowA(
+                "BUTTON", "Reset Session", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
+                290, 473, 102, 24, hwnd, (HMENU)ID_SETTINGS_BTN_RESET_SESSION_WARN, hinst, NULL
+            );
+            data->hwnd_btn_reset_all_warn = CreateWindowA(
+                "BUTTON", "Reset All", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
+                400, 473, 98, 24, hwnd, (HMENU)ID_SETTINGS_BTN_RESET_ALL_WARN, hinst, NULL
+            );
+
+            /* Bottom Action Buttons (x=18..510, y=520, h=30) */
             data->hwnd_btn_reset = CreateWindowA(
                 "BUTTON", "Reset Defaults", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                18, 488, 114, 30, hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
+                18, 520, 114, 30, hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
             );
             data->hwnd_btn_cancel = CreateWindowA(
                 "BUTTON", "Cancel", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                302, 488, 90, 30, hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
+                302, 520, 90, 30, hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
             );
             data->hwnd_btn_save = CreateWindowA(
                 "BUTTON", "Save & Apply", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                400, 488, 110, 30, hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
+                400, 520, 110, 30, hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
             );
 
             #undef MAKE_CHK
@@ -11840,8 +12474,8 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             SetTextColor(mem_dc, th->text_dim);
             DrawTextA(mem_dc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_sub_hist, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            /* 5. Card 3: WORKSPACE & ENVIRONMENT (x=18..510, y: 328 to 476 -> h = 148, padding L/R=12px, bottom=11px) */
-            draw_settings_card(mem_dc, 18, 328, rc.right - 36, 148, "WORKSPACE & ENVIRONMENT", th, is_dark);
+            /* 5. Card 3: WORKSPACE & ENVIRONMENT (x=18..510, y: 328 to 508 -> h = 180, padding L/R=12px, bottom=11px) */
+            draw_settings_card(mem_dc, 18, 328, rc.right - 36, 180, "WORKSPACE & ENVIRONMENT", th, is_dark);
             RECT rc_lbl_theme = { 30, 365, 80, 389 };
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_regular);
@@ -11865,6 +12499,12 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             SelectObject(mem_dc, g_font_mono_regular);
             RECT rc_txt_zuma = { 120, 441, 410, 465 };
             DrawTextA(mem_dc, zuma_disp, -1, &rc_txt_zuma, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
+
+            /* Dismissed Warning Prompts row */
+            RECT rc_lbl_warn = { 30, 473, 280, 497 };
+            SetTextColor(mem_dc, th->text_primary);
+            SelectObject(mem_dc, g_font_primary_regular);
+            DrawTextA(mem_dc, "Dismissed Warning Prompts:", -1, &rc_lbl_warn, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, old_bm);
@@ -11966,12 +12606,37 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 return 0;
             }
 #endif
-            if (cmd == ID_SETTINGS_BTN_CHANGE_ZUMA) {
+            if (cmd == ID_SETTINGS_CHK_USE_ZUMA_ASSETS) {
+                if (data) {
+                    g_use_zuma_assets = data->use_zuma_assets;
+                    if (g_use_zuma_assets) {
+                        reload_all_game_assets();
+                    }
+                    save_zuma_config();
+                    if (g_hwnd_main && IsWindow(g_hwnd_main)) {
+                        InvalidateRect(g_hwnd_main, NULL, TRUE);
+                        UpdateWindow(g_hwnd_main);
+                    }
+                }
+            } else if (cmd == ID_SETTINGS_BTN_CHANGE_ZUMA) {
                 handle_set_zuma_folder(hwnd);
                 if (data && data->use_zuma_assets) {
+                    g_use_zuma_assets = true;
                     reload_all_game_assets();
                 }
+                if (g_hwnd_main && IsWindow(g_hwnd_main)) {
+                    InvalidateRect(g_hwnd_main, NULL, TRUE);
+                    UpdateWindow(g_hwnd_main);
+                }
                 InvalidateRect(hwnd, NULL, TRUE);
+            } else if (cmd == ID_SETTINGS_BTN_RESET_SESSION_WARN) {
+                reset_session_warnings();
+                show_themed_notice_dialog(hwnd, "Warnings Reset - ZuPather", "Session Warnings Restored",
+                                         "All suppressed warning dialogs have been reset for this session.", 480, 220);
+            } else if (cmd == ID_SETTINGS_BTN_RESET_ALL_WARN) {
+                reset_all_warnings();
+                show_themed_notice_dialog(hwnd, "Warnings Reset - ZuPather", "All Warnings Restored",
+                                         "All session and permanent warning prompt dismissals have been cleared.", 500, 230);
             } else if (cmd == ID_SETTINGS_BTN_RESET) {
                 if (data) {
                     data->chk_direct_blit = true;
@@ -12074,7 +12739,7 @@ void show_settings_dialog(HWND parent_hwnd) {
         s_settings_class_registered = true;
     }
 
-    RECT rc_dlg = { 0, 0, 528, 532 };
+    RECT rc_dlg = { 0, 0, 528, 566 };
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
     int dlg_w = rc_dlg.right - rc_dlg.left;
     int dlg_h = rc_dlg.bottom - rc_dlg.top;

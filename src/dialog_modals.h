@@ -14,6 +14,13 @@ void show_themed_notice_dialog(HWND parent_hwnd, const char *title, const char *
 bool show_themed_confirm_dialog(HWND parent_hwnd, const char *title, const char *header, const char *body, bool is_danger);
 int show_themed_choice_dialog(HWND parent_hwnd, const char *title, const char *header, const char *body, const char *btn1_label, const char *btn2_label, const char *btn3_label);
 int show_themed_choice_dialog_ex(HWND parent_hwnd, const char *title, const char *header, const char *body, const char *btn1_label, const char *btn2_label, const char *btn3_label, int dlg_w, int dlg_h);
+bool show_themed_notice_dialog_with_checkbox(HWND parent_hwnd, const char *title, const char *header, const char *body, int dlg_w, int dlg_h, bool has_cancel, bool *out_chk_session, bool *out_chk_perm);
+int show_themed_choice_dialog_with_checkbox(HWND parent_hwnd, const char *title, const char *header, const char *body, const char *btn1_label, const char *btn2_label, const char *btn3_label, int dlg_w, int dlg_h, bool *out_chk_session, bool *out_chk_perm);
+bool show_teleport_warning_dialog(HWND parent_hwnd);
+bool show_clump_trap_warning_dialog(HWND parent_hwnd);
+bool show_clump_loose_warning_dialog(HWND parent_hwnd);
+bool show_extra_paths_warning_dialog(HWND parent_hwnd, int path_idx);
+void check_first_draw_clamp_warning(HWND hwnd);
 void show_saving_canvas_modal(HWND parent_hwnd, const char *canvas_name, const char *canvas_title, const SaveCanvasAssetPlan *plan);
 void show_opening_canvas_modal(HWND parent_hwnd, const char *folder_path);
 typedef struct {

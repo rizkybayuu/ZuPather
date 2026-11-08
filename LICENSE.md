@@ -166,5 +166,34 @@ SOFTWARE.
   SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   ```
 
+
+### Clay (High Performance UI Layout Engine)
+- **Author**: Nic Barker (`nicbarker/clay`)
+- **License**: [zlib License](https://github.com/nicbarker/clay/blob/main/LICENSE.md)
+- **Official Source**: [https://github.com/nicbarker/clay](https://github.com/nicbarker/clay)
+- **Role in ZuPather**: Declarative, flexbox-like high-performance layout engine powering proportional modal dialogs and modern GUI component placement.
+- **License Terms**:
+  ```text
+  zlib License
+
+  Copyright (c) 2024 Nic Barker
+
+  This software is provided 'as-is', without any express or implied
+  warranty. In no event will the authors be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software
+     in a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+  3. This notice may not be removed or altered from any source distribution.
+  ```
+
 ### Reverse Engineering Specifications
 - Documents in `docs/` contain independent technical descriptions derived from clean-room static and dynamic analysis of binary formats (`.dat`, `CURV`, `levels.xml`) conducted strictly for the purpose of software interoperability.

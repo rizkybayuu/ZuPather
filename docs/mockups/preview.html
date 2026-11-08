@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>ZuPather v0.4.1.2 - Master Dialog Gallery (V3 Proportional)</title>
+  <style>
+    body {
+      background-color: #0b0f17;
+      color: #e2e8f0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      margin: 0;
+      padding: 30px;
+    }
+    h1 {
+      color: #60a5fa;
+      margin-bottom: 8px;
+    }
+    .highlight-box {
+      background: #151d2c;
+      border-left: 4px solid #38bdf8;
+      padding: 12px 18px;
+      margin-bottom: 30px;
+      border-radius: 4px;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(480px, 1fr));
+      gap: 25px;
+    }
+    .card {
+      background: #141c2b;
+      border: 1px solid #243044;
+      border-radius: 8px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    }
+    .card h3 {
+      margin: 0 0 8px 0;
+      color: #38bdf8;
+      font-size: 16px;
+    }
+    .card p {
+      color: #94a3b8;
+      font-size: 13px;
+      margin: 0 0 14px 0;
+      line-height: 1.4;
+    }
+    .img-wrap {
+      background: #080c12;
+      border: 1px dashed #243044;
+      border-radius: 6px;
+      padding: 14px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      margin-top: auto;
+    }
+    .img-wrap img {
+      max-width: 100%;
+      height: auto;
+      border-radius: 4px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.6);
+    }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      width: fit-content;
+    }
+    .badge-warn { background: #b45309; color: #fef3c7; }
+    .badge-info { background: #1d4ed8; color: #dbeafe; }
+    .badge-success { background: #15803d; color: #dcfce7; }
+    .badge-error { background: #b91c1c; color: #fee2e2; }
+  </style>
+</head>
+<body>
+
+  <h1>🎨 ZuPather v0.4.1.2 - Master Dialog Gallery (V3 Proportional)</h1>
+  <div class="highlight-box">
+    <strong>✨ Penyempurnaan Proporsi V3 (Sesuai Permintaan Langsung):</strong><br>
+    • <strong>Proporsi Ramping & Seimbang</strong>: Jarak detail ke checkbox dipadatkan jadi <strong>14px</strong> (tidak kejauhan), jarak antar-checkbox rapat <strong>4px</strong>, dan jarak ke tombol <strong>16px</strong>.<br>
+    • <strong>Teks Bersih (Clean Regular Font)</strong>: Tanpa tulisan <code>(save to zupathconf.inf)</code> yang mengganggu, font regular 9.0pt yang rapi dan elegan.<br>
+    • <strong>Tombol Aksi Standar Saja</strong>: Hanya ada <code>[ OK ]</code> atau <code>[ Save Anyway ] / [ Cancel ]</code> tanpa tombol ekstra yang membingungkan.<br>
+    • <strong>Settings Card Proporsional</strong>: Kartu <code>DISMISSED PROMPTS & WARNINGS</code> dibuat ramping dan serasi dengan kartu lain, dilengkapi tombol <code>[ Reset Session Warnings ]</code> dan <code>[ Clear Saved Config Warnings ]</code>.
+  </div>
+
+  <h2>1. Peringatan Curve Ekstrem & Clump (First-Draw Canvas & Save)</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="badge badge-warn">CANVAS FIRST-DRAW</span>
+      <h3>1. Instant Teleportation (+1.00)</h3>
+      <p>Muncul saat pertama kali menarik kurva teleportasi. Proporsi rapat dan tombol tunggal [ OK ].</p>
+      <div class="img-wrap"><img src="ui_dialog_first_teleport_draw.png" alt="Teleport Warning V3"></div>
+    </div>
+
+    <div class="card">
+      <span class="badge badge-warn">CANVAS FIRST-DRAW</span>
+      <h3>2. Ball Trap / Clump -1.00 (0.0 px)</h3>
+      <p>Muncul saat slider clump di-set ke -1.00 (bola bertumpuk di 0.0 px). Dua opsi checkbox bersih.</p>
+      <div class="img-wrap"><img src="ui_dialog_first_clump_trap_draw.png" alt="Ball Trap Warning V3"></div>
+    </div>
+
+    <div class="card">
+      <span class="badge badge-warn">CANVAS FIRST-DRAW</span>
+      <h3>3. Extended Loose Spacing (> 40.7 px)</h3>
+      <p>Muncul saat jarak antar bola melebihi 40.7 px yang tidak terbaca vanilla Zuma Deluxe.</p>
+      <div class="img-wrap"><img src="ui_dialog_first_clump_loose_draw.png" alt="Loose Spacing Warning V3"></div>
+    </div>
+
+    <div class="card">
+      <span class="badge badge-warn">SAVE / EXPORT MODAL</span>
+      <h3>4. Save Canvas Curve Warnings</h3>
+      <p>Peringatan saat menyimpan level dengan kurva ekstrem. Tombol [ Save Anyway ] & [ Cancel ].</p>
+      <div class="img-wrap"><img src="ui_dialog_extreme_save_fixed.png" alt="Save Warning V3"></div>
+    </div>
+  </div>
+
+  <h2 style="margin-top: 40px;">2. Notifikasi Multi-Track & WebP</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="badge badge-info">MULTI-TRACK</span>
+      <h3>5. Multi-Track Warning (> 3 Paths)</h3>
+      <p>Peringatan saat menambah path ke-4 hingga 10 untuk mod ZuCompleluxe.</p>
+      <div class="img-wrap"><img src="ui_dialog_warning_extra_paths.png" alt="Multi Track Warning V3"></div>
+    </div>
+
+    <div class="card">
+      <span class="badge badge-info">IMAGE COMPATIBILITY</span>
+      <h3>6. WebP Format Warning</h3>
+      <p>Peringatan saat memilih background .webp yang memerlukan patch ZuCompleluxe.</p>
+      <div class="img-wrap"><img src="ui_dialog_warning_webp.png" alt="WebP Warning V3"></div>
+    </div>
+  </div>
+
+  <h2 style="margin-top: 40px;">3. Siklus Lengkap Auto-Update</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="badge badge-info">UPDATE AVAILABLE</span>
+      <h3>7. Update Available Prompt</h3>
+      <p>Konfirmasi pembaruan versi baru dengan tombol Download & Install.</p>
+      <div class="img-wrap"><img src="ui_dialog_autoupdate_prompt.png" alt="Update Prompt"></div>
+    </div>
+
+    <div class="card">
+      <span class="badge badge-info">IN-PROGRESS</span>
+      <h3>8. Live Downloading Progress</h3>
+      <p>Tampilan progress bar live dengan counter KB / MB dan persentase.</p>
+      <div class="img-wrap"><img src="ui_dialog_autoupdate_downloading.png" alt="Downloading Progress"></div>
+    </div>
+
+    <div class="card">
+      <span class="badge badge-info">VERIFYING</span>
+      <h3>9. Extracting & Verifying</h3>
+      <p>Dekompresi arsip di RAM dan verifikasi PE Header MZ/PE sebelum atomic swap.</p>
+      <div class="img-wrap"><img src="ui_dialog_autoupdate_verifying.png" alt="Verifying"></div>
+    </div>
+
+    <div class="card">
+      <span class="badge badge-success">UP TO DATE</span>
+      <h3>10. ZuPather Is Up to Date</h3>
+      <p>Notifikasi ketika aplikasi sudah menggunakan rilis versi paling baru.</p>
+      <div class="img-wrap"><img src="ui_dialog_autoupdate_uptodate.png" alt="Up to Date"></div>
+    </div>
+
+    <div class="card">
+      <span class="badge badge-success">SUCCESS</span>
+      <h3>11. Update Successfully Installed</h3>
+      <p>Notifikasi bahwa update berhasil dipasang dan aplikasi siap restart.</p>
+      <div class="img-wrap"><img src="ui_dialog_autoupdate_success.png" alt="Update Success"></div>
+    </div>
+
+    <div class="card">
+      <span class="badge badge-error">DOWNLOAD FAILED</span>
+      <h3>12. Download Interrupted / Failed</h3>
+      <p>Notifikasi jika koneksi putus atau server merespon HTTP error.</p>
+      <div class="img-wrap"><img src="ui_dialog_autoupdate_failed_download.png" alt="Download Failed"></div>
+    </div>
+
+    <div class="card">
+      <span class="badge badge-error">VERIFICATION FAILED</span>
+      <h3>13. Archive Corrupted / Integrity Error</h3>
+      <p>Notifikasi jika CRC-32 atau magic byte PE tidak valid, swap dibatalkan.</p>
+      <div class="img-wrap"><img src="ui_dialog_autoupdate_failed_corrupted.png" alt="Corrupted Failed"></div>
+    </div>
+  </div>
+
+  <h2 style="margin-top: 40px;">4. Settings Menu - Dismissed Prompts & Warnings</h2>
+  <div class="grid">
+    <div class="card">
+      <span class="badge badge-info">SETTINGS MODAL</span>
+      <h3>14. Settings Section & Reset Buttons</h3>
+      <p>Kartu proporsional ramping di menu Settings (Ctrl+,) untuk me-reset sesi atau membersihkan konfigurasi permanen.</p>
+      <div class="img-wrap"><img src="ui_settings_notifications_section.png" alt="Settings Section V3"></div>
+    </div>
+  </div>
+
+</body>
+</html>

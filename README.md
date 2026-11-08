@@ -1,6 +1,6 @@
-# ZuPather (v0.4.1.1)
+# ZuPather (v0.4.2)
 
-> **Version:** 0.4.1.1 (Cross-Platform Windows & macOS Native Release, Cocoa/CoreGraphics Subsystem)  
+> **Version:** 0.4.2 (Cross-Platform Windows & macOS Native Release, Cocoa/CoreGraphics Subsystem)  
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 & *ZuCompleluxe* Multi-Curve Framework  
 > **Project Scope:** High-Precision Vector Path Editor, Asset Composer & Direct-to-Engine Exporter  
 > **Core Language:** Pure C (C99 / Win32 API)  
@@ -280,6 +280,7 @@ ZuPather links and utilizes the following verified open-source libraries and typ
   - **Linking Architecture**: Statically compiled directly into the binary on both Windows (`ZuPather.exe`) and macOS (`ZuPather.app`) to guarantee 100% standalone execution without external DLL/dylib requirements. When packaged in CI distribution archives, official Google WebM binary libraries are dynamically downloaded directly from the verified Google WebM Project URL.
 - **[Zstandard (zstd)](https://github.com/facebook/zstd)**: Developed by Yann Collet and Meta Platforms, Inc. Licensed under the [BSD 3-Clause License](https://github.com/facebook/zstd/blob/dev/LICENSE). Statically linked (`libzstd`) for fast decompression of Affinity binary chunk streams with zero runtime DLL footprint.
   - **Official Meta GitHub Release URL**: [`https://github.com/facebook/zstd/releases`](https://github.com/facebook/zstd/releases)
+- **[Clay (High Performance UI Layout Engine)](https://github.com/nicbarker/clay)**: Authored by Nic Barker. Licensed under the [zlib License](https://github.com/nicbarker/clay/blob/main/LICENSE.md). Fast, declarative, single-header C99 flexbox-like layout engine powering ZuPather's proportional, symmetrical dialog architectures and modern GUI component layouts.
 - **[Atkinson Hyperlegible](https://fonts.google.com/specimen/Atkinson+Hyperlegible)**: Copyright (c) 2020-2021, Braille Institute of America, Inc., with Reserved Font Name "Atkinson Hyperlegible". Licensed under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). Engineered to provide maximum character distinction for UI labels, menus, and viewport controls.
 - **[JetBrains Mono](https://www.jetbrains.com/lp/mono/)**: Copyright (c) 2020 JetBrains s.r.o., with Reserved Font Name "JetBrains Mono". Licensed under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). Utilized for monospace coordinate readouts, attribute inspector tables, and numerical telemetry.
 - **[stb_image & stb_image_write](https://github.com/nothings/stb)**: Authored by Sean T. Barrett (nothings) and contributors. Released into the Public Domain / MIT Dual License. Provides C99 image raster ingestion.

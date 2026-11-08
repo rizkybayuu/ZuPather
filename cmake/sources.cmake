@@ -14,6 +14,7 @@ set(ZUPATHER_SOURCES
     src/level_progression.c
     src/svg_path.c
     src/undo_redo.c
+    src/ui/zupather_clay.c
     src/zupather_state.c
     src/zupather_ui.c
 )
@@ -29,6 +30,8 @@ set(ZUPATHER_HEADERS
     src/level_io.h
     src/level_progression.h
     src/svg_path.h
+    src/ui/clay.h
+    src/ui/zupather_clay.h
     src/undo_redo.h
     src/zupather_state.h
 )

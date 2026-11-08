@@ -714,6 +714,7 @@ static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                 sync_clamp_dist_edit_box();
                 SetFocus(main_wnd);
                 InvalidateRect(main_wnd, NULL, FALSE);
+                check_first_draw_clamp_warning(main_wnd);
                 return 0;
             }
             if (hwnd == g_edit_preview_title) {
@@ -2832,6 +2833,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     } else if (HIWORD(wParam) == EN_KILLFOCUS) {
                         sync_clamp_dist_edit_box();
                         InvalidateRect(hwnd, NULL, FALSE);
+                        check_first_draw_clamp_warning(hwnd);
                     }
                     break;
                 }
@@ -6308,12 +6310,14 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                         if (rel_x >= 10 && rel_x <= 78) {
                                             hit_btn = true;
                                             sync_active_clamp_span_value(-1.0f);
+                                            check_first_draw_clamp_warning(hwnd);
                                         } else if (rel_x >= 85 && rel_x <= 153) {
                                             hit_btn = true;
                                             sync_active_clamp_span_value(0.0f);
                                         } else if (rel_x >= 160 && rel_x <= 228) {
                                             hit_btn = true;
                                             sync_active_clamp_span_value(1.0f);
+                                            check_first_draw_clamp_warning(hwnd);
                                         }
                                     }
                                 }
@@ -6730,6 +6734,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                             show_path_limit_warning(hwnd);
                             return 0;
                         }
+                        if (g_path_count >= 3) {
+                            if (!show_extra_paths_warning_dialog(hwnd, g_path_count + 1)) {
+                                return 0;
+                            }
+                        }
                         /* No path selected -> start new path */
                         if (g_path_count < MAX_PATHS) {
                             g_active_path_idx = g_path_count++;
@@ -6795,6 +6804,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 ReleaseCapture();
                 InvalidateRect(hwnd, NULL, FALSE);
                 update_status_bar();
+                check_first_draw_clamp_warning(hwnd);
                 return 0;
             }
             if (g_is_dragging_guide_thumb || g_is_dragging_guide_bg ||
@@ -8022,6 +8032,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (!ctrl_down && (wParam == 'X' || wParam == 'x')) {
                     /* Split active path at selected interior node */
                     if (g_active_path_idx >= 0 && g_active_path_idx < g_path_count && g_path_count < MAX_PATHS) {
+                        if (g_path_count >= 10) {
+                            show_path_limit_warning(hwnd);
+                            break;
+                        }
+                        if (g_path_count >= 3) {
+                            if (!show_extra_paths_warning_dialog(hwnd, g_path_count + 1)) {
+                                break;
+                            }
+                        }
                         BezierPath *bp = &g_paths[g_active_path_idx];
                         int split_idx = -1;
                         for (int i = 1; i < bp->node_count - 1; ++i) {

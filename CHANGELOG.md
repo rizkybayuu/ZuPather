@@ -5,6 +5,35 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-11-08
+
+### Added
+- **Layout Engine Modernization & `nicbarker/clay` Integration (`src/ui/clay.h`, `src/ui/zupather_clay.h`, `src/ui/zupather_clay.c`)**:
+  - Integrated Nic Barker's Clay (`nicbarker/clay`, zlib license) high-performance declarative layout engine into ZuPather's core build architecture.
+  - Implemented 4MB static arena allocator, GDI sub-pixel font measurement callback (`DT_CALCRECT`), and custom GDI rendering pipeline supporting rounded rectangles, themed borders, anti-aliased typography, and clipping scissors.
+  - Registered Clay source files in `build_windows.bat`, `cmake/sources.cmake`, and `build_macos.command`.
+- **Symmetrical V3 Proportional Dialog Architecture (`src/dialog_modals.c`, `src/dialog_modals.h`)**:
+  - Redesigned themed notice and choice modal dialogs with strict symmetrical 20px padding (left, right, bottom margins).
+  - Standardized vertical rhythm: 8px header-to-body, 14px body-to-checkboxes, 4px tightly coupled inter-checkbox spacing, 16px checkbox-to-button, and 28px standard action button height.
+  - Implemented dual inline checkboxes for granular warning prompt suppression:
+    - `[ ] Don't show this warning again this session` (in-memory session state)
+    - `[ ] Don't show this warning again permanently` (persisted to `canvas\zupathconf.inf` under `[DismissedWarnings]`)
+  - Cleaned action button row: strictly standard actions (`[ Proceed ]` / `[ Cancel ]` or `[ OK ]`), eliminating redundant third dismiss buttons.
+- **Dual-Trigger Curve Hazard Safeguards (`src/dialog_modals.c`, `src/zupather_ui.c`)**:
+  - *First-Draw & Slider Safeguard*: Automatically intercepts extreme curve values during mouse drag release (`WM_LBUTTONUP`), quick preset buttons (`-1`, `0`, `+1`), and edit box commits:
+    - *Teleport Clump Hazard (+1.00)*: Warns against instant ball teleportation into skull pit.
+    - *Clump Trap Hazard (-1.00 / 0.0 px)*: Warns against infinite practical curve length and permanent ball freezing.
+    - *Extended Loose Spacing (> 40.7 px)*: Warns against ball spacing exceeding Zuma Deluxe's 40.7 px engine limits.
+    - *Multi-Track Level Limit (> 3 Paths)*: Warns on adding Path #4 to #10 regarding vanilla engine limits and ZuCompleluxe requirements.
+    - *WebP Format Compatibility*: Warns when selecting Animated WebP assets regarding ZuCompleluxe patching requirements.
+  - *Pre-Save Verification*: Validates extreme curve clamp and multi-track limits before project serialization in `SaveCanvasModalProc`.
+- **Dismissed Warnings Management in Settings (`src/dialog_modals.c`, `src/zupather_state.h`, `src/zupather_state.c`)**:
+  - Added single-row control in Settings Modal Card 3 (Workspace & Environment): `"Dismissed Warning Prompts:"` paired with `[ Reset Session ]` and `[ Reset All ]` action buttons (24px height).
+  - Silent INI persistence under section `[DismissedWarnings]` in `canvas\zupathconf.inf`.
+- **Immediate Real-Time Zuma Asset Auto-Loading (`src/dialog_modals.c`, `src/level_io.c`)**:
+  - Selecting a Zuma Deluxe directory via `handle_set_zuma_folder` or toggling `Use Assets from Linked Zuma Folder` immediately synchronizes `g_use_zuma_assets`, reloads all game assets via `reload_all_game_assets()`, and repaints `g_hwnd_main` in real time.
+- **Third-Party Attribution**:
+  - Added official credit and license notice for Nic Barker (`nicbarker/clay`) across `LICENSE.md`, `README.md`, and `CHANGELOG.md`.
 ## [0.4.1.1] - 2026-11-08
 
 ### Fixed

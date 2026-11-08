@@ -90,9 +90,9 @@ cat << 'EOF' > "$CONTENTS_DIR/Info.plist"
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.4.1.1</string>
+    <string>0.4.2</string>
     <key>CFBundleVersion</key>
-    <string>0.4.1.1</string>
+    <string>0.4.2</string>
     <key>LSMinimumSystemVersion</key>
     <string>10.15</string>
     <key>NSHighResolutionCapable</key>
@@ -140,6 +140,7 @@ clang -O2 \
     "$SCRIPT_DIR/src/svg_path.c" \
     "$SCRIPT_DIR/src/level_progression.c" \
     "$SCRIPT_DIR/src/ai_psd_path.c" \
+    "$SCRIPT_DIR/src/ui/zupather_clay.c" \
     "$SCRIPT_DIR/src/compat/win32_macos_user.m" \
     "$SCRIPT_DIR/src/compat/win32_macos_gdi.m" \
     "$SCRIPT_DIR/src/compat/win32_macos_io.m" \
