@@ -995,6 +995,10 @@ void update_window_theme_attributes(HWND hwnd, bool is_dark) {
 
 void apply_control_dark_mode(HWND hwnd_ctrl, bool is_dark) {
     if (!hwnd_ctrl) return;
+    BOOL dwm_dark = is_dark ? TRUE : FALSE;
+    DwmSetWindowAttribute(hwnd_ctrl, 20, &dwm_dark, sizeof(dwm_dark));
+    DwmSetWindowAttribute(hwnd_ctrl, 19, &dwm_dark, sizeof(dwm_dark));
+
     HMODULE hUxTheme = GetModuleHandleA("uxtheme.dll");
     if (!hUxTheme) hUxTheme = LoadLibraryA("uxtheme.dll");
     if (hUxTheme) {
@@ -1005,6 +1009,35 @@ void apply_control_dark_mode(HWND hwnd_ctrl, bool is_dark) {
         }
     }
     SetWindowTheme(hwnd_ctrl, is_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+
+    /* Recursively theme internal child windows of ComboBoxes (ComboLBox dropdown and Edit controls) */
+    COMBOBOXINFO cbi = { sizeof(COMBOBOXINFO) };
+    if (GetComboBoxInfo(hwnd_ctrl, &cbi)) {
+        if (cbi.hwndList && cbi.hwndList != hwnd_ctrl) {
+            DwmSetWindowAttribute(cbi.hwndList, 20, &dwm_dark, sizeof(dwm_dark));
+            DwmSetWindowAttribute(cbi.hwndList, 19, &dwm_dark, sizeof(dwm_dark));
+            if (hUxTheme) {
+                typedef BOOL (WINAPI *pfnAllowDarkModeForWindow)(HWND, BOOL);
+                pfnAllowDarkModeForWindow pAllowDarkModeForWindow = (pfnAllowDarkModeForWindow)(void*)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(133));
+                if (pAllowDarkModeForWindow) {
+                    pAllowDarkModeForWindow(cbi.hwndList, is_dark ? TRUE : FALSE);
+                }
+            }
+            SetWindowTheme(cbi.hwndList, is_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+        }
+        if (cbi.hwndItem && cbi.hwndItem != hwnd_ctrl) {
+            DwmSetWindowAttribute(cbi.hwndItem, 20, &dwm_dark, sizeof(dwm_dark));
+            DwmSetWindowAttribute(cbi.hwndItem, 19, &dwm_dark, sizeof(dwm_dark));
+            if (hUxTheme) {
+                typedef BOOL (WINAPI *pfnAllowDarkModeForWindow)(HWND, BOOL);
+                pfnAllowDarkModeForWindow pAllowDarkModeForWindow = (pfnAllowDarkModeForWindow)(void*)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(133));
+                if (pAllowDarkModeForWindow) {
+                    pAllowDarkModeForWindow(cbi.hwndItem, is_dark ? TRUE : FALSE);
+                }
+            }
+            SetWindowTheme(cbi.hwndItem, is_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+        }
+    }
 }
 #else
 void update_window_theme_attributes(HWND hwnd, bool is_dark) {

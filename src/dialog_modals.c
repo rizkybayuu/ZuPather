@@ -2513,14 +2513,17 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
 
         case WM_CTLCOLORLISTBOX: {
             HDC hdc_ctl = (HDC)wParam;
-            COLORREF edit_bg = (g_current_theme == THEME_DARK) ? RGB(36, 40, 48) : RGB(255, 255, 255);
+            HWND hwnd_ctl = (HWND)lParam;
+            bool is_dark = (g_current_theme == THEME_DARK);
+            apply_control_dark_mode(hwnd_ctl, is_dark);
+            COLORREF edit_bg = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
             SetTextColor(hdc_ctl, th->text_primary);
             SetBkColor(hdc_ctl, edit_bg);
             static HBRUSH s_combo_br_light = NULL;
             static HBRUSH s_combo_br_dark = NULL;
             if (!s_combo_br_light) s_combo_br_light = CreateSolidBrush(RGB(255, 255, 255));
             if (!s_combo_br_dark)  s_combo_br_dark  = CreateSolidBrush(RGB(36, 40, 48));
-            return (LRESULT)((g_current_theme == THEME_DARK) ? s_combo_br_dark : s_combo_br_light);
+            return (LRESULT)(is_dark ? s_combo_br_dark : s_combo_br_light);
         }
 
         case WM_CTLCOLOREDIT: {
@@ -2565,7 +2568,7 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 FillRect(dis->hDC, &dis->rcItem, br);
                 DeleteObject(br);
 
-                char item_text[64] = {0};
+                char item_text[128] = {0};
                 SendMessageA(dis->hwndItem, CB_GETLBTEXT, dis->itemID, (LPARAM)item_text);
 
                 bool is_dev = (dis->itemID == 0 || strstr(item_text, "Dev-Test") != NULL);
@@ -12459,6 +12462,25 @@ static LRESULT CALLBACK SettingsChkSubclassProc(HWND hwnd, UINT msg, WPARAM wPar
 static WNDPROC s_orig_settings_combo_proc = NULL;
 static LRESULT CALLBACK SettingsThemedComboSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     WNDPROC orig_proc = s_orig_settings_combo_proc ? s_orig_settings_combo_proc : DefWindowProcA;
+    if (msg == WM_CTLCOLORLISTBOX) {
+        HDC hdc_ctl = (HDC)wParam;
+        HWND hwnd_ctl = (HWND)lParam;
+        bool is_dark = (g_current_theme == THEME_DARK);
+        apply_control_dark_mode(hwnd_ctl, is_dark);
+        COLORREF bg = is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255);
+        COLORREF fg = is_dark ? RGB(225, 230, 240) : RGB(30, 35, 45);
+        SetBkColor(hdc_ctl, bg);
+        SetTextColor(hdc_ctl, fg);
+        static HBRUSH s_combo_lb_br_dark = NULL;
+        static HBRUSH s_combo_lb_br_light = NULL;
+        if (!s_combo_lb_br_dark) s_combo_lb_br_dark = CreateSolidBrush(RGB(32, 36, 44));
+        if (!s_combo_lb_br_light) s_combo_lb_br_light = CreateSolidBrush(RGB(255, 255, 255));
+        return (LRESULT)(is_dark ? s_combo_lb_br_dark : s_combo_lb_br_light);
+    }
+    if (msg == CB_SHOWDROPDOWN && wParam == TRUE) {
+        bool is_dark = (g_current_theme == THEME_DARK);
+        apply_control_dark_mode(hwnd, is_dark);
+    }
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
         HDC hdc = BeginPaint(hwnd, &ps);
@@ -12650,6 +12672,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 sel_th = (g_current_theme == THEME_DARK) ? 1 : 0;
             }
             SendMessage(data->hwnd_combo_theme, CB_SETCURSEL, sel_th, 0);
+            apply_control_dark_mode(data->hwnd_combo_theme, is_dark);
 
             data->hwnd_combo_auto_update = CreateWindowA(
                 "COMBOBOX", "",
@@ -12668,6 +12691,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             int sel_upd = (int)data->auto_update_mode_val;
             if (sel_upd < 0 || sel_upd > 2) sel_upd = (int)AUTO_UPDATE_ASK;
             SendMessage(data->hwnd_combo_auto_update, CB_SETCURSEL, sel_upd, 0);
+            apply_control_dark_mode(data->hwnd_combo_auto_update, is_dark);
 
             MAKE_CHK(ID_SETTINGS_CHK_SHOW_GRID, "Show Canvas Coordinate Grid by Default",
                      clay.rc_chk_show_grid, &data->show_grid);
@@ -12694,6 +12718,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             SendMessage(data->hwnd_combo_safeguard, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             SetWindowLongPtrA(data->hwnd_combo_safeguard, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
             SendMessage(data->hwnd_combo_safeguard, CB_SETDROPPEDWIDTH, 380, 0);
+            apply_control_dark_mode(data->hwnd_combo_safeguard, is_dark);
 
             MAKE_CHK(ID_SETTINGS_CHK_MUTE_SESSION, "Mute this session",
                      clay.rc_safeguard_chk_session, &data->warn_session[data->cur_safeguard_idx]);
@@ -12747,6 +12772,22 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 return TRUE;
             }
             break;
+        }
+
+        case WM_CTLCOLORLISTBOX: {
+            HDC hdc_ctl = (HDC)wParam;
+            HWND hwnd_ctl = (HWND)lParam;
+            bool is_dark = (g_current_theme == THEME_DARK);
+            apply_control_dark_mode(hwnd_ctl, is_dark);
+            COLORREF bg = is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255);
+            COLORREF fg = is_dark ? RGB(225, 230, 240) : RGB(30, 35, 45);
+            SetBkColor(hdc_ctl, bg);
+            SetTextColor(hdc_ctl, fg);
+            static HBRUSH s_settings_lb_br_dark = NULL;
+            static HBRUSH s_settings_lb_br_light = NULL;
+            if (!s_settings_lb_br_dark) s_settings_lb_br_dark = CreateSolidBrush(RGB(32, 36, 44));
+            if (!s_settings_lb_br_light) s_settings_lb_br_light = CreateSolidBrush(RGB(255, 255, 255));
+            return (LRESULT)(is_dark ? s_settings_lb_br_dark : s_settings_lb_br_light);
         }
 
         case WM_CTLCOLOREDIT: {
@@ -13009,6 +13050,23 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     char buf_num[32];
                     snprintf(buf_num, sizeof(buf_num), "%d", data->undo_limit_val);
                     if (data->hwnd_edit_undo_limit) SetWindowTextA(data->hwnd_edit_undo_limit, buf_num);
+                }
+            } else if (HIWORD(wParam) == CBN_DROPDOWN) {
+                HWND hwnd_combo = (HWND)lParam;
+                apply_control_dark_mode(hwnd_combo, is_dark);
+            } else if (cmd == ID_SETTINGS_COMBO_THEME) {
+                if (HIWORD(wParam) == CBN_SELCHANGE && data) {
+                    int sel = (int)SendMessage(data->hwnd_combo_theme, CB_GETCURSEL, 0, 0);
+                    if (sel >= 0 && sel <= 2) {
+                        data->theme_pref_val = (AppThemePreference)sel;
+                        bool new_dark = (sel == 1) || (sel == 2 && is_system_dark_mode()) || (sel == 0 ? false : (g_current_theme == THEME_DARK));
+                        apply_control_dark_mode(data->hwnd_combo_theme, new_dark);
+                        apply_control_dark_mode(data->hwnd_combo_auto_update, new_dark);
+                        apply_control_dark_mode(data->hwnd_combo_safeguard, new_dark);
+                        apply_control_dark_mode(data->hwnd_edit_undo_limit, new_dark);
+                        update_window_theme_attributes(hwnd, new_dark);
+                        InvalidateRect(hwnd, NULL, TRUE);
+                    }
                 }
             } else if (cmd == ID_SETTINGS_COMBO_SAFEGUARD_RULE) {
                 if (HIWORD(wParam) == CBN_SELCHANGE && data) {
