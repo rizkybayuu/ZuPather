@@ -134,7 +134,7 @@ static const GuideRow s_prio_guide[] = {
 
     /* Priority Painting & Controls */
     { "LMB Drag",        "Paint Priority span on track",  false },
-    { "Prio Box",        "Type exact layer value (0..10)", false },
+    { "Prio Box",        "Type exact layer value (0..20)", false },
     { "[-] / [+] Btns",  "Step Priority value down / up", false },
     { "Mouse Wheel",     "Scroll canvas: Priority +/-",   false },
     { "+ / - Keys",      "Step Priority value up / down", false },

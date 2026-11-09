@@ -536,7 +536,7 @@ void handle_export_path(HWND hwnd) {
                     "File: %s\n"
                     "Nodes: %d, Spans: %d, Length: %.1f px\n\n"
                     "Compatibility Note:\n"
-                    "Instant Teleportation (+1.00) and ultra-loose spacing (>40.6 px) require ZuCompleluxe v0.6.2+ (with zumateleport.dll).\n"
+                    "Instant Teleportation (+1.00) and ultra-loose spacing (>40.6 px) require ZuCompleluxe v0.6.2 (with zumateleport.dll) or v0.7+ (with zumapathattr.dll).\n"
                     "In Zuma Deluxe Vanilla and ZuCompleluxe v0.6.1.4 or earlier, the path automatically and safely falls back to maximum loose curve traversal (~40.6-57.5 px) without errors.",
                     file_buf, g_paths[0].node_count, g_paths[0].span_count, g_paths[0].cache.total_length);
             } else {
@@ -642,7 +642,7 @@ void handle_export_path(HWND hwnd) {
                     "Directory: %s\n"
                     "Files: %s-1.dat ... %s-%d.dat\n\n"
                     "Compatibility Note:\n"
-                    "Instant Teleportation (+1.00) and ultra-loose spacing (>40.6 px) require ZuCompleluxe v0.6.2+ (with zumateleport.dll).\n"
+                    "Instant Teleportation (+1.00) and ultra-loose spacing (>40.6 px) require ZuCompleluxe v0.6.2 (with zumateleport.dll) or v0.7+ (with zumapathattr.dll).\n"
                     "In Zuma Deluxe Vanilla and ZuCompleluxe v0.6.1.4 or earlier, tracks automatically and safely fall back to maximum loose curve traversal (~40.6-57.5 px) without errors.",
                     g_path_count, dir_buf, base_buf, base_buf, g_path_count);
             } else {

@@ -809,7 +809,7 @@ static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         } else {
             uint8_t nv = g_var_prio_val;
             if (zDelta > 0) {
-                if (nv < 255) nv++;
+                if (nv < 20) nv++;
             } else if (nv > 0) {
                 nv--;
             }
@@ -2805,7 +2805,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                 sync_sprite_image_names();
                             }
                         } else {
-                            if (val > 255) val = 255;
+                            if (val > 20) {
+                                val = 20;
+                                show_edit_warning_popup(
+                                    hwnd,
+                                    "Maximum Priority Limit (Max 20)",
+                                    "ZuPather and ZuCompleluxe v0.7+ support up to 20 priority depth layers (0..20).\nValues above 20 exceed the engine's maximum priority limit and have been clamped to 20.",
+                                    "Priority values greater than 20",
+                                    "Integer values from 0 to 20",
+                                    "Max 20 priority layers supported."
+                                );
+                            }
                             g_var_prio_val = (uint8_t)val;
                             g_var_write_prio = true;
                         }
@@ -6276,7 +6286,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                         sync_active_prio_span_value(nv);
                                     } else if (rel_x >= 186 && rel_x <= 224) {
                                         hit_btn = true;
-                                        uint8_t nv = (g_var_prio_val < 255) ? (uint8_t)(g_var_prio_val + 1) : 255;
+                                        uint8_t nv = (g_var_prio_val < 20) ? (uint8_t)(g_var_prio_val + 1) : 20;
                                         sync_active_prio_span_value(nv);
                                     }
                                 } else if (g_curve_submode == CURVE_SUBMODE_TUNNEL && content_y >= 76 && content_y <= 98) {
@@ -7793,7 +7803,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                             if (fabsf(nv) < 0.02f) nv = 0.0f;
                             sync_active_clamp_span_value(nv);
                         } else {
-                            uint8_t nv = (g_var_prio_val < 255) ? (uint8_t)(g_var_prio_val + 1) : 255;
+                            uint8_t nv = (g_var_prio_val < 20) ? (uint8_t)(g_var_prio_val + 1) : 20;
                             sync_active_prio_span_value(nv);
                         }
                         InvalidateRect(hwnd, NULL, FALSE);

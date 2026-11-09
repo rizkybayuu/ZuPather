@@ -752,6 +752,8 @@ bool canvas_has_zero_clump_trap(void);
 bool canvas_has_teleport(void);
 bool canvas_has_extended_loose(void);
 bool canvas_has_full_path_teleport(void);
+bool bezier_path_has_extra_priority(const BezierPath *path);
+bool canvas_has_extra_priority(void);
 
 extern int  g_tb_scroll_x;
 extern bool g_is_dragging_thumb;
@@ -1120,6 +1122,8 @@ extern bool g_suppress_warn_webp_session;
 extern bool g_suppress_warn_webp_perm;
 extern bool g_suppress_warn_extreme_curve_session;
 extern bool g_suppress_warn_extreme_curve_perm;
+extern bool g_suppress_warn_priority_session;
+extern bool g_suppress_warn_priority_perm;
 
 bool is_warning_suppressed_teleport(void);
 bool is_warning_suppressed_clump_trap(void);
@@ -1128,6 +1132,7 @@ bool is_warning_suppressed_extra_paths(void);
 bool is_warning_suppressed_path_limit(void);
 bool is_warning_suppressed_webp(void);
 bool is_warning_suppressed_extreme_curve(void);
+bool is_warning_suppressed_priority(void);
 
 void reset_session_warnings(void);
 void reset_all_warnings(void);

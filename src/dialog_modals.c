@@ -364,7 +364,7 @@ static void show_floating_warning_popup_at_point(
     }
 }
 
-static void show_edit_warning_popup(
+void show_edit_warning_popup(
     HWND hwnd_edit,
     const char *header,
     const char *detail,
@@ -2794,6 +2794,11 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 }
                 if (canvas_has_extended_loose() && !is_warning_suppressed_clump_loose()) {
                     if (!show_clump_loose_warning_dialog(hwnd)) {
+                        break;
+                    }
+                }
+                if (canvas_has_extra_priority() && !is_warning_suppressed_priority()) {
+                    if (!show_priority_warning_dialog(hwnd)) {
                         break;
                     }
                 }
@@ -6963,7 +6968,7 @@ bool show_teleport_warning_dialog(HWND parent_hwnd) {
     const char *body =
         "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Full native instant portal teleportation.\n"
+        " * ZuCompleluxe v0.6.2 (with zumateleport.dll) / v0.7+ (with zumapathattr.dll): Full native instant portal teleportation.\n"
         " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
         "Do you want to proceed with this extreme teleportation value?";
 
@@ -7017,7 +7022,7 @@ bool show_clump_loose_warning_dialog(HWND parent_hwnd) {
     const char *body =
         "Extended loose ball spacing detected (>= 40.7 px).\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Full native extended loose ball spacing supported.\n"
+        " * ZuCompleluxe v0.6.2 (with zumateleport.dll) / v0.7+ (with zumapathattr.dll): Full native extended loose ball spacing supported.\n"
         " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
         "Do you want to keep this loose spacing?";
 
@@ -7030,6 +7035,36 @@ bool show_clump_loose_warning_dialog(HWND parent_hwnd) {
             save_zuma_config();
         } else if (chk_sess) {
             g_suppress_warn_clump_loose_session = true;
+        }
+    }
+    return res;
+}
+
+bool show_priority_warning_dialog(HWND parent_hwnd) {
+    if (is_warning_suppressed_priority()) {
+        return true;
+    }
+    const char *title = "Curve Priority Warning - ZuPather";
+    const char *header = "Extended Priority Depth Layers Detected (Priority > 1 / Max 20)";
+    const char *body =
+        "Extended curve priority depth layers have been detected on this track (Priority > 1).\n\n"
+        "Maximum Supported Priority in ZuPather:\n"
+        " * Maximum Priority is 20 (Layers 0..20). Priority 0 is the base underpass, Priority 1 is the standard overpass, and Priorities 2..20 are extended multi-layer depth tiers for elevated tracks and bridges.\n\n"
+        "Engine Compatibility:\n"
+        " * ZuCompleluxe v0.7+ (with zumapathattr.dll & zumapriolayer.dll): Full native multi-layer priority interleaving across layers 0..20 (rolling marbles, shadows, cutouts, and path preview sparkles).\n"
+        " * ZuCompleluxe v0.6 / v0.6.2: Introduced zumapriolayer.dll in v0.6 for high-priority sprites (10..19) and custom blend modes, followed by zumateleport.dll in v0.6.2 for portal teleportation (+1.00) and unconstrained spacing. In v0.7, zumateleport.dll is superseded and consolidated into zumapathattr.dll.\n"
+        " * Zuma Deluxe Vanilla: Only supports Priority 0 and 1 for curve crossing (and Cutout priorities 0..4). In Vanilla Zuma or ZuCompleluxe <= v0.5, priorities > 1 will not interleave properly and will render as standard surface layers.\n\n"
+        "Do you want to proceed with saving/exporting these extended priority layers?";
+
+    bool chk_sess = false, chk_perm = false;
+    bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 640, 0, true, &chk_sess, &chk_perm);
+    if (res) {
+        if (chk_perm) {
+            g_suppress_warn_priority_perm = true;
+            g_suppress_warn_priority_session = true;
+            save_zuma_config();
+        } else if (chk_sess) {
+            g_suppress_warn_priority_session = true;
         }
     }
     return res;

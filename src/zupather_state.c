@@ -352,6 +352,22 @@ bool canvas_has_extended_loose(void) {
     return false;
 }
 
+bool bezier_path_has_extra_priority(const BezierPath *path) {
+    if (!path) return false;
+    for (int i = 0; i < path->span_count; ++i) {
+        if (path->spans[i].priority > 1) return true;
+    }
+    return false;
+}
+
+bool canvas_has_extra_priority(void) {
+    if (g_path_count > 0 && g_var_prio_val > 1) return true;
+    for (int p = 0; p < g_path_count; ++p) {
+        if (bezier_path_has_extra_priority(&g_paths[p])) return true;
+    }
+    return false;
+}
+
 /* Toolbar Scroll & Dragging State */
 int  g_tb_scroll_x              = 0;
 bool g_is_dragging_thumb        = false;
@@ -3621,6 +3637,7 @@ void load_zuma_config(void) {
     g_suppress_warn_path_limit_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressPathLimit", 0, ini_path) != 0);
     g_suppress_warn_webp_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressWebp", 0, ini_path) != 0);
     g_suppress_warn_extreme_curve_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressExtremeCurve", 0, ini_path) != 0);
+    g_suppress_warn_priority_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressPriority", 0, ini_path) != 0);
 }
 
 void save_zuma_config(void) {
@@ -3651,6 +3668,7 @@ void save_zuma_config(void) {
     WritePrivateProfileStringA("DismissedWarnings", "SuppressPathLimit", g_suppress_warn_path_limit_perm ? "1" : "0", ini_path);
     WritePrivateProfileStringA("DismissedWarnings", "SuppressWebp", g_suppress_warn_webp_perm ? "1" : "0", ini_path);
     WritePrivateProfileStringA("DismissedWarnings", "SuppressExtremeCurve", g_suppress_warn_extreme_curve_perm ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("DismissedWarnings", "SuppressPriority", g_suppress_warn_priority_perm ? "1" : "0", ini_path);
     WritePrivateProfileStringA(NULL, NULL, NULL, ini_path); /* Flush cache to disk */
 }
 
@@ -3979,6 +3997,8 @@ bool g_suppress_warn_webp_session = false;
 bool g_suppress_warn_webp_perm = false;
 bool g_suppress_warn_extreme_curve_session = false;
 bool g_suppress_warn_extreme_curve_perm = false;
+bool g_suppress_warn_priority_session = false;
+bool g_suppress_warn_priority_perm = false;
 
 bool is_warning_suppressed_teleport(void) { return g_suppress_warn_teleport_session || g_suppress_warn_teleport_perm; }
 bool is_warning_suppressed_clump_trap(void) { return g_suppress_warn_clump_trap_session || g_suppress_warn_clump_trap_perm; }
@@ -3987,6 +4007,7 @@ bool is_warning_suppressed_extra_paths(void) { return g_suppress_warn_extra_path
 bool is_warning_suppressed_path_limit(void) { return g_suppress_warn_path_limit_session || g_suppress_warn_path_limit_perm; }
 bool is_warning_suppressed_webp(void) { return g_suppress_warn_webp_session || g_suppress_warn_webp_perm; }
 bool is_warning_suppressed_extreme_curve(void) { return g_suppress_warn_extreme_curve_session || g_suppress_warn_extreme_curve_perm; }
+bool is_warning_suppressed_priority(void) { return g_suppress_warn_priority_session || g_suppress_warn_priority_perm; }
 
 void reset_session_warnings(void) {
     g_suppress_warn_teleport_session = false;

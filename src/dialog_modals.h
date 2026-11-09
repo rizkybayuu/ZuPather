@@ -19,6 +19,8 @@ int show_themed_choice_dialog_with_checkbox(HWND parent_hwnd, const char *title,
 bool show_teleport_warning_dialog(HWND parent_hwnd);
 bool show_clump_trap_warning_dialog(HWND parent_hwnd);
 bool show_clump_loose_warning_dialog(HWND parent_hwnd);
+bool show_priority_warning_dialog(HWND parent_hwnd);
+void show_edit_warning_popup(HWND hwnd_edit, const char *header, const char *detail, const char *forbidden, const char *allowed, const char *rules);
 bool show_extra_paths_warning_dialog(HWND parent_hwnd, int path_idx);
 void check_first_draw_clamp_warning(HWND hwnd);
 void show_saving_canvas_modal(HWND parent_hwnd, const char *canvas_name, const char *canvas_title, const SaveCanvasAssetPlan *plan);

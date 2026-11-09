@@ -136,7 +136,7 @@ Offset  Type      Field       Value / Description
 Byte 0: int8_t   delta_x     Relative X step * 100 (-128 .. 127)
 Byte 1: int8_t   delta_y     Relative Y step * 100 (-128 .. 127)
 Byte 2: uint8_t  flags       Bit 0: In-Tunnel flag (1 = under cutout bridge)
-Byte 3: uint8_t  priority    Depth priority tier (0 = Base, 1..20 = Elevated)
+Byte 3: uint8_t  priority    Depth priority tier (0 = Base underpass, 1 = Overpass, 2..20 = Elevated in ZuCompleluxe v0.7+ / Max 20)
 ```
 
 The starting coordinate $(x_0, y_0)$ is reconstructed from the first delta record:
@@ -146,7 +146,7 @@ $$x_i = x_{i-1} + \frac{\Delta x_i}{100.0}, \quad y_i = y_{i-1} + \frac{\Delta y
 
 ### 3. Extended Hybrid `ZPV1` Unconstrained Float32 Trailer (Optional)
 
-At EOF of standard `.dat` binaries, ZuPather appends an unconstrained 32-bit floating-point trailer recognized natively by *ZuCompleluxe v0.6.2+* (`zumapathattr.dll` / `zumateleport.dll`):
+At EOF of standard `.dat` binaries, ZuPather appends an unconstrained 32-bit floating-point trailer recognized natively by *ZuCompleluxe v0.6.2* (`zumateleport.dll`) and *ZuCompleluxe v0.7+* (`zumapathattr.dll` & `zumapriolayer.dll`):
 
 ```
 Offset       Type       Field        Description
