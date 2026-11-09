@@ -1,6 +1,6 @@
-# ZuPather (v0.4.2)
+# ZuPather (v0.5)
 
-> **Version:** 0.4.2 (Cross-Platform Windows & macOS Native Release, Cocoa/CoreGraphics Subsystem)  
+> **Version:** 0.5 (Cross-Platform Windows & macOS Native Release, Cocoa/CoreGraphics Subsystem)  
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 & *ZuCompleluxe* Multi-Curve Framework  
 > **Project Scope:** High-Precision Vector Path Editor, Asset Composer & Direct-to-Engine Exporter  
 > **Core Language:** Pure C (C99 / Win32 GDI & macOS Cocoa/CoreGraphics)  

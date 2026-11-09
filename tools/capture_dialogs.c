@@ -919,7 +919,7 @@ static void render_about_dialog(const char *filename) {
 
     SetTextColor(hdc, RGB(80, 215, 130));
     SelectObject(hdc, s_font_mono_bold);
-    DrawTextA(hdc, "Version v0.4.2 (32-bit x86)", -1, &clay.rc_version, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+    DrawTextA(hdc, "Version v0.5 (32-bit x86)", -1, &clay.rc_version, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
     /* 3. Summary Description */
     SetTextColor(hdc, RGB(160, 172, 190));
@@ -1694,8 +1694,8 @@ int main(void) {
     render_modal_warning(
         "ui_dialog_autoupdate_prompt.png",
         "Software Update Available",
-        "New Version Available (v0.4.2)",
-        "A new version of ZuPather (v0.4.2) is available for download.\n\n"
+        "New Version Available (v0.5)",
+        "A new version of ZuPather (v0.5) is available for download.\n\n"
         "Release Highlights:\n"
         "- Declarative GUI layout engine powered by nicbarker/clay\n"
         "- Complete dual-checkbox warning safeguards with persistence\n"
@@ -1733,7 +1733,7 @@ int main(void) {
         "ui_dialog_autoupdate_uptodate.png",
         "Check for Updates",
         "ZuPather is Up to Date",
-        "You are running the latest version of ZuPather (v0.4.2).\nNo newer updates are currently available.",
+        "You are running the latest version of ZuPather (v0.5).\nNo newer updates are currently available.",
         480, 2, false, "OK", NULL, false, false, false, false
     );
 
@@ -1742,7 +1742,7 @@ int main(void) {
         "ui_dialog_autoupdate_success.png",
         "Software Update - ZuPather",
         "Update Installed Successfully!",
-        "ZuPather has been updated to v0.4.2.\n\nThe application will restart automatically to load the new version.",
+        "ZuPather has been updated to v0.5.\n\nThe application will restart automatically to load the new version.",
         480, 4, false, "Restart Now", NULL, false, false, false, false
     );
 
