@@ -4017,6 +4017,7 @@ void reset_session_warnings(void) {
     g_suppress_warn_path_limit_session = false;
     g_suppress_warn_webp_session = false;
     g_suppress_warn_extreme_curve_session = false;
+    g_suppress_warn_priority_session = false;
 }
 
 void reset_all_warnings(void) {
@@ -4028,6 +4029,7 @@ void reset_all_warnings(void) {
     g_suppress_warn_path_limit_perm = false;
     g_suppress_warn_webp_perm = false;
     g_suppress_warn_extreme_curve_perm = false;
+    g_suppress_warn_priority_perm = false;
     char ini_path[MAX_PATH] = {0};
     get_zupather_config_path(ini_path, sizeof(ini_path));
     WritePrivateProfileStringA("DismissedWarnings", NULL, NULL, ini_path);

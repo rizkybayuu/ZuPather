@@ -12222,21 +12222,22 @@ typedef struct {
     bool show_grid;
     bool use_zuma_assets;
 
-    bool warn_session[7];
-    bool warn_perm[7];
+    bool warn_session[8];
+    bool warn_perm[8];
     int  cur_safeguard_idx;
 
     bool is_done;
 } SettingsModalData;
 
-static const char *s_safeguard_names[7] = {
+static const char *s_safeguard_names[8] = {
     "1. Teleport Jump (+1.00 Hazard)",
     "2. Clump Trap Reverse (-1.00 Hazard)",
     "3. Loose Clump Spacing (> 40.7 px)",
     "4. Multi-Track Curve Warning (4+ Paths)",
     "5. Engine Path Capacity (10+ Paths)",
     "6. WebP High-Quality Background",
-    "7. Extreme Curve Geometry Warning"
+    "7. Extreme Curve Geometry Warning",
+    "8. Extended Curve Priority (5+ Layers)"
 };
 
 static void settings_format_safeguard_item(char *buf, size_t sz, int idx, bool is_sess, bool is_perm) {
@@ -12249,7 +12250,7 @@ static void settings_format_safeguard_item(char *buf, size_t sz, int idx, bool i
 static int settings_count_muted_safeguards(const SettingsModalData *data) {
     if (!data) return 0;
     int cnt = 0;
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         if (data->warn_session[i] || data->warn_perm[i]) cnt++;
     }
     return cnt;
@@ -12531,10 +12532,10 @@ static void settings_refresh_safeguards_ui(HWND hwnd, SettingsModalData *data) {
     if (!data || !data->hwnd_combo_safeguard) return;
     int cur_sel = data->cur_safeguard_idx;
     if (cur_sel < 0) cur_sel = 0;
-    if (cur_sel > 6) cur_sel = 6;
+    if (cur_sel > 7) cur_sel = 7;
 
     SendMessage(data->hwnd_combo_safeguard, CB_RESETCONTENT, 0, 0);
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         char item_str[96];
         settings_format_safeguard_item(item_str, sizeof(item_str), i, data->warn_session[i], data->warn_perm[i]);
         SendMessageA(data->hwnd_combo_safeguard, CB_ADDSTRING, 0, (LPARAM)item_str);
@@ -13012,7 +13013,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             } else if (cmd == ID_SETTINGS_COMBO_SAFEGUARD_RULE) {
                 if (HIWORD(wParam) == CBN_SELCHANGE && data) {
                     int sel = (int)SendMessage(data->hwnd_combo_safeguard, CB_GETCURSEL, 0, 0);
-                    if (sel >= 0 && sel < 7) {
+                    if (sel >= 0 && sel < 8) {
                         data->cur_safeguard_idx = sel;
                         bool is_perm = data->warn_perm[sel];
                         bool is_sess = data->warn_session[sel] || is_perm;
@@ -13031,14 +13032,14 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             } else if (cmd == ID_SETTINGS_CHK_MUTE_SESSION) {
                 if (data) {
                     int idx = data->cur_safeguard_idx;
-                    if (idx >= 0 && idx < 7 && !data->warn_perm[idx]) {
+                    if (idx >= 0 && idx < 8 && !data->warn_perm[idx]) {
                         settings_refresh_safeguards_ui(hwnd, data);
                     }
                 }
             } else if (cmd == ID_SETTINGS_CHK_MUTE_PERM) {
                 if (data) {
                     int idx = data->cur_safeguard_idx;
-                    if (idx >= 0 && idx < 7) {
+                    if (idx >= 0 && idx < 8) {
                         if (data->warn_perm[idx]) {
                             data->warn_session[idx] = true;
                         }
@@ -13047,7 +13048,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 }
             } else if (cmd == ID_SETTINGS_BTN_RESET_ALL_WARN) {
                 if (data) {
-                    for (int i = 0; i < 7; ++i) {
+                    for (int i = 0; i < 8; ++i) {
                         data->warn_session[i] = false;
                         data->warn_perm[i] = false;
                     }
@@ -13095,7 +13096,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     }
                     if (data->hwnd_edit_undo_limit) SetWindowTextA(data->hwnd_edit_undo_limit, "64");
 
-                    for (int i = 0; i < 7; ++i) {
+                    for (int i = 0; i < 8; ++i) {
                         data->warn_session[i] = false;
                         data->warn_perm[i] = false;
                     }
@@ -13160,6 +13161,8 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     g_suppress_warn_webp_perm             = data->warn_perm[5];
                     g_suppress_warn_extreme_curve_session = data->warn_session[6];
                     g_suppress_warn_extreme_curve_perm    = data->warn_perm[6];
+                    g_suppress_warn_priority_session      = data->warn_session[7];
+                    g_suppress_warn_priority_perm         = data->warn_perm[7];
 
                     invalidate_hud_cache();
                     save_zuma_config();
@@ -13243,8 +13246,10 @@ void show_settings_dialog(HWND parent_hwnd) {
     data.warn_perm[5]    = g_suppress_warn_webp_perm;
     data.warn_session[6] = g_suppress_warn_extreme_curve_session;
     data.warn_perm[6]    = g_suppress_warn_extreme_curve_perm;
+    data.warn_session[7] = g_suppress_warn_priority_session;
+    data.warn_perm[7]    = g_suppress_warn_priority_perm;
 
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         if (data.warn_perm[i]) data.warn_session[i] = true;
     }
     data.cur_safeguard_idx = 3; /* Multi-Track Curve Warning (4+ Paths) */
