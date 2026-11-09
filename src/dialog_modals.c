@@ -1,4 +1,4 @@
-﻿#include "dialog_modals.h"
+#include "dialog_modals.h"
 #if defined(_WIN32) && !defined(__APPLE__)
 #include <wininet.h>
 #include <shellapi.h>
@@ -2513,9 +2513,7 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
 
         case WM_CTLCOLORLISTBOX: {
             HDC hdc_ctl = (HDC)wParam;
-            HWND hwnd_ctl = (HWND)lParam;
             bool is_dark = (g_current_theme == THEME_DARK);
-            apply_control_dark_mode(hwnd_ctl, is_dark);
             COLORREF edit_bg = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
             SetTextColor(hdc_ctl, th->text_primary);
             SetBkColor(hdc_ctl, edit_bg);
@@ -12464,9 +12462,7 @@ static LRESULT CALLBACK SettingsThemedComboSubclassProc(HWND hwnd, UINT msg, WPA
     WNDPROC orig_proc = s_orig_settings_combo_proc ? s_orig_settings_combo_proc : DefWindowProcA;
     if (msg == WM_CTLCOLORLISTBOX) {
         HDC hdc_ctl = (HDC)wParam;
-        HWND hwnd_ctl = (HWND)lParam;
         bool is_dark = (g_current_theme == THEME_DARK);
-        apply_control_dark_mode(hwnd_ctl, is_dark);
         COLORREF bg = is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255);
         COLORREF fg = is_dark ? RGB(225, 230, 240) : RGB(30, 35, 45);
         SetBkColor(hdc_ctl, bg);
@@ -12476,10 +12472,6 @@ static LRESULT CALLBACK SettingsThemedComboSubclassProc(HWND hwnd, UINT msg, WPA
         if (!s_combo_lb_br_dark) s_combo_lb_br_dark = CreateSolidBrush(RGB(32, 36, 44));
         if (!s_combo_lb_br_light) s_combo_lb_br_light = CreateSolidBrush(RGB(255, 255, 255));
         return (LRESULT)(is_dark ? s_combo_lb_br_dark : s_combo_lb_br_light);
-    }
-    if (msg == CB_SHOWDROPDOWN && wParam == TRUE) {
-        bool is_dark = (g_current_theme == THEME_DARK);
-        apply_control_dark_mode(hwnd, is_dark);
     }
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps;
@@ -12531,7 +12523,7 @@ static LRESULT CALLBACK SettingsThemedComboSubclassProc(HWND hwnd, UINT msg, WPA
         DeleteObject(ar_pen);
 
         int sel = (int)CallWindowProcA(orig_proc, hwnd, CB_GETCURSEL, 0, 0);
-        char disp_text[64] = "Dark";
+        char disp_text[128] = "Dark";
         if (sel >= 0) {
             CallWindowProcA(orig_proc, hwnd, CB_GETLBTEXT, sel, (LPARAM)disp_text);
         }
@@ -12712,7 +12704,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 "COMBOBOX", "",
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
                 clay.rc_safeguard_combo.left, clay.rc_safeguard_combo.top,
-                clay.rc_safeguard_combo.right - clay.rc_safeguard_combo.left, 160,
+                clay.rc_safeguard_combo.right - clay.rc_safeguard_combo.left, 240,
                 hwnd, (HMENU)ID_SETTINGS_COMBO_SAFEGUARD_RULE, hinst, NULL
             );
             SendMessage(data->hwnd_combo_safeguard, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
@@ -12776,9 +12768,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_CTLCOLORLISTBOX: {
             HDC hdc_ctl = (HDC)wParam;
-            HWND hwnd_ctl = (HWND)lParam;
             bool is_dark = (g_current_theme == THEME_DARK);
-            apply_control_dark_mode(hwnd_ctl, is_dark);
             COLORREF bg = is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255);
             COLORREF fg = is_dark ? RGB(225, 230, 240) : RGB(30, 35, 45);
             SetBkColor(hdc_ctl, bg);
@@ -12939,7 +12929,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 FillRect(dis->hDC, &dis->rcItem, br);
                 DeleteObject(br);
 
-                char item_text[64] = {0};
+                char item_text[128] = {0};
                 SendMessageA(dis->hwndItem, CB_GETLBTEXT, dis->itemID, (LPARAM)item_text);
 
                 COLORREF text_col = is_dark ? RGB(225, 230, 240) : RGB(30, 35, 45);
@@ -13051,9 +13041,6 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     snprintf(buf_num, sizeof(buf_num), "%d", data->undo_limit_val);
                     if (data->hwnd_edit_undo_limit) SetWindowTextA(data->hwnd_edit_undo_limit, buf_num);
                 }
-            } else if (HIWORD(wParam) == CBN_DROPDOWN) {
-                HWND hwnd_combo = (HWND)lParam;
-                apply_control_dark_mode(hwnd_combo, is_dark);
             } else if (cmd == ID_SETTINGS_COMBO_THEME) {
                 if (HIWORD(wParam) == CBN_SELCHANGE && data) {
                     int sel = (int)SendMessage(data->hwnd_combo_theme, CB_GETCURSEL, 0, 0);
