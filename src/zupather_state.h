@@ -267,6 +267,8 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_SETTINGS_CHK_HUD_CACHE       5802
 #define ID_SETTINGS_CHK_SMOOTH_SCROLL   5803
 #define ID_SETTINGS_EDIT_UNDO_LIMIT     5804
+#define ID_SETTINGS_BTN_UNDO_DEC        5824
+#define ID_SETTINGS_BTN_UNDO_INC        5825
 #define ID_SETTINGS_BTN_UNDO_32         5805
 #define ID_SETTINGS_BTN_UNDO_64         5806
 #define ID_SETTINGS_BTN_UNDO_128        5807

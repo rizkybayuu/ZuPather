@@ -41,7 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - *Extended Loose Spacing (> 40.7 px)*: Warns against ball spacing exceeding Zuma Deluxe's 40.7 px engine limits.
     - *Multi-Track Level Limit (> 3 Paths)*: Warns on adding Path #4 to #10 regarding vanilla engine limits and ZuCompleluxe requirements.
     - *WebP Format Compatibility*: Warns when selecting Animated WebP assets regarding ZuCompleluxe patching requirements.
-  - *Pre-Save Verification*: Validates extreme curve clamp and multi-track limits before project serialization in `SaveCanvasModalProc`.
+  - *Pre-Save Universal Curve Hazard Verification*: Rigorously validates all waypoints (`resampled_pts`), baked spans, and curve points in `SaveCanvasModalProc` and `export_level()` for teleport portals (`+1.00`), extreme clump traps (`-1.00`), and extended loose spacing (>= 40.7 px), displaying full native engine compatibility text comparing ZuCompleluxe v0.6.2+ (with zumapathattr.dll / zumateleport.dll) with Zuma Deluxe Vanilla (40.6 px limit).
+- **Clay UI Action History Stepper (`src/ui/zupather_clay.h`, `src/ui/zupather_clay.c`, `src/dialog_modals.c`)**:
+  - Replaced clumsy raw text input with a modern Clay numeric stepper: `[-] [ 64 ] [+] actions` (with 16-step increments/decrements, mouse wheel support, and clean owner-drawn buttons), eliminating Win32 edit box border artifacts and cursor distractions.
+- **Complete Restoration & Expansion of `README.md` (`README.md`)**:
+  - Fully restored all architectural sections, complete 4-mode keyboard shortcut tables, 33 Affinity blend modes catalog, binary `.dat` & hybrid `ZPV1` trailer specifications, engine compatibility matrix, and clean build instructions across Windows and macOS.
 - **Dismissed Warnings Management in Settings (`src/dialog_modals.c`, `src/zupather_state.h`, `src/zupather_state.c`)**:
   - Added single-row control in Settings Modal Card 3 (Workspace & Environment): `"Dismissed Warning Prompts:"` paired with `[ Reset Session ]` and `[ Reset All ]` action buttons (24px height).
   - Silent INI persistence under section `[DismissedWarnings]` in `canvas\zupathconf.inf`.

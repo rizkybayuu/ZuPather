@@ -6963,8 +6963,8 @@ bool show_teleport_warning_dialog(HWND parent_hwnd) {
     const char *body =
         "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Native instant portal teleportation supported.\n"
-        " * Zuma Deluxe Vanilla: Teleportation is not supported. Vanilla Zuma only supports ball spacing up to 40.6 px. Running this path in Vanilla Zuma (or ZuCompleluxe <= v0.6.1.4) will fall back to standard curve movement.\n\n"
+        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Full native instant portal teleportation.\n"
+        " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
         "Do you want to proceed with this extreme teleportation value?";
 
     bool chk_sess = false, chk_perm = false;
@@ -7013,12 +7013,12 @@ bool show_clump_loose_warning_dialog(HWND parent_hwnd) {
         return true;
     }
     const char *title = "Curve Clamp Warning - ZuPather";
-    const char *header = "Extended Loose Spacing (> 40.6 px)";
+    const char *header = "Extended Loose Spacing (>= 40.7 px)";
     const char *body =
-        "Extended loose ball spacing detected (> 40.6 px).\n\n"
+        "Extended loose ball spacing detected (>= 40.7 px).\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2+: Extended loose ball spacing (> 40.6 px) supported natively.\n"
-        " * Zuma Deluxe Vanilla: Maximum supported ball spacing is 40.6 px (1.27 px x 32 waypoints). Any spacing exceeding 40.6 px will be clamped to the vanilla limit during gameplay.\n\n"
+        " * ZuCompleluxe v0.6.2+ (with zumateleport.dll): Full native extended loose ball spacing supported.\n"
+        " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
         "Do you want to keep this loose spacing?";
 
     bool chk_sess = false, chk_perm = false;
@@ -12153,6 +12153,8 @@ typedef struct {
     HWND hwnd_chk_hud_cache;
     HWND hwnd_chk_smooth_scroll;
     HWND hwnd_edit_undo_limit;
+    HWND hwnd_btn_undo_dec;
+    HWND hwnd_btn_undo_inc;
     HWND hwnd_combo_theme;
     HWND hwnd_combo_auto_update;
     HWND hwnd_chk_show_grid;
@@ -12292,6 +12294,18 @@ static void draw_settings_themed_checkbox(HWND hwnd, HDC hdc, bool is_checked) {
 
 static WNDPROC s_orig_settings_edit_proc = NULL;
 static LRESULT CALLBACK SettingsUndoEditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    if (msg == WM_MOUSEWHEEL) {
+        short delta = (short)HIWORD(wParam);
+        HWND parent = GetParent(hwnd);
+        if (parent) {
+            if (delta > 0) {
+                SendMessage(parent, WM_COMMAND, MAKEWPARAM(ID_SETTINGS_BTN_UNDO_INC, BN_CLICKED), 0);
+            } else if (delta < 0) {
+                SendMessage(parent, WM_COMMAND, MAKEWPARAM(ID_SETTINGS_BTN_UNDO_DEC, BN_CLICKED), 0);
+            }
+        }
+        return 0;
+    }
     WNDPROC orig_proc = s_orig_settings_edit_proc ? s_orig_settings_edit_proc : DefWindowProcA;
     bool is_dark = (g_current_theme == THEME_DARK);
     switch (msg) {
@@ -12543,7 +12557,18 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             MAKE_CHK(ID_SETTINGS_CHK_SMOOTH_SCROLL, "Smooth Mouse Wheel & Precision Event Coalescing",
                      clay.rc_chk_smooth_scroll, &data->chk_smooth_scroll);
 
-            /* Section 2: Action History Edit (Clay Layout) */
+            /* Section 2: Action History Stepper & Edit (Clay Layout) */
+            int dec_w = clay.rc_btn_undo_dec.right - clay.rc_btn_undo_dec.left;
+            int dec_h = 22;
+            int dec_y = clay.rc_btn_undo_dec.top + (clay.rc_btn_undo_dec.bottom - clay.rc_btn_undo_dec.top - dec_h) / 2;
+            data->hwnd_btn_undo_dec = CreateWindowA(
+                "BUTTON", "-",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                clay.rc_btn_undo_dec.left, dec_y,
+                dec_w, dec_h,
+                hwnd, (HMENU)ID_SETTINGS_BTN_UNDO_DEC, hinst, NULL
+            );
+
             int edit_w = clay.rc_edit_undo_limit.right - clay.rc_edit_undo_limit.left;
             int edit_h = 22;
             int edit_y = clay.rc_edit_undo_limit.top + (clay.rc_edit_undo_limit.bottom - clay.rc_edit_undo_limit.top - edit_h) / 2;
@@ -12553,6 +12578,17 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 clay.rc_edit_undo_limit.left, edit_y,
                 edit_w, edit_h,
                 hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
+            );
+
+            int inc_w = clay.rc_btn_undo_inc.right - clay.rc_btn_undo_inc.left;
+            int inc_h = 22;
+            int inc_y = clay.rc_btn_undo_inc.top + (clay.rc_btn_undo_inc.bottom - clay.rc_btn_undo_inc.top - inc_h) / 2;
+            data->hwnd_btn_undo_inc = CreateWindowA(
+                "BUTTON", "+",
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
+                clay.rc_btn_undo_inc.left, inc_y,
+                inc_w, inc_h,
+                hwnd, (HMENU)ID_SETTINGS_BTN_UNDO_INC, hinst, NULL
             );
             SendMessage(data->hwnd_edit_undo_limit, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             SendMessage(data->hwnd_edit_undo_limit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(4, 4));
@@ -12832,6 +12868,28 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             }
 
             if (dis->CtlType == ODT_BUTTON) {
+                if (dis->CtlID == ID_SETTINGS_BTN_UNDO_DEC || dis->CtlID == ID_SETTINGS_BTN_UNDO_INC) {
+                    bool is_pressed = (dis->itemState & ODS_SELECTED) != 0;
+                    COLORREF bg_col = is_pressed ? th->btn_bg_pressed : th->btn_bg;
+                    COLORREF border_col = is_pressed ? th->text_accent_blue : th->btn_border;
+                    HBRUSH br = CreateSolidBrush(bg_col);
+                    FillRect(dis->hDC, &dis->rcItem, br);
+                    DeleteObject(br);
+                    HPEN pen = CreatePen(PS_SOLID, 1, border_col);
+                    HPEN old_pen = (HPEN)SelectObject(dis->hDC, pen);
+                    HBRUSH old_br = (HBRUSH)SelectObject(dis->hDC, GetStockObject(NULL_BRUSH));
+                    RoundRect(dis->hDC, dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom, 4, 4);
+                    SelectObject(dis->hDC, old_br);
+                    SelectObject(dis->hDC, old_pen);
+                    DeleteObject(pen);
+                    const char *sym = (dis->CtlID == ID_SETTINGS_BTN_UNDO_DEC) ? "-" : "+";
+                    SetBkMode(dis->hDC, TRANSPARENT);
+                    SetTextColor(dis->hDC, th->text_primary);
+                    HFONT old_f = (HFONT)SelectObject(dis->hDC, g_font_primary_bold ? g_font_primary_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+                    DrawTextA(dis->hDC, sym, -1, &dis->rcItem, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+                    SelectObject(dis->hDC, old_f);
+                    return TRUE;
+                }
                 bool is_pressed = (dis->itemState & ODS_SELECTED) != 0;
                 bool is_save = (dis->CtlID == ID_SETTINGS_BTN_SAVE);
 
@@ -12890,7 +12948,23 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 return 0;
             }
 #endif
-            if (cmd == ID_SETTINGS_COMBO_SAFEGUARD_RULE) {
+            if (cmd == ID_SETTINGS_BTN_UNDO_DEC && data) {
+                if (data->undo_limit_val > 16) {
+                    data->undo_limit_val -= 16;
+                    if (data->undo_limit_val < 16) data->undo_limit_val = 16;
+                    char buf_num[32];
+                    snprintf(buf_num, sizeof(buf_num), "%d", data->undo_limit_val);
+                    if (data->hwnd_edit_undo_limit) SetWindowTextA(data->hwnd_edit_undo_limit, buf_num);
+                }
+            } else if (cmd == ID_SETTINGS_BTN_UNDO_INC && data) {
+                if (data->undo_limit_val < 256) {
+                    data->undo_limit_val += 16;
+                    if (data->undo_limit_val > 256) data->undo_limit_val = 256;
+                    char buf_num[32];
+                    snprintf(buf_num, sizeof(buf_num), "%d", data->undo_limit_val);
+                    if (data->hwnd_edit_undo_limit) SetWindowTextA(data->hwnd_edit_undo_limit, buf_num);
+                }
+            } else if (cmd == ID_SETTINGS_COMBO_SAFEGUARD_RULE) {
                 if (HIWORD(wParam) == CBN_SELCHANGE && data) {
                     int sel = (int)SendMessage(data->hwnd_combo_safeguard, CB_GETCURSEL, 0, 0);
                     if (sel >= 0 && sel < 7) {

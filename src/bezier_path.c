@@ -1514,6 +1514,11 @@ bool bezier_path_has_zero_clump_trap(const BezierPath *path) {
             }
         }
     }
+    if (path->cache.resampled_pts) {
+        for (int i = 0; i < path->cache.resampled_count; ++i) {
+            if (path->cache.resampled_pts[i].clamp_val <= -0.995f) return true;
+        }
+    }
     return false;
 }
 
@@ -1532,6 +1537,11 @@ bool bezier_path_has_teleport(const BezierPath *path) {
             }
         }
     }
+    if (path->cache.resampled_pts) {
+        for (int i = 0; i < path->cache.resampled_count; ++i) {
+            if (path->cache.resampled_pts[i].is_teleport_bridge || path->cache.resampled_pts[i].clamp_val >= 0.995f) return true;
+        }
+    }
     return false;
 }
 
@@ -1548,6 +1558,14 @@ bool bezier_path_has_extended_loose(const BezierPath *path) {
             const BakedSpan *b = &path->cache.baked_spans[k];
             if (b->active && b->has_clamp && b->clamp_val < 0.995f) {
                 float sp = clamp_to_pixel_spacing(b->clamp_val);
+                if (sp >= 40.6f) return true;
+            }
+        }
+    }
+    if (path->cache.resampled_pts) {
+        for (int i = 0; i < path->cache.resampled_count; ++i) {
+            if (path->cache.resampled_pts[i].clamp_val > 0.0f && path->cache.resampled_pts[i].clamp_val < 0.995f) {
+                float sp = clamp_to_pixel_spacing(path->cache.resampled_pts[i].clamp_val);
                 if (sp >= 40.6f) return true;
             }
         }

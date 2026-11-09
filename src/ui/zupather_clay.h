@@ -83,7 +83,9 @@ typedef struct {
     /* Card 2: Action History */
     RECT rc_card_history;
     RECT rc_lbl_undo_limit;
+    RECT rc_btn_undo_dec;
     RECT rc_edit_undo_limit;
+    RECT rc_btn_undo_inc;
     RECT rc_unit_undo_limit;
     RECT rc_desc_undo_limit;
 
