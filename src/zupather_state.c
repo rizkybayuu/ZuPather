@@ -355,13 +355,13 @@ bool canvas_has_extended_loose(void) {
 bool bezier_path_has_extra_priority(const BezierPath *path) {
     if (!path) return false;
     for (int i = 0; i < path->span_count; ++i) {
-        if (path->spans[i].priority > 1) return true;
+        if (path->spans[i].priority > 4) return true;
     }
     return false;
 }
 
 bool canvas_has_extra_priority(void) {
-    if (g_path_count > 0 && g_var_prio_val > 1) return true;
+    if (g_path_count > 0 && g_var_prio_val > 4) return true;
     for (int p = 0; p < g_path_count; ++p) {
         if (bezier_path_has_extra_priority(&g_paths[p])) return true;
     }

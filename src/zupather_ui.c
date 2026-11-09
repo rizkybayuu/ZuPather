@@ -2818,6 +2818,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                             }
                             g_var_prio_val = (uint8_t)val;
                             g_var_write_prio = true;
+                            if (val > 4) { check_first_draw_clamp_warning(hwnd); }
                         }
                         InvalidateRect(hwnd, NULL, FALSE);
                     }
@@ -6886,6 +6887,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                 false, 0.0f
                             );
                             undo_snapshot_capture("Set Curve Priority");
+                            check_first_draw_clamp_warning(hwnd);
                         } else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) {
                             bezier_path_add_span_from_s_ex(
                                 bp, s_a, s_b,

@@ -6968,7 +6968,7 @@ bool show_teleport_warning_dialog(HWND parent_hwnd) {
     const char *body =
         "A curve clamp value of +1.00 sets ball spacing to maximum speed (600 px/sec), causing balls to instantly teleport into the skull pit within 1 second.\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2 (with zumateleport.dll) / v0.7+ (with zumapathattr.dll): Full native instant portal teleportation.\n"
+        " * ZuCompleluxe v0.6.2 (introduced zumateleport.dll) / v0.7+ (renamed to zumapathattr.dll): Full native instant portal teleportation.\n"
         " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
         "Do you want to proceed with this extreme teleportation value?";
 
@@ -7022,7 +7022,7 @@ bool show_clump_loose_warning_dialog(HWND parent_hwnd) {
     const char *body =
         "Extended loose ball spacing detected (>= 40.7 px).\n\n"
         "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.6.2 (with zumateleport.dll) / v0.7+ (with zumapathattr.dll): Full native extended loose ball spacing supported.\n"
+        " * ZuCompleluxe v0.6.2 (introduced zumateleport.dll) / v0.7+ (renamed to zumapathattr.dll): Full native extended loose ball spacing supported.\n"
         " * Zuma Deluxe Vanilla: Cannot handle teleportation or spacing >= 40.7 px (Vanilla standard maximum is 40.6 px). In Vanilla or ZuCompleluxe <= v0.6.1.4, paths safely fall back to maximum loose curve speed (~40.6 - 57.5 px).\n\n"
         "Do you want to keep this loose spacing?";
 
@@ -7045,16 +7045,20 @@ bool show_priority_warning_dialog(HWND parent_hwnd) {
         return true;
     }
     const char *title = "Curve Priority Warning - ZuPather";
-    const char *header = "Extended Priority Depth Layers Detected (Priority > 1 / Max 20)";
+    const char *header = "Extended Curve Priority Layers Detected (Priority 5..20 / Max 20)";
     const char *body =
-        "Extended curve priority depth layers have been detected on this track (Priority > 1).\n\n"
-        "Maximum Supported Priority in ZuPather:\n"
-        " * Maximum Priority is 20 (Layers 0..20). Priority 0 is the base underpass, Priority 1 is the standard overpass, and Priorities 2..20 are extended multi-layer depth tiers for elevated tracks and bridges.\n\n"
-        "Engine Compatibility:\n"
-        " * ZuCompleluxe v0.7+ (with zumapathattr.dll & zumapriolayer.dll): Full native multi-layer priority interleaving across layers 0..20 (rolling marbles, shadows, cutouts, and path preview sparkles).\n"
-        " * ZuCompleluxe v0.6 / v0.6.2: Introduced zumapriolayer.dll in v0.6 for high-priority sprites (10..19) and custom blend modes, followed by zumateleport.dll in v0.6.2 for portal teleportation (+1.00) and unconstrained spacing. In v0.7, zumateleport.dll is superseded and consolidated into zumapathattr.dll.\n"
-        " * Zuma Deluxe Vanilla: Only supports Priority 0 and 1 for curve crossing (and Cutout priorities 0..4). In Vanilla Zuma or ZuCompleluxe <= v0.5, priorities > 1 will not interleave properly and will render as standard surface layers.\n\n"
-        "Do you want to proceed with saving/exporting these extended priority layers?";
+        "Extended curve priority depth layers (Priority >= 5) have been detected on this track.\n\n"
+                "Priority Limits in ZuPather:\n"
+                " * Maximum Priority is 20 (Layers 0..20).\n"
+                " * Layers 0..4: Standard priority tiers natively supported by Zuma Deluxe Vanilla (5 layers).\n"
+                " * Layers 5..9: Extended low-priority tiers rendered beneath the Frog shooter.\n"
+                " * Layers 10..20: Extended high-priority tiers rendered above the Frog shooter and UI elements.\n\n"
+                "Engine & Module Compatibility:\n"
+                " * Zuma Deluxe Vanilla (Max Priority 4): Hardcoded to 5 layers (0..4) across BallDrawer, HoleMgr, CurveMgr, and SparkleMgr with zero bounds checking. Running a curve with Priority >= 5 in Vanilla Zuma (or ZuCompleluxe <= v0.6.2) will corrupt heap/struct memory and cause an immediate 0xC0000005 Access Violation crash!\n"
+                " * ZuCompleluxe v0.6 (zumapriolayer.dll): Introduced extended priority layers (0..20) and 33 Affinity blend modes for <Sprite> and <Cutout> overlays.\n"
+                " * ZuCompleluxe v0.6.2 (zumateleport.dll): Introduced instant portal teleportation (+1.00), extended loose ball spacing (>= 40.7 px), and ZPV1 float32 curve trailers.\n"
+                " * ZuCompleluxe v0.7+ (zumapathattr.dll & zumapriolayer.dll): Renamed zumateleport.dll to zumapathattr.dll and expanded curve priority (rolling marbles, shadows, cutouts, and path preview sparkles) to natively interleave across all layers 0..20.\n\n"
+                "Do you want to proceed with these extended priority layers (5..20)?";
 
     bool chk_sess = false, chk_perm = false;
     bool res = show_themed_notice_dialog_with_checkbox(parent_hwnd, title, header, body, 640, 0, true, &chk_sess, &chk_perm);
@@ -7107,6 +7111,12 @@ void check_first_draw_clamp_warning(HWND hwnd) {
     } else if (clamp_to_pixel_spacing(g_var_clamp_val) >= 40.6f || bezier_path_has_extended_loose(bp)) {
         if (!show_clump_loose_warning_dialog(hwnd)) {
             sync_active_clamp_span_value(0.0f);
+            InvalidateRect(hwnd, NULL, FALSE);
+        }
+    }
+    if (g_var_prio_val > 4 || bezier_path_has_extra_priority(bp)) {
+        if (!show_priority_warning_dialog(hwnd)) {
+            sync_active_prio_span_value(0);
             InvalidateRect(hwnd, NULL, FALSE);
         }
     }

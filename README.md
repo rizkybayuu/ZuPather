@@ -136,7 +136,7 @@ Offset  Type      Field       Value / Description
 Byte 0: int8_t   delta_x     Relative X step * 100 (-128 .. 127)
 Byte 1: int8_t   delta_y     Relative Y step * 100 (-128 .. 127)
 Byte 2: uint8_t  flags       Bit 0: In-Tunnel flag (1 = under cutout bridge)
-Byte 3: uint8_t  priority    Depth priority tier (0 = Base underpass, 1 = Overpass, 2..20 = Elevated in ZuCompleluxe v0.7+ / Max 20)
+Byte 3: uint8_t  priority    Depth priority tier (0..4 = Vanilla Zuma Deluxe native layers, 5..20 = Extended layers in ZuCompleluxe v0.7+ / Max 20)
 ```
 
 The starting coordinate $(x_0, y_0)$ is reconstructed from the first delta record:
@@ -146,7 +146,7 @@ $$x_i = x_{i-1} + \frac{\Delta x_i}{100.0}, \quad y_i = y_{i-1} + \frac{\Delta y
 
 ### 3. Extended Hybrid `ZPV1` Unconstrained Float32 Trailer (Optional)
 
-At EOF of standard `.dat` binaries, ZuPather appends an unconstrained 32-bit floating-point trailer recognized natively by *ZuCompleluxe v0.6.2* (`zumateleport.dll`) and *ZuCompleluxe v0.7+* (`zumapathattr.dll` & `zumapriolayer.dll`):
+At EOF of standard `.dat` binaries, ZuPather appends an unconstrained 32-bit floating-point trailer recognized natively by *ZuCompleluxe v0.6.2* (introduced `zumateleport.dll`) and *ZuCompleluxe v0.7+* (renamed to `zumapathattr.dll` & paired with `zumapriolayer.dll`):
 
 ```
 Offset       Type       Field        Description
@@ -163,16 +163,14 @@ Offset       Type       Field        Description
 
 ## Engine Compatibility Matrix
 
-| Feature / Dynamic | Zuma Deluxe Retail (2003) | ZuCompleluxe <= v0.6.1.4 | ZuCompleluxe v0.6.2+ (`zumapathattr.dll`) |
+| Feature / Dynamic | Zuma Deluxe Retail (2003) | ZuCompleluxe <= v0.6.1.4 | ZuCompleluxe v0.7+ (`zumapathattr.dll` & `zumapriolayer.dll`) |
 | :--- | :--- | :--- | :--- |
 | **Active Curve Tracks** | Max 3 tracks | Max 3 tracks (or 4 with mod) | **Up to 10 active tracks** (`curve1` .. `curve10`) |
-| **Max Ball Spacing** | **40.6 px** (Clamped to vanilla limit) | 40.6 px (Clamped to vanilla limit) | **Dynamic Loose Spacing** ($\ge 40.7\text{ px}$ up to 57.5 px) |
-| **Portal Teleportation** | Unsupported (Falls back to max speed) | Unsupported (Falls back to max speed) | **Full Native Instant Portal Teleportation** (`+1.00`) |
-| **Depth Priority Layers** | Tiers `0 .. 4` only (Heap overflow on $\ge 5$) | Tiers `0 .. 4` only | **Extended Tiers `1 .. 20`** (Sprites, Cutouts & Balls) |
-| **Overlay Blend Modes** | 0 (Normal only) | Basic D3D7 Add/Multiply | **All 33 Affinity Blend Modes** (Zero-halo lock blending) |
+| **Max Ball Spacing** | **40.6 px** (Clamped to vanilla limit) | 40.6 px (Clamped to vanilla limit) | **Dynamic Loose Spacing** ($\ge 40.7\text{ px}$ up to 57.5 px; introduced in v0.6.2) |
+| **Portal Teleportation** | Unsupported (Falls back to max speed) | Unsupported (Falls back to max speed) | **Full Native Instant Portal Teleportation** (`+1.00`; introduced in v0.6.2 `zumateleport.dll`) |
+| **Depth Priority Layers** | Tiers `0 .. 4` only (Heap overflow on $\ge 5$) | Tiers `0 .. 4` only (v0.6: `0..20` for Sprites/Cutouts) | **Extended Tiers `0 .. 20`** (Balls, Shadows, Holes, Sparkles, Sprites & Cutouts) |
+| **Overlay Blend Modes** | 0 (Normal only) | Basic D3D7 Add/Multiply | **All 33 Affinity Blend Modes** (Zero-halo lock blending; introduced in v0.6) |
 | **Animated Backgrounds** | Static images only (`.jpg` / `.png`) | Static images only | **Multi-Frame Animated WebP** (`zumawebpbg.dll`) |
-
----
 
 ## Repository Structure
 
