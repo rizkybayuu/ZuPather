@@ -70,6 +70,7 @@ void sync_save_dialog_title_if_open(const char *title, HWND sender_hwnd);
 void show_splash_screen_dialog(HWND parent_hwnd);
 void show_settings_dialog(HWND parent_hwnd);
 void show_about_dialog(HWND parent_hwnd);
+void show_keyboard_shortcuts_dialog(HWND parent_hwnd);
 void trigger_update_check(HWND parent_hwnd, bool is_manual);
 void handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam);
 

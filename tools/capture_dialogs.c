@@ -1324,6 +1324,220 @@ static void render_hud_clump_guide_and_tools(const char *filename) {
     DeleteObject(bm);
 }
 
+
+/* ========================================================================= */
+/* Keyboard Shortcuts Modal Capture                                          */
+/* ========================================================================= */
+/* Keyboard Shortcuts Modal Dialog Mockup (Powered by Clay UI)               */
+/* ========================================================================= */
+static void render_shortcuts_dialog(const char *filename) {
+    int w = 900;
+    int top_offset = 30;
+
+    typedef struct {
+        const char *desc;
+        const char *key;
+    } ShortcutEntry;
+
+    static const ShortcutEntry s_card_entries[4][16] = {
+        /* Card 0: GENERAL & CANVAS (14 items) */
+        {
+            { "New Canvas Project",        "Ctrl + N" },
+            { "Open Project / Import",     "Ctrl + O" },
+            { "Save Canvas Project",       "Ctrl + S" },
+            { "Undo Last Action",          "Ctrl + Z" },
+            { "Redo Action",               "Ctrl + Y" },
+            { "Settings & Preferences",    "Ctrl + ," },
+            { "Toggle Dark / Light Theme", "Ctrl + T" },
+            { "Toggle Coordinate Grid",    "Ctrl + G" },
+            { "Keyboard Shortcuts Dialog", "Ctrl + H" },
+            { "Minimize / Maximize Guide", "F1" },
+            { "Toggle HUD Tool Panels",    "F2" },
+            { "Activate Canvas Mode",      "Ctrl + M" },
+            { "Change Background Image",   "Ctrl + B" },
+            { "Remove Background Image",   "Ctrl + Alt + B" }
+        },
+        /* Card 1: VIEWPORT & SELECTION (12 items) */
+        {
+            { "Fit Canvas to Viewport",    "Ctrl + 0" },
+            { "100% Zoom (1:1 Pixels)",    "Ctrl + 1" },
+            { "Reset Viewport Pan & Zoom", "Ctrl + R" },
+            { "Zoom In / Out",             "Mouse Wheel" },
+            { "Pan Canvas Viewport",       "MMB Drag" },
+            { "Select All Objects / Nodes","Ctrl + A" },
+            { "Invert Selection",          "Ctrl + I" },
+            { "Deselect All",              "Ctrl + D" },
+            { "Cancel Drag / Selection",   "Esc" },
+            { "Toggle Live Simulation",    "Ctrl + L" },
+            { "Import Path from SVG",      "Ctrl + Shift + I" },
+            { "Export Path to SVG",        "Ctrl + Shift + E" }
+        },
+        /* Card 2: CURVE PATH MODE (PEN TOOL) (14 items) */
+        {
+            { "Activate Curve Mode",       "Ctrl + U" },
+            { "Place Anchor Node",         "LMB Click" },
+            { "Extrude Tangents",          "LMB Drag" },
+            { "Angle-Snap Tangent (15 deg)","Shift + Drag" },
+            { "Break Tangent Symmetry",    "Alt + Click" },
+            { "Subdivide Segment",         "Insert" },
+            { "Delete Selected Node(s)",   "Delete" },
+            { "Delete Entire Curve Path",  "Shift + Delete" },
+            { "Nudge Node / Path (1 px)",  "Arrow Keys" },
+            { "Corner / Smooth Node",      "C  /  S" },
+            { "Reverse Path Direction",    "R" },
+            { "Split Path / Join Ends",    "X  /  J" },
+            { "Cycle Track / New Track",   "[ / ]  /  N" },
+            { "Submode / Prio / Clamp",    "Tab  /  +  /  -" }
+        },
+        /* Card 3: OVERLAYS, ELEMENTS & LAYOUT (12 items) */
+        {
+            { "Activate Overlay Mode",     "Ctrl + Shift + O" },
+            { "Add Cutout Overlay",        "Ctrl + Shift + C" },
+            { "Add Sprite Overlay",        "Ctrl + Shift + S" },
+            { "Add Background Alpha",      "Ctrl + Shift + B" },
+            { "Toggle Variable Expr Mode", "Ctrl + J" },
+            { "Activate Element Mode",     "Ctrl + E" },
+            { "Place Frog Shooter Pad",    "Ctrl + P" },
+            { "Place Treasure Coin",       "Ctrl + K" },
+            { "Nudge Selected Object",     "Arrow Keys" },
+            { "Delete Selected Object",    "Delete" },
+            { "Map Manager",               "Ctrl + Shift + M" },
+            { "Layout Editor",             "Ctrl + Shift + L" }
+        }
+    };
+
+    static const int s_row_counts[4] = { 14, 12, 14, 12 };
+    static const char *s_titles[4] = {
+        "GENERAL & CANVAS",
+        "VIEWPORT & SELECTION",
+        "CURVE PATH MODE (PEN TOOL)",
+        "OVERLAYS, ELEMENTS & LAYOUT"
+    };
+
+    /* 1. Dynamic Text Measurement for Badges */
+    HDC temp_dc = CreateCompatibleDC(NULL);
+    HFONT f_key = s_font_mono_bold ? s_font_mono_bold : s_font_primary_bold;
+    HFONT old_f = (HFONT)SelectObject(temp_dc, f_key);
+
+    int badge_widths[4][16] = {0};
+    int max_bw = 120;
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < s_row_counts[c]; ++r) {
+            const char *k = s_card_entries[c][r].key;
+            SIZE sz = {0};
+            GetTextExtentPoint32A(temp_dc, k, (int)strlen(k), &sz);
+            int bw = sz.cx + 20;
+            if (bw > max_bw) max_bw = bw;
+        }
+    }
+    for (int c = 0; c < 4; ++c) {
+        for (int r = 0; r < s_row_counts[c]; ++r) {
+            badge_widths[c][r] = max_bw;
+        }
+    }
+    SelectObject(temp_dc, old_f);
+    DeleteDC(temp_dc);
+
+    /* 2. Execute Clay Layout to obtain exact height needed */
+    ZupatherClayShortcutsLayout clay;
+    zupather_clay_layout_shortcuts(w, top_offset, s_row_counts, badge_widths, &clay);
+    int h = clay.dialog_height;
+    if (h < 780) h = 780;
+
+    HBITMAP bm = NULL;
+    uint32_t *bits = NULL;
+    HDC hdc = create_dib_dc(w, h, &bm, &bits);
+
+    RECT rc = { 0, 0, w, h };
+    HBRUSH bg_br = CreateSolidBrush(RGB(20, 24, 33));
+    FillRect(hdc, &rc, bg_br);
+    DeleteObject(bg_br);
+
+    draw_title_bar(hdc, w, "Keyboard Shortcuts - ZuPather");
+    SetBkMode(hdc, TRANSPARENT);
+
+    /* 3. Header Identity */
+    SetTextColor(hdc, RGB(96, 165, 250));
+    SelectObject(hdc, s_font_title_bold);
+    DrawTextA(hdc, "Keyboard Shortcuts", -1, &clay.rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    SetTextColor(hdc, RGB(160, 172, 190));
+    SelectObject(hdc, s_font_primary_regular);
+    DrawTextA(hdc, "One function, one shortcut - unified controls across Windows & macOS", -1, &clay.rc_subtitle, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    /* 4. Render 4 Cards */
+    COLORREF card_bg_col = RGB(26, 32, 44);
+    COLORREF card_border_col = RGB(45, 55, 75);
+    COLORREF card_sep_col = RGB(38, 48, 66);
+    COLORREF row_alt_col = RGB(31, 38, 52);
+    COLORREF badge_bg_col = RGB(36, 44, 60);
+    COLORREF badge_border_col = RGB(62, 78, 104);
+    COLORREF badge_text_col = RGB(140, 195, 255);
+
+    for (int c = 0; c < 4; ++c) {
+        HBRUSH c_br = CreateSolidBrush(card_bg_col);
+        HPEN c_pen = CreatePen(PS_SOLID, 1, card_border_col);
+        HBRUSH old_c_br = (HBRUSH)SelectObject(hdc, c_br);
+        HPEN old_c_pen = (HPEN)SelectObject(hdc, c_pen);
+        RoundRect(hdc, clay.rc_card[c].left, clay.rc_card[c].top, clay.rc_card[c].right, clay.rc_card[c].bottom, 8, 8);
+        SelectObject(hdc, old_c_pen);
+        SelectObject(hdc, old_c_br);
+        DeleteObject(c_pen);
+        DeleteObject(c_br);
+
+        SetTextColor(hdc, RGB(96, 165, 250));
+        SelectObject(hdc, s_font_primary_bold);
+        RECT rc_thdr = clay.rc_card_title[c];
+        DrawTextA(hdc, s_titles[c], -1, &rc_thdr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+        HPEN sep_pen = CreatePen(PS_SOLID, 1, card_sep_col);
+        HPEN old_s_pen = (HPEN)SelectObject(hdc, sep_pen);
+        MoveToEx(hdc, clay.rc_card_sep[c].left, clay.rc_card_sep[c].top, NULL);
+        LineTo(hdc, clay.rc_card_sep[c].right, clay.rc_card_sep[c].top);
+        SelectObject(hdc, old_s_pen);
+        DeleteObject(sep_pen);
+
+        for (int r = 0; r < s_row_counts[c]; ++r) {
+            if (r % 2 == 1) {
+                HBRUSH alt_br = CreateSolidBrush(row_alt_col);
+                FillRect(hdc, &clay.rc_row_bg[c][r], alt_br);
+                DeleteObject(alt_br);
+            }
+
+            SetTextColor(hdc, RGB(220, 228, 242));
+            SelectObject(hdc, s_font_primary_regular);
+            DrawTextA(hdc, s_card_entries[c][r].desc, -1, &clay.rc_row_lbl[c][r], DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            RECT rc_badge = clay.rc_row_badge[c][r];
+            HBRUSH b_br = CreateSolidBrush(badge_bg_col);
+            HPEN b_pen = CreatePen(PS_SOLID, 1, badge_border_col);
+            HBRUSH old_b_br = (HBRUSH)SelectObject(hdc, b_br);
+            HPEN old_b_pen = (HPEN)SelectObject(hdc, b_pen);
+            RoundRect(hdc, rc_badge.left, rc_badge.top, rc_badge.right, rc_badge.bottom, 6, 6);
+            SelectObject(hdc, old_b_pen);
+            SelectObject(hdc, old_b_br);
+            DeleteObject(b_pen);
+            DeleteObject(b_br);
+
+            SetTextColor(hdc, badge_text_col);
+            SelectObject(hdc, f_key);
+            DrawTextA(hdc, s_card_entries[c][r].key, -1, &rc_badge, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+        }
+    }
+
+    /* 5. Footer Hint & Button */
+    SetTextColor(hdc, RGB(160, 172, 190));
+    SelectObject(hdc, s_font_primary_regular);
+    DrawTextA(hdc, "Press Ctrl+H (Cmd+H) or Esc to close this dialog", -1, &clay.rc_footer_hint, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+    draw_button(hdc, clay.rc_btn_close, "Close", false, false);
+
+    draw_window_border(hdc, w, h);
+    save_png(bits, w, h, filename);
+    DeleteDC(hdc);
+    DeleteObject(bm);
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("Starting capture_dialogs...\n");
@@ -1555,6 +1769,7 @@ int main(void) {
 
     /* 18. About ZuPather Modal (100% Clay Flexbox) */
     render_about_dialog("ui_dialog_about.png");
+    render_shortcuts_dialog("ui_dialog_keyboard_shortcuts.png");
 
     /* 19. HUD Floating Tools & Guide Panels (Vector Chevrons) */
     render_hud_tools_panels("ui_hud_tools_panels.png");

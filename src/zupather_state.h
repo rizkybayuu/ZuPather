@@ -140,6 +140,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_MENU_HELP_AUTO_SILENT        349
 #define ID_MENU_HELP_BUY_COFFEE         350
 #define ID_MENU_HELP_ABOUT              351
+#define ID_MENU_HELP_SHORTCUTS          352
 
 #ifndef WM_APP
 #define WM_APP                          0x8000

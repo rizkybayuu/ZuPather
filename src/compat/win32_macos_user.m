@@ -515,7 +515,7 @@ static int s_active_cb_selected_index = -1;
     unsigned short keyCode = event.keyCode;
     int vk = 0;
     switch (keyCode) {
-        case 51: vk = VK_BACK; break;
+        case 51: vk = VK_DELETE; break;
         case 48: vk = VK_TAB; break;
         case 36: vk = VK_RETURN; break;
         case 53: vk = VK_ESCAPE; break;

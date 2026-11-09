@@ -1091,6 +1091,7 @@ static HACCEL create_app_accelerators(void) {
         { FCONTROL | FVIRTKEY, 'N', ID_MENU_FILE_NEW },
         { FCONTROL | FVIRTKEY, 'O', ID_MENU_FILE_OPEN },
         { FCONTROL | FVIRTKEY, 'S', ID_MENU_FILE_SAVE },
+        { FCONTROL | FVIRTKEY, 'H', ID_MENU_HELP_SHORTCUTS },
         { FCONTROL | FVIRTKEY, 'B', ID_MENU_CANVAS_CHANGE_IMG },
         { FCONTROL | FALT | FVIRTKEY, 'B', ID_MENU_CANVAS_REMOVE_IMG },
         { FCONTROL | FVIRTKEY, 'M', ID_BTN_CANVAS },
@@ -1872,6 +1873,12 @@ void create_main_menu(HWND hwnd) {
 
     /* Help Menu */
     HMENU hhelp = CreatePopupMenu();
+#if defined(__APPLE__)
+    add_custom_menu_item(hhelp, MF_STRING, ID_MENU_HELP_SHORTCUTS, "&Keyboard Shortcuts...\tCmd+H");
+#else
+    add_custom_menu_item(hhelp, MF_STRING, ID_MENU_HELP_SHORTCUTS, "&Keyboard Shortcuts...\tCtrl+H");
+#endif
+    add_custom_menu_item(hhelp, MF_SEPARATOR, 0, NULL);
     add_custom_menu_item(hhelp, MF_STRING, ID_MENU_HELP_CHECK_UPDATES, "&Check for Updates...");
 
     HMENU hauto = CreatePopupMenu();
@@ -2658,6 +2665,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     create_main_menu(hwnd);
                     break;
                 }
+
+                case ID_MENU_HELP_SHORTCUTS:
+                    show_keyboard_shortcuts_dialog(hwnd);
+                    break;
 
                 case ID_MENU_HELP_CHECK_UPDATES:
                     trigger_update_check(hwnd, true);
@@ -7543,12 +7554,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     prompt_change_background_image(hwnd);
                     return 0;
                 }
-            }
-            if (ctrl_down && shift_down && !alt_down) {
-                if (wParam == 'Z' || wParam == 'z') {
-                    undo_redo_perform(hwnd);
+                if (wParam == 'H' || wParam == 'h') {
+                    show_keyboard_shortcuts_dialog(hwnd);
                     return 0;
                 }
+            }
+            if (ctrl_down && shift_down && !alt_down) {
                 if (wParam == 'M' || wParam == 'm') {
                     show_manage_levels_dialog(hwnd);
                     return 0;
@@ -7828,7 +7839,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     /* Attribute Modes lock all bezier geometry modifications */
                     return 0;
                 }
-                if (wParam == VK_DELETE || wParam == VK_BACK) {
+                if (wParam == VK_DELETE) {
                     undo_ensure_baseline();
                     if (shift_down || ctrl_down) {
                         /* Delete entire path(s) that contain selected node(s), or active path */
@@ -8348,7 +8359,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             } else if (g_mode_overlay || g_mode_element) {
                 /* Non-Curve Modes: Overlay Mode and Element Mode */
-                if (wParam == VK_DELETE || wParam == VK_BACK) {
+                if (wParam == VK_DELETE) {
                     int sel_count = get_selected_object_count();
                     if (sel_count > 0) {
                         undo_ensure_baseline();
@@ -8791,7 +8802,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
                 if ((msg.wParam == 'Z' || msg.wParam == 'z') && !(GetKeyState(VK_SHIFT) & 0x8000)) {
                     SendMessageA(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_EDIT_UNDO, 0), 0);
                     continue;
-                } else if ((msg.wParam == 'Y' || msg.wParam == 'y') || ((msg.wParam == 'Z' || msg.wParam == 'z') && (GetKeyState(VK_SHIFT) & 0x8000))) {
+                } else if (msg.wParam == 'Y' || msg.wParam == 'y') {
                     SendMessageA(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_EDIT_REDO, 0), 0);
                     continue;
                 }

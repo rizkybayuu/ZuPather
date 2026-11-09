@@ -1121,6 +1121,7 @@ bool zupather_clay_layout_about(
             DECLARE_ABOUT_ROW(4)
             DECLARE_ABOUT_ROW(5)
             DECLARE_ABOUT_ROW(6)
+            DECLARE_ABOUT_ROW(7)
 
             #undef DECLARE_ABOUT_ROW
         }
@@ -1182,6 +1183,7 @@ bool zupather_clay_layout_about(
     GET_ABOUT_ROW(4);
     GET_ABOUT_ROW(5);
     GET_ABOUT_ROW(6);
+    GET_ABOUT_ROW(7);
 
     #undef GET_ABOUT_ROW
 
@@ -1194,6 +1196,273 @@ bool zupather_clay_layout_about(
     out_layout->dialog_height = out_layout->rc_btn_close.bottom + 16;
 
     #undef GET_AB_RECT
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative Keyboard Shortcuts Modal Layout via Clay                      */
+/* ========================================================================= */
+bool zupather_clay_layout_shortcuts(
+    int width,
+    int top_offset,
+    const int card_row_counts[4],
+    const int badge_widths[4][16],
+    ZupatherClayShortcutsLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+    if (width <= 0) width = 900;
+    if (top_offset < 0) top_offset = 0;
+
+    /* Compute uniform badge width across all cards to eliminate staircase zig-zag */
+    float uniform_bw = 120.0f;
+    if (badge_widths) {
+        for (int c = 0; c < 4; ++c) {
+            int cnt = card_row_counts ? card_row_counts[c] : 0;
+            if (cnt > 16) cnt = 16;
+            for (int r = 0; r < cnt; ++r) {
+                if ((float)badge_widths[c][r] > uniform_bw) {
+                    uniform_bw = (float)badge_widths[c][r];
+                }
+            }
+        }
+    }
+
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, 1000);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("ShortcutsRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+            .padding = { 18, 18, (uint16_t)(16 + top_offset), 16 },
+            .childGap = 10
+        }
+    }) {
+        /* Header identity: Title (22px) + Subtitle (16px) */
+        CLAY(CLAY_ID("ShortcutsHeader"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(40) },
+                .childGap = 2
+            }
+        }) {
+            CLAY(CLAY_ID("ShortcutsTitle"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+            }) {}
+            CLAY(CLAY_ID("ShortcutsSubtitle"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+            }) {}
+        }
+
+        /* Body container: 2 Symmetrical Rows (Top Row & Bottom Row) */
+        CLAY(CLAY_ID("ShortcutsBody"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .childGap = 10
+            }
+        }) {
+            /* 1. Top Row: Card 0 (General & Canvas) and Card 2 (Curve Path Mode) */
+            CLAY(CLAY_ID("ShortcutsRowTop"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                    .childGap = 14
+                }
+            }) {
+                for (int pair_idx = 0; pair_idx < 2; ++pair_idx) {
+                    int c = (pair_idx == 0) ? 0 : 2;
+                    CLAY(CLAY_IDI("ShortcutsCard", c), {
+                        .layout = {
+                            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                            .padding = { 10, 10, 8, 8 },
+                            .childGap = 1
+                        }
+                    }) {
+                        CLAY(CLAY_IDI("ShortcutsCardHdr", c), {
+                            .layout = {
+                                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) },
+                                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                            }
+                        }) {
+                            CLAY(CLAY_IDI("ShortcutsCardTitle", c), {
+                                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                            }) {}
+                        }
+
+                        CLAY(CLAY_IDI("ShortcutsCardSep", c), {
+                            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(1) } }
+                        }) {}
+
+                        CLAY(CLAY_IDI("ShortcutsCardBody", c), {
+                            .layout = {
+                                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                                .childGap = 1
+                            }
+                        }) {
+                            int cnt = card_row_counts ? card_row_counts[c] : 0;
+                            if (cnt > 16) cnt = 16;
+                            for (int r = 0; r < cnt; ++r) {
+                                int key_idx = c * 16 + r;
+                                CLAY(CLAY_IDI("ShortcutsRowBg", key_idx), {
+                                    .layout = {
+                                        .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) },
+                                        .padding = { 6, 6, 1, 1 },
+                                        .childGap = 8,
+                                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                                    }
+                                }) {
+                                    CLAY(CLAY_IDI("ShortcutsRowLbl", key_idx), {
+                                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                                    }) {}
+                                    CLAY(CLAY_IDI("ShortcutsRowBadge", key_idx), {
+                                        .layout = { .sizing = { CLAY_SIZING_FIXED(uniform_bw), CLAY_SIZING_FIXED(18) } }
+                                    }) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            /* 2. Bottom Row: Card 1 (Viewport & Selection) and Card 3 (Overlays, Elements & Layout) */
+            CLAY(CLAY_ID("ShortcutsRowBottom"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                    .childGap = 14
+                }
+            }) {
+                for (int pair_idx = 0; pair_idx < 2; ++pair_idx) {
+                    int c = (pair_idx == 0) ? 1 : 3;
+                    CLAY(CLAY_IDI("ShortcutsCard", c), {
+                        .layout = {
+                            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                            .padding = { 10, 10, 8, 8 },
+                            .childGap = 1
+                        }
+                    }) {
+                        CLAY(CLAY_IDI("ShortcutsCardHdr", c), {
+                            .layout = {
+                                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) },
+                                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                            }
+                        }) {
+                            CLAY(CLAY_IDI("ShortcutsCardTitle", c), {
+                                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                            }) {}
+                        }
+
+                        CLAY(CLAY_IDI("ShortcutsCardSep", c), {
+                            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(1) } }
+                        }) {}
+
+                        CLAY(CLAY_IDI("ShortcutsCardBody", c), {
+                            .layout = {
+                                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                                .childGap = 1
+                            }
+                        }) {
+                            int cnt = card_row_counts ? card_row_counts[c] : 0;
+                            if (cnt > 16) cnt = 16;
+                            for (int r = 0; r < cnt; ++r) {
+                                int key_idx = c * 16 + r;
+                                CLAY(CLAY_IDI("ShortcutsRowBg", key_idx), {
+                                    .layout = {
+                                        .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) },
+                                        .padding = { 6, 6, 1, 1 },
+                                        .childGap = 8,
+                                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                                    }
+                                }) {
+                                    CLAY(CLAY_IDI("ShortcutsRowLbl", key_idx), {
+                                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                                    }) {}
+                                    CLAY(CLAY_IDI("ShortcutsRowBadge", key_idx), {
+                                        .layout = { .sizing = { CLAY_SIZING_FIXED(uniform_bw), CLAY_SIZING_FIXED(18) } }
+                                    }) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        /* Footer Bar */
+        CLAY(CLAY_ID("ShortcutsFooterBar"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) },
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER },
+                .childGap = 12
+            }
+        }) {
+            CLAY(CLAY_ID("ShortcutsFooterHint"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+            }) {}
+            CLAY(CLAY_ID("ShortcutsBtnClose"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(96), CLAY_SIZING_FIXED(28) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    /* Retrieve exact bounding boxes from Clay layout */
+    #define GET_SC_RECT(id) ({ \
+        Clay_ElementData d = Clay_GetElementData(id); \
+        RECT _r = {0}; \
+        if (d.found) { \
+            _r = (RECT){ (int)d.boundingBox.x, (int)d.boundingBox.y, (int)(d.boundingBox.x + d.boundingBox.width), (int)(d.boundingBox.y + d.boundingBox.height) }; \
+        } \
+        _r; \
+    })
+
+    out_layout->rc_header = GET_SC_RECT(CLAY_ID("ShortcutsHeader"));
+    out_layout->rc_title = GET_SC_RECT(CLAY_ID("ShortcutsTitle"));
+    out_layout->rc_subtitle = GET_SC_RECT(CLAY_ID("ShortcutsSubtitle"));
+
+    for (int c = 0; c < 4; ++c) {
+        out_layout->rc_card[c] = GET_SC_RECT(CLAY_IDI("ShortcutsCard", c));
+        out_layout->rc_card_hdr[c] = GET_SC_RECT(CLAY_IDI("ShortcutsCardHdr", c));
+        out_layout->rc_card_title[c] = GET_SC_RECT(CLAY_IDI("ShortcutsCardTitle", c));
+        out_layout->rc_card_sep[c] = GET_SC_RECT(CLAY_IDI("ShortcutsCardSep", c));
+        out_layout->rc_card_body[c] = GET_SC_RECT(CLAY_IDI("ShortcutsCardBody", c));
+
+        int cnt = card_row_counts ? card_row_counts[c] : 0;
+        if (cnt > 16) cnt = 16;
+        for (int r = 0; r < cnt; ++r) {
+            int key_idx = c * 16 + r;
+            out_layout->rc_row_bg[c][r] = GET_SC_RECT(CLAY_IDI("ShortcutsRowBg", key_idx));
+            out_layout->rc_row_lbl[c][r] = GET_SC_RECT(CLAY_IDI("ShortcutsRowLbl", key_idx));
+            out_layout->rc_row_badge[c][r] = GET_SC_RECT(CLAY_IDI("ShortcutsRowBadge", key_idx));
+        }
+    }
+
+    out_layout->rc_col_left = (RECT){ out_layout->rc_card[0].left, out_layout->rc_card[0].top, out_layout->rc_card[0].right, out_layout->rc_card[1].bottom };
+    out_layout->rc_col_right = (RECT){ out_layout->rc_card[2].left, out_layout->rc_card[2].top, out_layout->rc_card[2].right, out_layout->rc_card[3].bottom };
+
+    out_layout->rc_footer_bar = GET_SC_RECT(CLAY_ID("ShortcutsFooterBar"));
+    out_layout->rc_footer_hint = GET_SC_RECT(CLAY_ID("ShortcutsFooterHint"));
+    out_layout->rc_btn_close = GET_SC_RECT(CLAY_ID("ShortcutsBtnClose"));
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = out_layout->rc_footer_bar.bottom + 16;
+
+    #undef GET_SC_RECT
     return true;
 }
 

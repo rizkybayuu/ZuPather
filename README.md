@@ -44,74 +44,11 @@ In the *Zuma Deluxe* engine, rolling balls must traverse paths at a strictly uni
 
 ---
 
-## Complete Keyboard Shortcuts & Controls Reference
+## Keyboard Shortcuts & Controls Reference
 
-ZuPather features dedicated context-sensitive hotkeys and mouse actions across its primary workflows. Press **`F1`** at any time to toggle the on-screen Clay HUD guide overlay.
+ZuPather features a streamlined, context-sensitive hotkey architecture strictly adhering to the **One Function = One Shortcut** standard across both Windows and macOS (with automatic modifier adaptation: `Ctrl` on Windows, `Cmd ⌘` on macOS).
 
-### General & Viewport Controls (All Modes)
-
-| Shortcut | Action | Description |
-| :--- | :--- | :--- |
-| `Ctrl + N` | New Canvas Project | Creates a blank project with custom resolution (default: 640x480). |
-| `Ctrl + O` | Open Project / Import | Opens a saved `.zupath` project or imports external vector formats. |
-| `Ctrl + S` | Save Canvas Project | Opens the Save Canvas dialog with asset packaging & hazard safeguards. |
-| `Ctrl + Z` | Undo Action | Reverts the last operation in the transactional snapshot history. |
-| `Ctrl + Y` / `Ctrl + Shift + Z` | Redo Action | Re-applies the next action in the history ring buffer. |
-| `Ctrl + P` | Toggle Simulation | Enters or exits the real-time dynamic ball roll simulation mode. |
-| `Ctrl + ,` | Settings & Preferences | Configures GPU direct blit, HUD surface cache, theme, and safeguards. |
-| `Ctrl + M` | Zuma Deluxe Map Manager | Opens the dual-pane level synchronizer and `levels.xml` bridge. |
-| `Ctrl + L` | Layout Editor | Opens the interactive 134-element UI layout positioning editor. |
-| `F1` | Toggle Guide HUD | Shows or hides the mode-specific on-screen guide overlay. |
-| `F2` | Toggle Telemetry HUD | Shows or hides real-time coordinates, zoom level, and memory info. |
-| `F11` | Toggle Borderless Fullscreen | Switches viewport between windowed mode and borderless fullscreen. |
-| `Space + LMB Drag` | Pan Viewport | Smoothly pans the working canvas across any zoom tier. |
-| `Mouse Wheel` | Viewport Zoom | Seamlessly zooms in or out centered at cursor position (0.25x - 8.0x). |
-
-### 1. Curve Path Mode (Vector Pen Tool)
-
-| Shortcut / Input | Action | Description |
-| :--- | :--- | :--- |
-| `LMB Click` (Empty Canvas) | Place Anchor Node | Appends a new Bézier anchor node to the active curve. |
-| `LMB Drag` (Node Placement) | Extrude Tangents | Pulls out smooth continuous cubic Bézier tangent handles. |
-| `LMB Click + Drag` (Node/Handle) | Move Element | Translates the clicked anchor node or individual tangent handle. |
-| `Shift + LMB Drag` | Angle-Snap Tangent | Snaps tangent handles to exact 15-degree angular increments. |
-| `Alt + LMB Click` (Handle) | Break Tangent Symmetry | Converts smooth continuous tangents into independent sharp corner handles. |
-| `RMB Click` (on Node) | Delete Node | Removes the clicked anchor node and heals adjacent curve segment. |
-| `Insert` / `Subdivide` | Subdivide Segment | Inserts a midpoint node into the active curve segment with arc preservation. |
-| `Ctrl + R` | Reverse Path Direction | Reverses path start and skull pit endpoints for opposite roll direction. |
-| `1 .. 9, 0` | Switch Active Track | Selects curve path #1 through #10 for multi-track editing (*ZuCompleluxe*). |
-
-### 2. Curve Attribute & Clump Mode
-
-| Shortcut / Input | Action | Description |
-| :--- | :--- | :--- |
-| `LMB Drag along Curve` | Paint Attribute Span | Paints the active attribute (Tunnel, Clump, Priority) onto curve intervals. |
-| `T` | Toggle Tunnel Flag | Toggles in-tunnel bridge occlusion flag (`in_tunnel = 1`) on active span. |
-| `C` | Toggle Clump Mode | Activates variable ball spacing and speed modifier editing. |
-| `Mouse Wheel` (over Clump HUD) | Adjust Clump / Spacing | Modifies spacing from -1.00 (0.0 px freeze trap) to +1.00 (teleport jump). |
-| `P` | Cycle Depth Priority | Increments rendering depth priority tier (`1 .. 20`). |
-| `Delete` | Erase Attribute Span | Clears custom attribute spans on the selected curve interval. |
-
-### 3. Level Asset Composer & Elements Mode
-
-| Shortcut / Input | Action | Description |
-| :--- | :--- | :--- |
-| `F` | Select Frog Anchor | Activates central shooter placement mode (`gx`, `gy`). |
-| `C` | Select Coin Placer | Activates Treasure Point coin waypoint positioning mode. |
-| `LMB Click + Drag` (Frog/Coin) | Move Game Anchor | Repositions the frog shooter pad or treasure coin anchor interactively. |
-| `B` | Cycle Blend Modes | Cycles through 33 Affinity blend modes on selected overlay sprite. |
-| `RMB Click` (Overlay Sprite) | Blend Context Menu | Opens categorized 8-tier popup menu to choose exact blend mode. |
-| `[ / ]` | Adjust Sprite Layer | Adjusts z-ordering of selected sprite or cutout layer. |
-
-### 4. Live Game Simulation Preview Mode (`Ctrl + P`)
-
-| Shortcut / Input | Action | Description |
-| :--- | :--- | :--- |
-| `Space` | Pause / Resume Roll | Pauses or unpauses real-time ball physics roll simulation. |
-| `Mouse Wheel` | Adjust Roll Speed | Dynamically accelerates or decelerates simulated ball rolling speed. |
-| `R` | Reset Simulation | Rewinds rolling marble chains back to the starting curve origin. |
-| `1 .. 4` | Switch Layer View | Toggles preview layers (Full Composite, Tunnel Only, Balls Only, Wireframe). |
-| `Esc` | Exit Preview | Returns immediately to interactive vector canvas editing mode. |
+All shortcuts are documented interactively inside the application via **Help -> Keyboard Shortcuts...** (or by pressing **`Ctrl + H`** / **`Cmd + H`** on macOS).
 
 ---
 

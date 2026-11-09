@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.4.2] - 2026-11-09
 
 ### Added
+- **Interactive Keyboard Shortcuts Modal & Strict "One Function = One Shortcut" Standard (`src/dialog_modals.c`, `src/dialog_modals.h`, `src/zupather_ui.c`, `src/compat/win32_macos_user.m`)**:
+  - Implemented `show_keyboard_shortcuts_dialog()` powered by the `nicbarker/clay` UI engine, accessible via toolbar menu **Help -> Keyboard Shortcuts...** and the **`Ctrl + H`** (`Cmd + H` on macOS) shortcut (restoring **`F1`** exclusively for HUD Guide minimize/maximize).
+  - Features a dual-column themed layout (Dark and Light modes) categorizing all hotkeys across General & Viewport, Curve Path Mode, Curve Attributes, Overlays & Elements, and Simulation Preview.
+  - Enforced a strict **One Function = One Shortcut** standard with platform-adaptive modifier labels (`Ctrl` / `Alt` on Windows, `Cmd ⌘` / `Opt ⌥` on macOS):
+    - Removed competing redundant shortcuts (e.g. Redo is exclusively `Ctrl + Y`; Delete is exclusively `Delete`).
+    - Unified Mac delete keycode mapping (`case 51: vk = VK_DELETE`) for 1:1 cross-platform parity.
+    - Moved complete controls reference from `README.md` into the in-app interactive dialog for a cleaner repository presentation.
+- **Third-Party Attribution & About Dialog Expansion (`src/dialog_modals.c`, `src/ui/zupather_clay.c`, `src/ui/zupather_clay.h`, `LICENSE.md`)**:
+  - Prominently integrated Nic Barker's **Clay UI Layout Engine (`nicbarker/clay`)** attribution and license into `LICENSE.md`, `README.md`, and an 8th dedicated information row inside the **About ZuPather** dialog.
 - **Layout Engine Modernization & `nicbarker/clay` Declarative Guide HUD (`src/ui/clay.h`, `src/ui/zupather_clay.h`, `src/ui/zupather_clay.c`, `src/hud_overlay.c`)**:
   - Integrated Nic Barker's Clay (`nicbarker/clay`, zlib license) high-performance declarative layout engine into ZuPather's core build architecture.
   - Implemented 8 MB static arena allocator, GDI sub-pixel font measurement callback (`zupather_clay_measure_text` via `DT_CALCRECT`), and custom GDI rendering pipeline supporting rounded rectangles, themed borders, anti-aliased typography, and clipping scissors.

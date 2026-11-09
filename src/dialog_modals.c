@@ -14474,9 +14474,10 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             static const struct {
                 const char *label;
                 const char *val;
-            } s_info_rows[7] = {
+            } s_info_rows[8] = {
                 { "Author / Creator:",  "Rizky Bayuu (@rizkybayuu)" },
                 { "Target Game:",       "PopCap Zuma Deluxe (1.0 / 1.1.0.0)" },
+                { "UI Layout Engine:",  "Clay UI by Nic Barker (zlib License)" },
                 { "Curve & Vector:",    "Zuma .dat, SVG, AI, EPS, PSD, PDF, Affinity (.af)" },
                 { "Image Formats:",     "PNG, JPG, WebP, GIF, BMP, TIFF, ICO, PopCap .img" },
                 { "Video & Config:",    "MP4, MKV, WebM, AVI, MOV, WMV, levels.xml" },
@@ -14484,7 +14485,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 { "Copyright:",         "Copyright (c) 2026 Rizky Bayuu. All rights reserved." }
             };
 
-            for (int i = 0; i < 7; ++i) {
+            for (int i = 0; i < 8; ++i) {
                 SetTextColor(mem_dc, th->text_secondary);
                 SelectObject(mem_dc, g_font_primary_bold);
                 DrawTextA(mem_dc, s_info_rows[i].label, -1, &clay.rc_info_row_lbl[i], DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
@@ -14681,6 +14682,411 @@ void show_about_dialog(HWND parent_hwnd) {
         if (data.is_done) break;
         if (msg.message == WM_KEYDOWN) {
             if (msg.wParam == VK_ESCAPE || msg.wParam == VK_RETURN) {
+                data.is_done = true;
+                DestroyWindow(hwnd_dlg);
+                break;
+            }
+        }
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
+    }
+
+    g_active_modal_dlg = prev_modal;
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        if (parent_was_enabled) {
+            EnableWindow(parent_hwnd, TRUE);
+        }
+        SetForegroundWindow(parent_hwnd);
+        SetFocus(parent_hwnd);
+    }
+}
+
+/* ========================================================================= */
+/* Keyboard Shortcuts Modal Dialog (Powered by Clay UI Engine)               */
+/* ========================================================================= */
+
+typedef struct {
+    HWND hwnd_btn_close;
+    bool is_done;
+} ShortcutsModalData;
+
+#if defined(__APPLE__)
+    #define K_CTRL "Cmd + "
+    #define K_ALT  "Opt + "
+#else
+    #define K_CTRL "Ctrl + "
+    #define K_ALT  "Alt + "
+#endif
+
+typedef struct {
+    const char *desc;
+    const char *key;
+} ShortcutEntry;
+
+static const ShortcutEntry s_sc_card_entries[4][16] = {
+    /* Card 0: GENERAL & CANVAS (14 items) */
+    {
+        { "New Canvas Project",        K_CTRL "N" },
+        { "Open Project / Import",     K_CTRL "O" },
+        { "Save Canvas Project",       K_CTRL "S" },
+        { "Undo Last Action",          K_CTRL "Z" },
+        { "Redo Action",               K_CTRL "Y" },
+        { "Settings & Preferences",    K_CTRL "," },
+        { "Toggle Dark / Light Theme", K_CTRL "T" },
+        { "Toggle Coordinate Grid",    K_CTRL "G" },
+        { "Keyboard Shortcuts Dialog", K_CTRL "H" },
+        { "Minimize / Maximize Guide", "F1" },
+        { "Toggle HUD Tool Panels",    "F2" },
+        { "Activate Canvas Mode",      K_CTRL "M" },
+        { "Change Background Image",   K_CTRL "B" },
+        { "Remove Background Image",   K_CTRL K_ALT "B" }
+    },
+    /* Card 1: VIEWPORT & SELECTION (12 items) */
+    {
+        { "Fit Canvas to Viewport",    K_CTRL "0" },
+        { "100% Zoom (1:1 Pixels)",    K_CTRL "1" },
+        { "Reset Viewport Pan & Zoom", K_CTRL "R" },
+        { "Zoom In / Out",             "Mouse Wheel" },
+        { "Pan Canvas Viewport",       "MMB Drag" },
+        { "Select All Objects / Nodes",K_CTRL "A" },
+        { "Invert Selection",          K_CTRL "I" },
+        { "Deselect All",              K_CTRL "D" },
+        { "Cancel Drag / Selection",   "Esc" },
+        { "Toggle Live Simulation",    K_CTRL "L" },
+        { "Import Path from SVG",      K_CTRL "Shift + I" },
+        { "Export Path to SVG",        K_CTRL "Shift + E" }
+    },
+    /* Card 2: CURVE PATH MODE (PEN TOOL) (14 items) */
+    {
+        { "Activate Curve Mode",       K_CTRL "U" },
+        { "Place Anchor Node",         "LMB Click" },
+        { "Extrude Tangents",          "LMB Drag" },
+        { "Angle-Snap Tangent (15 deg)","Shift + Drag" },
+        { "Break Tangent Symmetry",    K_ALT "Click" },
+        { "Subdivide Segment",         "Insert" },
+        { "Delete Selected Node(s)",   "Delete" },
+        { "Delete Entire Curve Path",  "Shift + Delete" },
+        { "Nudge Node / Path (1 px)",  "Arrow Keys" },
+        { "Corner / Smooth Node",      "C  /  S" },
+        { "Reverse Path Direction",    "R" },
+        { "Split Path / Join Ends",    "X  /  J" },
+        { "Cycle Track / New Track",   "[ / ]  /  N" },
+        { "Submode / Prio / Clamp",    "Tab  /  +  /  -" }
+    },
+    /* Card 3: OVERLAYS, ELEMENTS & LAYOUT (12 items) */
+    {
+        { "Activate Overlay Mode",     K_CTRL "Shift + O" },
+        { "Add Cutout Overlay",        K_CTRL "Shift + C" },
+        { "Add Sprite Overlay",        K_CTRL "Shift + S" },
+        { "Add Background Alpha",      K_CTRL "Shift + B" },
+        { "Toggle Variable Expr Mode", K_CTRL "J" },
+        { "Activate Element Mode",     K_CTRL "E" },
+        { "Place Frog Shooter Pad",    K_CTRL "P" },
+        { "Place Treasure Coin",       K_CTRL "K" },
+        { "Nudge Selected Object",     "Arrow Keys" },
+        { "Delete Selected Object",    "Delete" },
+        { "Map Manager",               K_CTRL "Shift + M" },
+        { "Layout Editor",             K_CTRL "Shift + L" }
+    }
+};
+
+static const int s_sc_card_row_counts[4] = { 14, 12, 14, 12 };
+static const char *s_sc_card_titles[4] = {
+    "GENERAL & CANVAS",
+    "VIEWPORT & SELECTION",
+    "CURVE PATH MODE (PEN TOOL)",
+    "OVERLAYS, ELEMENTS & LAYOUT"
+};
+
+#undef K_CTRL
+#undef K_ALT
+
+static LRESULT CALLBACK ShortcutsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    ShortcutsModalData *data = (ShortcutsModalData*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    bool is_dark = (g_current_theme == THEME_DARK);
+    const ThemeColors *th = get_theme();
+
+    switch (msg) {
+        case WM_CREATE: {
+            CREATESTRUCTA *cs = (CREATESTRUCTA*)lParam;
+            data = (ShortcutsModalData*)cs->lpCreateParams;
+            SetWindowLongPtrA(hwnd, GWLP_USERDATA, (LONG_PTR)data);
+
+            HINSTANCE hinst = cs->hInstance;
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+
+            data->hwnd_btn_close = CreateWindowExA(
+                0, "BUTTON", "Close",
+                WS_CHILD | WS_VISIBLE | BS_OWNERDRAW,
+                rc.right - 114, rc.bottom - 42, 96, 28,
+                hwnd, (HMENU)(UINT_PTR)IDOK, hinst, NULL
+            );
+            return 0;
+        }
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+
+            HDC mem_dc = CreateCompatibleDC(hdc);
+            HBITMAP mem_bm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+            HBITMAP old_bm = (HBITMAP)SelectObject(mem_dc, mem_bm);
+
+            HBRUSH bg_br = CreateSolidBrush(th->bar_bg);
+            FillRect(mem_dc, &rc, bg_br);
+            DeleteObject(bg_br);
+
+            SetBkMode(mem_dc, TRANSPARENT);
+
+            /* 1. Dynamic Text Measurement for Badges */
+            int badge_widths[4][16] = {0};
+            HFONT f_key = g_font_mono_bold ? g_font_mono_bold : g_font_primary_bold;
+            HFONT old_f = (HFONT)SelectObject(mem_dc, f_key);
+
+            int max_bw = 120;
+            for (int c = 0; c < 4; ++c) {
+                for (int r = 0; r < s_sc_card_row_counts[c]; ++r) {
+                    const char *k = s_sc_card_entries[c][r].key;
+                    SIZE sz = {0};
+                    GetTextExtentPoint32A(mem_dc, k, (int)strlen(k), &sz);
+                    int bw = sz.cx + 20; /* 10px left & right padding inside pill */
+                    if (bw > max_bw) max_bw = bw;
+                }
+            }
+            for (int c = 0; c < 4; ++c) {
+                for (int r = 0; r < s_sc_card_row_counts[c]; ++r) {
+                    badge_widths[c][r] = max_bw;
+                }
+            }
+            SelectObject(mem_dc, old_f);
+
+            /* 2. Execute Declarative Layout via Clay */
+            ZupatherClayShortcutsLayout clay;
+            zupather_clay_layout_shortcuts(rc.right, 0, s_sc_card_row_counts, badge_widths, &clay);
+
+            /* Position Close Button to match Clay layout */
+            if (data && data->hwnd_btn_close && IsWindow(data->hwnd_btn_close)) {
+                SetWindowPos(data->hwnd_btn_close, NULL,
+                    clay.rc_btn_close.left, clay.rc_btn_close.top,
+                    clay.rc_btn_close.right - clay.rc_btn_close.left,
+                    clay.rc_btn_close.bottom - clay.rc_btn_close.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
+
+            /* 3. Header Identity */
+            SetTextColor(mem_dc, th->text_accent_blue);
+            SelectObject(mem_dc, g_font_title_bold);
+            DrawTextA(mem_dc, "Keyboard Shortcuts", -1, &clay.rc_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            SetTextColor(mem_dc, th->text_secondary);
+            SelectObject(mem_dc, g_font_primary_regular);
+            DrawTextA(mem_dc, "One function, one shortcut - unified controls across Windows & macOS", -1, &clay.rc_subtitle, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            /* Colors */
+            COLORREF card_bg_col = is_dark ? RGB(26, 32, 44) : RGB(255, 255, 255);
+            COLORREF card_border_col = is_dark ? RGB(45, 55, 75) : RGB(218, 224, 233);
+            COLORREF card_sep_col = is_dark ? RGB(38, 48, 66) : RGB(230, 235, 242);
+            COLORREF row_alt_col = is_dark ? RGB(31, 38, 52) : RGB(247, 249, 252);
+            COLORREF badge_bg_col = is_dark ? RGB(36, 44, 60) : RGB(230, 236, 245);
+            COLORREF badge_border_col = is_dark ? RGB(62, 78, 104) : RGB(195, 206, 222);
+            COLORREF badge_text_col = is_dark ? RGB(140, 195, 255) : RGB(20, 90, 190);
+
+            /* 4. Render the 4 Cards */
+            for (int c = 0; c < 4; ++c) {
+                /* Card Background */
+                HBRUSH c_br = CreateSolidBrush(card_bg_col);
+                HPEN c_pen = CreatePen(PS_SOLID, 1, card_border_col);
+                HBRUSH old_c_br = (HBRUSH)SelectObject(mem_dc, c_br);
+                HPEN old_c_pen = (HPEN)SelectObject(mem_dc, c_pen);
+                RoundRect(mem_dc, clay.rc_card[c].left, clay.rc_card[c].top, clay.rc_card[c].right, clay.rc_card[c].bottom, 8, 8);
+                SelectObject(mem_dc, old_c_pen);
+                SelectObject(mem_dc, old_c_br);
+                DeleteObject(c_pen);
+                DeleteObject(c_br);
+
+                /* Card Title */
+                SetTextColor(mem_dc, th->text_accent_blue);
+                SelectObject(mem_dc, g_font_primary_bold);
+                RECT rc_thdr = clay.rc_card_title[c];
+                DrawTextA(mem_dc, s_sc_card_titles[c], -1, &rc_thdr, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+                /* Card Separator Line */
+                HPEN sep_pen = CreatePen(PS_SOLID, 1, card_sep_col);
+                HPEN old_s_pen = (HPEN)SelectObject(mem_dc, sep_pen);
+                MoveToEx(mem_dc, clay.rc_card_sep[c].left, clay.rc_card_sep[c].top, NULL);
+                LineTo(mem_dc, clay.rc_card_sep[c].right, clay.rc_card_sep[c].top);
+                SelectObject(mem_dc, old_s_pen);
+                DeleteObject(sep_pen);
+
+                /* Card Rows */
+                for (int r = 0; r < s_sc_card_row_counts[c]; ++r) {
+                    /* Alternating Row Stripe */
+                    if (r % 2 == 1) {
+                        HBRUSH alt_br = CreateSolidBrush(row_alt_col);
+                        FillRect(mem_dc, &clay.rc_row_bg[c][r], alt_br);
+                        DeleteObject(alt_br);
+                    }
+
+                    /* Action Description (Left) */
+                    SetTextColor(mem_dc, th->text_primary);
+                    SelectObject(mem_dc, g_font_primary_regular);
+                    DrawTextA(mem_dc, s_sc_card_entries[c][r].desc, -1, &clay.rc_row_lbl[c][r], DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+                    /* Keycap Badge Pill (Right) */
+                    RECT rc_badge = clay.rc_row_badge[c][r];
+                    HBRUSH b_br = CreateSolidBrush(badge_bg_col);
+                    HPEN b_pen = CreatePen(PS_SOLID, 1, badge_border_col);
+                    HBRUSH old_b_br = (HBRUSH)SelectObject(mem_dc, b_br);
+                    HPEN old_b_pen = (HPEN)SelectObject(mem_dc, b_pen);
+                    RoundRect(mem_dc, rc_badge.left, rc_badge.top, rc_badge.right, rc_badge.bottom, 6, 6);
+                    SelectObject(mem_dc, old_b_pen);
+                    SelectObject(mem_dc, old_b_br);
+                    DeleteObject(b_pen);
+                    DeleteObject(b_br);
+
+                    SetTextColor(mem_dc, badge_text_col);
+                    SelectObject(mem_dc, f_key);
+                    DrawTextA(mem_dc, s_sc_card_entries[c][r].key, -1, &rc_badge, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+                }
+            }
+
+            /* 5. Footer Hint */
+            SetTextColor(mem_dc, th->text_secondary);
+            SelectObject(mem_dc, g_font_primary_regular);
+            DrawTextA(mem_dc, "Press Ctrl+H (Cmd+H) or Esc to close this dialog", -1, &clay.rc_footer_hint, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bm);
+            DeleteObject(mem_bm);
+            DeleteDC(mem_dc);
+
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+
+        case WM_DRAWITEM: {
+            LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
+            if (dis->CtlType == ODT_BUTTON) {
+                bool is_pressed = (dis->itemState & ODS_SELECTED) != 0;
+                HBRUSH bg_brush = CreateSolidBrush(is_pressed ? th->btn_bg_pressed : th->btn_bg);
+                FillRect(dis->hDC, &dis->rcItem, bg_brush);
+                DeleteObject(bg_brush);
+
+                HPEN pen = CreatePen(PS_SOLID, 1, th->btn_border);
+                HPEN old_pen = (HPEN)SelectObject(dis->hDC, pen);
+                SelectObject(dis->hDC, GetStockObject(NULL_BRUSH));
+                RoundRect(dis->hDC, dis->rcItem.left, dis->rcItem.top, dis->rcItem.right, dis->rcItem.bottom, 4, 4);
+                SelectObject(dis->hDC, old_pen);
+                DeleteObject(pen);
+
+                char text[64] = {0};
+                GetWindowTextA(dis->hwndItem, text, sizeof(text));
+                SetBkMode(dis->hDC, TRANSPARENT);
+                SetTextColor(dis->hDC, th->btn_text);
+                SelectObject(dis->hDC, g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+
+                RECT rc_t = dis->rcItem;
+                if (is_pressed) { rc_t.left += 1; rc_t.top += 1; }
+                DrawTextA(dis->hDC, text, -1, &rc_t, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+                return TRUE;
+            }
+            break;
+        }
+
+        case WM_COMMAND: {
+            int cmd = LOWORD(wParam);
+            if (cmd == IDOK || cmd == IDCANCEL) {
+                if (data) data->is_done = true;
+                DestroyWindow(hwnd);
+                return 0;
+            }
+            break;
+        }
+
+        case WM_CLOSE: {
+            if (data) data->is_done = true;
+            DestroyWindow(hwnd);
+            return 0;
+        }
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
+void show_keyboard_shortcuts_dialog(HWND parent_hwnd) {
+    HINSTANCE hinst = GetModuleHandle(NULL);
+    static bool s_shortcuts_class_registered = false;
+    if (!s_shortcuts_class_registered) {
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof(wc));
+        wc.style         = CS_DBLCLKS;
+        wc.lpfnWndProc   = ShortcutsModalWndProc;
+        wc.hInstance     = hinst;
+        wc.lpszClassName = "ZuPatherShortcutsModal";
+        wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
+        RegisterClassA(&wc);
+        s_shortcuts_class_registered = true;
+    }
+
+    int dlg_w = 900;
+    int dlg_h = 752;
+
+    RECT rc_dlg = { 0, 0, dlg_w, dlg_h };
+    AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
+    int final_w = rc_dlg.right - rc_dlg.left;
+    int final_h = rc_dlg.bottom - rc_dlg.top;
+
+    RECT rc_parent = {0};
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        GetWindowRect(parent_hwnd, &rc_parent);
+    } else {
+        GetWindowRect(GetDesktopWindow(), &rc_parent);
+    }
+
+    int cx = rc_parent.left + ((rc_parent.right - rc_parent.left) - final_w) / 2;
+    int cy = rc_parent.top + ((rc_parent.bottom - rc_parent.top) - final_h) / 2;
+
+    ShortcutsModalData data;
+    memset(&data, 0, sizeof(data));
+    data.is_done = false;
+
+    HWND prev_modal = g_active_modal_dlg;
+    BOOL parent_was_enabled = TRUE;
+    if (parent_hwnd && IsWindow(parent_hwnd)) {
+        parent_was_enabled = IsWindowEnabled(parent_hwnd);
+        if (parent_was_enabled) {
+            EnableWindow(parent_hwnd, FALSE);
+        }
+    }
+
+    HWND hwnd_dlg = CreateWindowExA(
+        WS_EX_DLGMODALFRAME,
+        "ZuPatherShortcutsModal",
+        "Keyboard Shortcuts - ZuPather",
+        WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+        cx, cy, final_w, final_h,
+        parent_hwnd, NULL, hinst, &data
+    );
+
+    if (!hwnd_dlg) {
+        if (parent_hwnd && IsWindow(parent_hwnd) && parent_was_enabled) {
+            EnableWindow(parent_hwnd, TRUE);
+        }
+        return;
+    }
+
+    update_window_theme_attributes(hwnd_dlg, g_current_theme == THEME_DARK);
+    g_active_modal_dlg = hwnd_dlg;
+    SetFocus(hwnd_dlg);
+
+    MSG msg;
+    while (!data.is_done && IsWindow(hwnd_dlg) && GetMessageA(&msg, NULL, 0, 0)) {
+        if (data.is_done) break;
+        if (msg.message == WM_KEYDOWN) {
+            bool ctrl_down = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            if (msg.wParam == VK_ESCAPE || msg.wParam == VK_RETURN || (ctrl_down && (msg.wParam == 'H' || msg.wParam == 'h'))) {
                 data.is_done = true;
                 DestroyWindow(hwnd_dlg);
                 break;

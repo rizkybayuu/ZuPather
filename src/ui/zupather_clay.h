@@ -175,8 +175,8 @@ typedef struct {
     RECT rc_version;
     RECT rc_desc;
     RECT rc_card_info;
-    RECT rc_info_row_lbl[7];
-    RECT rc_info_row_val[7];
+    RECT rc_info_row_lbl[8];
+    RECT rc_info_row_val[8];
     RECT rc_btn_check_updates;
     RECT rc_btn_buy_coffee;
     RECT rc_btn_github;
@@ -189,6 +189,36 @@ bool zupather_clay_layout_about(
     int width,
     int top_offset,
     ZupatherClayAboutLayout *out_layout
+);
+
+/* Declarative Keyboard Shortcuts Modal Layout via Clay */
+typedef struct {
+    RECT rc_header;
+    RECT rc_title;
+    RECT rc_subtitle;
+    RECT rc_col_left;
+    RECT rc_col_right;
+    RECT rc_card[4];
+    RECT rc_card_hdr[4];
+    RECT rc_card_title[4];
+    RECT rc_card_sep[4];
+    RECT rc_card_body[4];
+    RECT rc_row_bg[4][16];
+    RECT rc_row_lbl[4][16];
+    RECT rc_row_badge[4][16];
+    RECT rc_footer_bar;
+    RECT rc_footer_hint;
+    RECT rc_btn_close;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayShortcutsLayout;
+
+bool zupather_clay_layout_shortcuts(
+    int width,
+    int top_offset,
+    const int card_row_counts[4],
+    const int badge_widths[4][16],
+    ZupatherClayShortcutsLayout *out_layout
 );
 
 /* Declarative Guide HUD Layout via Clay */
