@@ -5,13 +5,28 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.2] - 2026-11-08
+## [0.4.2] - 2026-11-09
 
 ### Added
-- **Layout Engine Modernization & `nicbarker/clay` Integration (`src/ui/clay.h`, `src/ui/zupather_clay.h`, `src/ui/zupather_clay.c`)**:
+- **Layout Engine Modernization & `nicbarker/clay` Declarative Guide HUD (`src/ui/clay.h`, `src/ui/zupather_clay.h`, `src/ui/zupather_clay.c`, `src/hud_overlay.c`)**:
   - Integrated Nic Barker's Clay (`nicbarker/clay`, zlib license) high-performance declarative layout engine into ZuPather's core build architecture.
-  - Implemented 4MB static arena allocator, GDI sub-pixel font measurement callback (`DT_CALCRECT`), and custom GDI rendering pipeline supporting rounded rectangles, themed borders, anti-aliased typography, and clipping scissors.
-  - Registered Clay source files in `build_windows.bat`, `cmake/sources.cmake`, and `build_macos.command`.
+  - Implemented 8 MB static arena allocator, GDI sub-pixel font measurement callback (`zupather_clay_measure_text` via `DT_CALCRECT`), and custom GDI rendering pipeline supporting rounded rectangles, themed borders, anti-aliased typography, and clipping scissors.
+  - Implemented `zupather_clay_layout_guide()` in `src/ui/zupather_clay.c` returning exact declarative bounding boxes (`ZupatherClayGuideLayout`) for root panel, header bar, title, shortcut hints, chevron toggles, separator lines, and dynamic content bounds across all HUD panels.
+  - Registered Clay source files in `build_windows.bat`, `CMakeLists.txt`, `cmake/sources.cmake`, and `build_macos.command`.
+- **Standardized 0.75x HUD Width (330 px) Across All Guide Panels (`src/hud_overlay.h`, `src/hud_overlay.c`, `tools/capture_dialogs.c`)**:
+  - Reduced standard expanded guide HUD width by 0.75x ($440 \times 0.75 = \mathbf{330\text{ px}}$) defined globally as `#define GUIDE_HUD_EXPANDED_WIDTH 330` (with collapsed width remaining 135 px).
+  - Synchronized all 5 Top-Left Guide HUDs (`get_top_left_hud_rect`, `get_top_left_canvas_guide_hud_rect`, `get_top_left_element_guide_hud_rect`, `get_top_left_overlay_guide_hud_rect`, `get_top_left_preview_guide_hud_rect`) to use unified 330 px geometry and Clay layout calculation.
+- **Complete Restoration of Rich Workflow & Mode Guides (`src/hud_overlay.c`)**:
+  - Restored 100% of original step-by-step instructions without truncation or abbreviation:
+    - *ZuPather Workflow Guide* (`g_preview_guide_lines[]`, 34 lines): Comprehensive 6-step project lifecycle from Project Setup (1), Canvas Mode (2), Curve Mode (3), Element Mode (4), Overlay Mode (5), to Preview Mode & Level Simulation (6).
+    - *Canvas Mode Guide* (`g_canvas_guide_lines[]`, 28 lines): Canvas Transformations & 8-direction handles, Center Move Anchor, Modifiers, Background Fit Modes, 9-point Alignment, Numeric Presets, and Affect Transform Options.
+    - *Element Mode Guide* (`g_element_guide_lines[]`, 14 lines): Element placement tools (+ Coin, Edit Frog, LMB carry, RMB delete) and Selection/Multi-Select shortcuts.
+    - *Overlay Mode Guide* (`g_overlay_guide_lines[]`, 18 lines): Sub-tools (+ BgAlpha, + Sprite, + Cutout), Priority tuning, Selection/Multi-Select shortcuts, and Variable adjustment (Ctrl+J).
+    - *Curve Mode Submode Guides* (`s_draw_guide`, `s_prio_guide`, `s_tunnel_guide`, `s_clamp_guide`): Active curve submode shortcuts formatted in a clean 2-column key/description table with prominent gold highlights and custom vertical accent bars.
+- **Dynamic Word-Wrapping & Elimination of Bottom Dead Space (`src/hud_overlay.c`)**:
+  - Implemented `calculate_text_guide_content_height()` and `render_text_guide_lines()` with synchronized text measurement and render boundaries (`text_w = panel_w - 24 = 306 px`), eliminating the measurement mismatch that previously generated massive bottom dead space.
+  - Formatted paragraph separation lines (`""`) to take compact 8 px height instead of oversized 21 px row heights.
+  - Eliminated static height caching (`s_cached_*_guide_h`) to guarantee pixel-perfect dynamic recalculation on font and viewport changes with an exact 8 px bottom margin.
 - **Symmetrical V3 Proportional Dialog Architecture (`src/dialog_modals.c`, `src/dialog_modals.h`)**:
   - Redesigned themed notice and choice modal dialogs with strict symmetrical 20px padding (left, right, bottom margins).
   - Standardized vertical rhythm: 8px header-to-body, 14px body-to-checkboxes, 4px tightly coupled inter-checkbox spacing, 16px checkbox-to-button, and 28px standard action button height.
