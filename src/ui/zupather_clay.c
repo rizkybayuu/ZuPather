@@ -589,8 +589,8 @@ bool zupather_clay_layout_settings(
                     .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
                 }
             }) {
-                CLAY(CLAY_ID("SettingsLblUndoLimit"), { .layout = { .sizing = { CLAY_SIZING_FIXED(154), CLAY_SIZING_FIXED(24) } } }) {}
-                CLAY(CLAY_ID("SettingsEditUndoLimit"), { .layout = { .sizing = { CLAY_SIZING_FIXED(64), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsLblUndoLimit"), { .layout = { .sizing = { CLAY_SIZING_FIXED(136), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsEditUndoLimit"), { .layout = { .sizing = { CLAY_SIZING_FIXED(56), CLAY_SIZING_FIXED(24) } } }) {}
                 CLAY(CLAY_ID("SettingsUnitUndoLimit"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
             }
             CLAY(CLAY_ID("SettingsDescUndoLimit"), {

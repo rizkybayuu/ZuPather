@@ -2885,7 +2885,7 @@ void set_canvas_size(HWND hwnd, int new_w, int new_h) {
     if (hmenu) {
         CheckMenuItem(hmenu, ID_MENU_CANVAS_640_480,  (g_canvas_w == 640 && g_canvas_h == 480)   ? MF_CHECKED : MF_UNCHECKED);
         CheckMenuItem(hmenu, ID_MENU_CANVAS_800_600,  (g_canvas_w == 800 && g_canvas_h == 600)   ? MF_CHECKED : MF_UNCHECKED);
-        CheckMenuItem(hmenu, ID_MENU_CANVAS_1024_768, (g_canvas_w == 1024 && g_canvas_h == 768)  ? MF_CHECKED : MF_UNCHECKED);
+        CheckMenuItem(hmenu, ID_MENU_CANVAS_1200_675, (g_canvas_w == 1200 && g_canvas_h == 675) ? MF_CHECKED : MF_UNCHECKED);
         CheckMenuItem(hmenu, ID_MENU_CANVAS_1280_720, (g_canvas_w == 1280 && g_canvas_h == 720)  ? MF_CHECKED : MF_UNCHECKED);
     }
 

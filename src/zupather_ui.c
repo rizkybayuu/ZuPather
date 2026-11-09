@@ -1833,9 +1833,9 @@ void create_main_menu(HWND hwnd) {
     add_custom_menu_item(hcanvas, MF_STRING | (g_canvas_w == 640 && g_canvas_h == 480 ? MF_CHECKED : MF_UNCHECKED),
                 ID_MENU_CANVAS_640_480, "   &640 x 480 (Classic Zuma)");
     add_custom_menu_item(hcanvas, MF_STRING | (g_canvas_w == 800 && g_canvas_h == 600 ? MF_CHECKED : MF_UNCHECKED),
-                ID_MENU_CANVAS_800_600, "   &800 x 600 (Zuma Compleluxe)");
-    add_custom_menu_item(hcanvas, MF_STRING | (g_canvas_w == 1024 && g_canvas_h == 768 ? MF_CHECKED : MF_UNCHECKED),
-                ID_MENU_CANVAS_1024_768, "   &1024 x 768 (XGA)");
+                ID_MENU_CANVAS_800_600, "   &800 x 600 (SVGA)");
+    add_custom_menu_item(hcanvas, MF_STRING | (g_canvas_w == 1200 && g_canvas_h == 675 ? MF_CHECKED : MF_UNCHECKED),
+                ID_MENU_CANVAS_1200_675, "   &1200 x 675 (Zuma Compleluxe)");
     add_custom_menu_item(hcanvas, MF_STRING | (g_canvas_w == 1280 && g_canvas_h == 720 ? MF_CHECKED : MF_UNCHECKED),
                 ID_MENU_CANVAS_1280_720, "   &1280 x 720 (HD 720p)");
 
@@ -2752,10 +2752,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     undo_snapshot_capture("Resize Canvas 800x600");
                     SetFocus(hwnd);
                     break;
-                case ID_BTN_CV_PRESET_1024:
+                case ID_BTN_CV_PRESET_1200:
                     undo_ensure_baseline();
-                    resize_canvas_with_transform(hwnd, 1024, 768);
-                    undo_snapshot_capture("Resize Canvas 1024x768");
+                    resize_canvas_with_transform(hwnd, 1200, 675);
+                    undo_snapshot_capture("Resize Canvas 1200x675");
                     SetFocus(hwnd);
                     break;
                 case ID_BTN_CV_PRESET_1280:
@@ -2946,10 +2946,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     SetFocus(hwnd);
                     break;
 
-                case ID_MENU_CANVAS_1024_768:
+                case ID_MENU_CANVAS_1200_675:
                     undo_ensure_baseline();
-                    resize_canvas_with_transform(hwnd, 1024, 768);
-                    undo_snapshot_capture("Resize Canvas 1024x768");
+                    resize_canvas_with_transform(hwnd, 1200, 675);
+                    undo_snapshot_capture("Resize Canvas 1200x675");
                     SetFocus(hwnd);
                     break;
 
@@ -5720,7 +5720,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                 } else if (content_y >= 102 && content_y <= 124) {
                                     if (rel_x >= 8 && rel_x <= 114) {
                                         hit_btn = true;
-                                        SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(ID_BTN_CV_PRESET_1024, BN_CLICKED), 0);
+                                        SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(ID_BTN_CV_PRESET_1200, BN_CLICKED), 0);
                                         return 0;
                                     } else if (rel_x >= 120 && rel_x <= 228) {
                                         hit_btn = true;

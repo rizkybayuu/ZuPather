@@ -164,7 +164,8 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_MENU_CANVAS_REMOVE_IMG 314
 #define ID_MENU_CANVAS_640_480    315
 #define ID_MENU_CANVAS_800_600    316
-#define ID_MENU_CANVAS_1024_768   317
+#define ID_MENU_CANVAS_1200_675   317
+#define ID_MENU_CANVAS_1024_768   ID_MENU_CANVAS_1200_675
 #define ID_MENU_CANVAS_1280_720   318
 #define ID_MENU_CANVAS_CUSTOM     319
 #define ID_MENU_CANVAS_SET_FROG   320
@@ -207,7 +208,8 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_BTN_CV_APPLY           417
 #define ID_BTN_CV_PRESET_640      418
 #define ID_BTN_CV_PRESET_800      419
-#define ID_BTN_CV_PRESET_1024     420
+#define ID_BTN_CV_PRESET_1200     420
+#define ID_BTN_CV_PRESET_1024     ID_BTN_CV_PRESET_1200
 #define ID_BTN_CV_PRESET_1280     421
 #define ID_BTN_CV_FIT_ORIG        422
 #define ID_BTN_CV_FIT_FIT         423

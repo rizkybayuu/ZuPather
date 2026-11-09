@@ -1,4 +1,4 @@
-#include "dialog_modals.h"
+﻿#include "dialog_modals.h"
 #if defined(_WIN32) && !defined(__APPLE__)
 #include <wininet.h>
 #include <shellapi.h>
@@ -12377,7 +12377,10 @@ static LRESULT CALLBACK SettingsUndoEditSubclassProc(HWND hwnd, UINT msg, WPARAM
         case WM_SETFOCUS:
         case WM_KILLFOCUS: {
             LRESULT res = CallWindowProcA(orig_proc, hwnd, msg, wParam, lParam);
-            RedrawWindow(hwnd, NULL, NULL, RDW_FRAME | RDW_INVALIDATE | RDW_UPDATENOW);
+            HWND parent = GetParent(hwnd);
+            if (parent) {
+                InvalidateRect(parent, NULL, FALSE);
+            }
             return res;
         }
         case WM_NCCALCSIZE: {
@@ -12602,41 +12605,24 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             MAKE_CHK(ID_SETTINGS_CHK_SMOOTH_SCROLL, "Smooth Mouse Wheel & Precision Event Coalescing",
                      clay.rc_chk_smooth_scroll, &data->chk_smooth_scroll);
 
-            /* Section 2: Action History Stepper & Edit (Clay Layout) */
-            int dec_w = clay.rc_btn_undo_dec.right - clay.rc_btn_undo_dec.left;
-            int dec_h = 22;
-            int dec_y = clay.rc_btn_undo_dec.top + (clay.rc_btn_undo_dec.bottom - clay.rc_btn_undo_dec.top - dec_h) / 2;
-            data->hwnd_btn_undo_dec = CreateWindowA(
-                "BUTTON", "-",
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                clay.rc_btn_undo_dec.left, dec_y,
-                dec_w, dec_h,
-                hwnd, (HMENU)ID_SETTINGS_BTN_UNDO_DEC, hinst, NULL
-            );
-
-            int edit_w = clay.rc_edit_undo_limit.right - clay.rc_edit_undo_limit.left;
-            int edit_h = 22;
-            int edit_y = clay.rc_edit_undo_limit.top + (clay.rc_edit_undo_limit.bottom - clay.rc_edit_undo_limit.top - edit_h) / 2;
+            /* Section 2: Action History Edit Box (Clay Layout) */
+            data->hwnd_btn_undo_dec = NULL;
+            data->hwnd_btn_undo_inc = NULL;
+            int box_w = clay.rc_edit_undo_limit.right - clay.rc_edit_undo_limit.left;
+            int box_h = clay.rc_edit_undo_limit.bottom - clay.rc_edit_undo_limit.top;
+            int edit_w = box_w - 6;
+            int edit_h = 16;
+            int edit_x = clay.rc_edit_undo_limit.left + 3;
+            int edit_y = clay.rc_edit_undo_limit.top + (box_h - edit_h) / 2;
             data->hwnd_edit_undo_limit = CreateWindowExA(
                 0, "EDIT", "64",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_CENTER,
-                clay.rc_edit_undo_limit.left, edit_y,
+                edit_x, edit_y,
                 edit_w, edit_h,
                 hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
             );
-
-            int inc_w = clay.rc_btn_undo_inc.right - clay.rc_btn_undo_inc.left;
-            int inc_h = 22;
-            int inc_y = clay.rc_btn_undo_inc.top + (clay.rc_btn_undo_inc.bottom - clay.rc_btn_undo_inc.top - inc_h) / 2;
-            data->hwnd_btn_undo_inc = CreateWindowA(
-                "BUTTON", "+",
-                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW,
-                clay.rc_btn_undo_inc.left, inc_y,
-                inc_w, inc_h,
-                hwnd, (HMENU)ID_SETTINGS_BTN_UNDO_INC, hinst, NULL
-            );
-            SendMessage(data->hwnd_edit_undo_limit, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
-            SendMessage(data->hwnd_edit_undo_limit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(4, 4));
+            SendMessage(data->hwnd_edit_undo_limit, WM_SETFONT, (WPARAM)(g_font_primary_bold ? g_font_primary_bold : g_font_primary_regular), TRUE);
+            SendMessage(data->hwnd_edit_undo_limit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(2, 2));
             s_orig_settings_edit_proc = (WNDPROC)SetWindowLongPtrA(data->hwnd_edit_undo_limit, GWLP_WNDPROC, (LONG_PTR)SettingsUndoEditSubclassProc);
             apply_control_dark_mode(data->hwnd_edit_undo_limit, is_dark);
             char cur_limit_str[32];
@@ -12764,7 +12750,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_CTLCOLOREDIT: {
             HDC hdc = (HDC)wParam;
-            COLORREF bg = is_dark ? RGB(24, 28, 36) : RGB(255, 255, 255);
+            COLORREF bg = is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255);
             COLORREF fg = is_dark ? RGB(240, 243, 246) : RGB(20, 24, 32);
             SetBkColor(hdc, bg);
             SetTextColor(hdc, fg);
@@ -12833,7 +12819,21 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             SelectObject(mem_dc, g_font_primary_regular);
             DrawTextA(mem_dc, "Snapshot History Limit:", -1, &clay.rc_lbl_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-
+            /* Themed container box for Snapshot History Limit Edit Control */
+            RECT rc_edit_box = clay.rc_edit_undo_limit;
+            bool is_edit_focus = (GetFocus() == data->hwnd_edit_undo_limit);
+            COLORREF box_bg = is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255);
+            COLORREF box_border = is_edit_focus ? (is_dark ? RGB(56, 189, 248) : RGB(37, 99, 235))
+                                                : (is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194));
+            HBRUSH br_edit_box = CreateSolidBrush(box_bg);
+            HPEN pen_edit_box = CreatePen(PS_SOLID, 1, box_border);
+            HBRUSH old_br_box = (HBRUSH)SelectObject(mem_dc, br_edit_box);
+            HPEN old_pen_box = (HPEN)SelectObject(mem_dc, pen_edit_box);
+            RoundRect(mem_dc, rc_edit_box.left, rc_edit_box.top, rc_edit_box.right, rc_edit_box.bottom, 4, 4);
+            SelectObject(mem_dc, old_pen_box);
+            SelectObject(mem_dc, old_br_box);
+            DeleteObject(pen_edit_box);
+            DeleteObject(br_edit_box);
 
             SetTextColor(mem_dc, th->text_secondary);
             DrawTextA(mem_dc, "actions", -1, &clay.rc_unit_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);

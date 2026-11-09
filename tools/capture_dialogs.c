@@ -616,11 +616,11 @@ static void draw_settings_combobox(HDC hdc, RECT rc, const char *text) {
 }
 
 static void draw_settings_sunken_edit(HDC hdc, RECT rc, const char *text) {
-    HBRUSH br = CreateSolidBrush(RGB(24, 28, 36));
+    HBRUSH br = CreateSolidBrush(RGB(32, 36, 44));
     HPEN pen = CreatePen(PS_SOLID, 1, RGB(70, 78, 92));
     HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
     HPEN old_pen = (HPEN)SelectObject(hdc, pen);
-    Rectangle(hdc, rc.left, rc.top, rc.right, rc.bottom);
+    RoundRect(hdc, rc.left, rc.top, rc.right, rc.bottom, 4, 4);
     SelectObject(hdc, old_br);
     SelectObject(hdc, old_pen);
     DeleteObject(br);
@@ -628,7 +628,7 @@ static void draw_settings_sunken_edit(HDC hdc, RECT rc, const char *text) {
 
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, RGB(240, 243, 246));
-    HFONT old_f = (HFONT)SelectObject(hdc, s_font_mono_bold);
+    HFONT old_f = (HFONT)SelectObject(hdc, s_font_primary_bold);
     DrawTextA(hdc, text, -1, &rc, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
     SelectObject(hdc, old_f);
 }

@@ -268,7 +268,7 @@ static const char *g_canvas_guide_lines[] = {
     "    - Select Top-Left, Center, Bottom-Right, etc. to position background.",
     "Numeric Input & Presets:",
     "  * Enter exact W & H values in Canvas Tools HUD and click Set.",
-    "  * Quick 1-click presets: 640x480, 800x600, 1024x768, 1280x720.",
+    "  * Quick 1-click presets: 640x480, 800x600, 1200x675, 1280x720.",
     "Affect Transform Options (Synchronized Scaling):",
     "  * Include Element: Frog & Coins scale proportionally with canvas.",
     "  * Include Curve: Path anchor nodes, handles & attributes scale.",
@@ -285,7 +285,7 @@ static const char *g_preview_guide_lines[] = {
     " - Set display title (dispname) and unique level ID in the Canvas Info HUD.",
     "",
     "2. Canvas Mode (Ctrl+M)",
-    " - Configure canvas resolution (640x480 Classic, 800x600 Zuma Compleluxe, custom).",
+    " - Configure canvas resolution (640x480 Classic, 1200x675 Zuma Compleluxe, custom).",
     " - Position and scale artwork: Original, Fit, Fill, Stretch, or 9-point Anchor.",
     " - Drag corner and edge transformation handles for interactive canvas resizing.",
     "",
@@ -2737,15 +2737,15 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
         /* Row 2: Presets (4 Pills) */
         RECT rc_pr_640  = { 8, 76 + sy, 114, 98 + sy };
         RECT rc_pr_800  = { 120, 76 + sy, 228, 98 + sy };
-        RECT rc_pr_1024 = { 8, 102 + sy, 114, 124 + sy };
+        RECT rc_pr_1200 = { 8, 102 + sy, 114, 124 + sy };
         RECT rc_pr_1280 = { 120, 102 + sy, 228, 124 + sy };
 
-        RECT preset_rcs[4] = { rc_pr_640, rc_pr_800, rc_pr_1024, rc_pr_1280 };
-        const char *preset_labels[4] = { "640 x 480", "800 x 600", "1024 x 768", "1280 x 720" };
+        RECT preset_rcs[4] = { rc_pr_640, rc_pr_800, rc_pr_1200, rc_pr_1280 };
+        const char *preset_labels[4] = { "640 x 480", "800 x 600", "1200 x 675", "1280 x 720" };
         bool preset_active[4] = {
             (g_canvas_w == 640 && g_canvas_h == 480),
             (g_canvas_w == 800 && g_canvas_h == 600),
-            (g_canvas_w == 1024 && g_canvas_h == 768),
+            (g_canvas_w == 1200 && g_canvas_h == 675),
             (g_canvas_w == 1280 && g_canvas_h == 720)
         };
 
