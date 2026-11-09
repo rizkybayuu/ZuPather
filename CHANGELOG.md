@@ -8,33 +8,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.5] - 2026-11-09
 
 ### Added
-- **Interactive Keyboard Shortcuts Modal & Strict "One Function = One Shortcut" Standard (`src/dialog_modals.c`, `src/dialog_modals.h`, `src/zupather_ui.c`, `src/compat/win32_macos_user.m`)**:
-  - Implemented `show_keyboard_shortcuts_dialog()` powered by the `nicbarker/clay` UI engine, accessible via toolbar menu **Help -> Keyboard Shortcuts...** and the **`Ctrl + H`** (`Cmd + H` on macOS) shortcut (restoring **`F1`** exclusively for HUD Guide minimize/maximize).
-  - Features a dual-column themed layout (Dark and Light modes) categorizing all hotkeys across General & Viewport, Curve Path Mode, Curve Attributes, Overlays & Elements, and Simulation Preview.
-  - Enforced a strict **One Function = One Shortcut** standard with platform-adaptive modifier labels (`Ctrl` / `Alt` on Windows, `Cmd ⌘` / `Opt ⌥` on macOS):
+- **Interactive Keyboard Shortcuts Modal & Strict "One Function = One Shortcut" Standard (`src/dialog_modals.c`, `src/dialog_modals.h`, `src/zupather_ui.c`, `src/ui/zupather_clay.c`, `src/ui/zupather_clay.h`, `src/compat/win32_macos_user.m`)**:
+  - Implemented `show_keyboard_shortcuts_dialog()` powered by the `nicbarker/clay` UI engine, accessible via toolbar menu **Help -> Keyboard Shortcuts...** and the **`Ctrl + H`** (`Cmd + H` on macOS) shortcut, restoring **`F1`** exclusively for HUD Guide minimize/maximize.
+  - Symmetrical 2x2 grid layout across 4 balanced categories: *General & Project*, *Viewport & Simulation*, *Curve Path Mode (Pen Tool)*, and *Overlays, Elements & Layout*.
+  - Uniform key badge width (120 px) and dynamic window height calculation (`AdjustWindowRectEx`), eliminating text clipping and bottom dead space.
+  - Enforced a strict **One Function = One Shortcut** standard with platform-adaptive modifier labels (`Ctrl` / `Alt` on Windows, `Cmd` / `Opt` on macOS):
     - Removed competing redundant shortcuts (e.g. Redo is exclusively `Ctrl + Y`; Delete is exclusively `Delete`).
     - Unified Mac delete keycode mapping (`case 51: vk = VK_DELETE`) for 1:1 cross-platform parity.
     - Moved complete controls reference from `README.md` into the in-app interactive dialog for a cleaner repository presentation.
 - **Third-Party Attribution & About Dialog Expansion (`src/dialog_modals.c`, `src/ui/zupather_clay.c`, `src/ui/zupather_clay.h`, `LICENSE.md`)**:
-  - Prominently integrated Nic Barker's **Clay UI Layout Engine (`nicbarker/clay`)** attribution and license into `LICENSE.md`, `README.md`, and an 8th dedicated information row inside the **About ZuPather** dialog.
-- **Layout Engine Modernization & `nicbarker/clay` Declarative Guide HUD (`src/ui/clay.h`, `src/ui/zupather_clay.h`, `src/ui/zupather_clay.c`, `src/hud_overlay.c`)**:
-  - Integrated Nic Barker's Clay (`nicbarker/clay`, zlib license) high-performance declarative layout engine into ZuPather's core build architecture.
+  - Prominently integrated Nic Barker's **Clay UI Layout Engine (`nicbarker/clay`)** attribution and zlib license notice into `LICENSE.md`, `README.md`, and an 8th dedicated information row inside the **About ZuPather** dialog.
+- **Declarative UI Modernization via `nicbarker/clay` (v0.13) & GDI Backend (`src/ui/clay.h`, `src/ui/zupather_clay.h`, `src/ui/zupather_clay.c`, `src/hud_overlay.c`)**:
+  - Integrated Nic Barker's Clay high-performance declarative layout engine into ZuPather's core build architecture.
   - Implemented 8 MB static arena allocator, GDI sub-pixel font measurement callback (`zupather_clay_measure_text` via `DT_CALCRECT`), and custom GDI rendering pipeline supporting rounded rectangles, themed borders, anti-aliased typography, and clipping scissors.
   - Implemented `zupather_clay_layout_guide()` in `src/ui/zupather_clay.c` returning exact declarative bounding boxes (`ZupatherClayGuideLayout`) for root panel, header bar, title, shortcut hints, chevron toggles, separator lines, and dynamic content bounds across all HUD panels.
   - Registered Clay source files in `build_windows.bat`, `CMakeLists.txt`, `cmake/sources.cmake`, and `build_macos.command`.
 - **Standardized 0.75x HUD Width (330 px) Across All Guide Panels (`src/hud_overlay.h`, `src/hud_overlay.c`, `tools/capture_dialogs.c`)**:
-  - Reduced standard expanded guide HUD width by 0.75x ($440 \times 0.75 = \mathbf{330\text{ px}}$) defined globally as `#define GUIDE_HUD_EXPANDED_WIDTH 330` (with collapsed width remaining 135 px).
+  - Reduced standard expanded guide HUD width by 0.75x (440 x 0.75 = 330 px) defined globally as `#define GUIDE_HUD_EXPANDED_WIDTH 330` (with collapsed width remaining 135 px).
   - Synchronized all 5 Top-Left Guide HUDs (`get_top_left_hud_rect`, `get_top_left_canvas_guide_hud_rect`, `get_top_left_element_guide_hud_rect`, `get_top_left_overlay_guide_hud_rect`, `get_top_left_preview_guide_hud_rect`) to use unified 330 px geometry and Clay layout calculation.
-- **Complete Restoration of Rich Workflow & Mode Guides (`src/hud_overlay.c`)**:
-  - Restored 100% of original step-by-step instructions without truncation or abbreviation:
-    - *ZuPather Workflow Guide* (`g_preview_guide_lines[]`, 34 lines): Comprehensive 6-step project lifecycle from Project Setup (1), Canvas Mode (2), Curve Mode (3), Element Mode (4), Overlay Mode (5), to Preview Mode & Level Simulation (6).
-    - *Canvas Mode Guide* (`g_canvas_guide_lines[]`, 28 lines): Canvas Transformations & 8-direction handles, Center Move Anchor, Modifiers, Background Fit Modes, 9-point Alignment, Numeric Presets, and Affect Transform Options.
-    - *Element Mode Guide* (`g_element_guide_lines[]`, 14 lines): Element placement tools (+ Coin, Edit Frog, LMB carry, RMB delete) and Selection/Multi-Select shortcuts.
-    - *Overlay Mode Guide* (`g_overlay_guide_lines[]`, 18 lines): Sub-tools (+ BgAlpha, + Sprite, + Cutout), Priority tuning, Selection/Multi-Select shortcuts, and Variable adjustment (Ctrl+J).
-    - *Curve Mode Submode Guides* (`s_draw_guide`, `s_prio_guide`, `s_tunnel_guide`, `s_clamp_guide`): Active curve submode shortcuts formatted in a clean 2-column key/description table with prominent gold highlights and custom vertical accent bars.
 - **Dynamic Word-Wrapping & Elimination of Bottom Dead Space (`src/hud_overlay.c`)**:
   - Implemented `calculate_text_guide_content_height()` and `render_text_guide_lines()` with synchronized text measurement and render boundaries (`text_w = panel_w - 24 = 306 px`), eliminating the measurement mismatch that previously generated massive bottom dead space.
-  - Formatted paragraph separation lines (`""`) to take compact 8 px height instead of oversized 21 px row heights.
+  - Formatted paragraph separation lines to take compact 8 px height instead of oversized 21 px row heights.
   - Eliminated static height caching (`s_cached_*_guide_h`) to guarantee pixel-perfect dynamic recalculation on font and viewport changes with an exact 8 px bottom margin.
 - **Symmetrical V3 Proportional Dialog Architecture (`src/dialog_modals.c`, `src/dialog_modals.h`)**:
   - Redesigned themed notice and choice modal dialogs with strict symmetrical 20px padding (left, right, bottom margins).
@@ -56,22 +50,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Enforced maximum supported priority limit (`Max 20`, layers `0..20`) across `ID_EDIT_PRIO`, mouse wheel scrolling, and `+`/`-` key stepping, clamping out-of-bounds inputs with informative `show_edit_warning_popup()` notifications.
   - Comprehensive engine compatibility disclosure:
     - *Zuma Deluxe Vanilla (Max Priority 4)*: Native engine allocates 5 layers (0..4) across BallDrawer, HoleMgr, CurveMgr, and SparkleMgr with zero bounds checking (PopCap retail levels only used 0 and 1). Running curves with priority >= 5 in vanilla Zuma corrupts heap structures and triggers an immediate 0xC0000005 Access Violation crash.
-    - *ZuCompleluxe v0.6*: Introduced zumapriolayer.dll for extended priority layers (0..20) for sprites and cutouts (high-priority 10..19 above Frog) and 33 Affinity blend modes.
-    - *ZuCompleluxe v0.6.2*: Introduced zumateleport.dll for instant portal teleportation (+1.00), extended loose ball spacing (>= 40.7 px), PopCap Curve v1 memory typo fix, and ZPV1 float32 curve trailers.
-    - *ZuCompleluxe v0.7+*: Superseded and consolidated zumateleport.dll into zumapathattr.dll, and with zumapriolayer.dll expanded curve priority (rolling marbles, shadows, cutouts, and path preview sparkles) across all layers 0..20 (Max 20).
+    - *ZuCompleluxe v0.6*: Introduced `zumapriolayer.dll` for extended priority layers (0..20) for sprites and cutouts (high-priority 10..19 above Frog) and 33 Affinity blend modes.
+    - *ZuCompleluxe v0.6.2*: Introduced `zumateleport.dll` for instant portal teleportation (+1.00), extended loose ball spacing (>= 40.7 px), PopCap Curve v1 memory typo fix, and ZPV1 float32 curve trailers.
+    - *ZuCompleluxe v0.7+*: Superseded and consolidated `zumateleport.dll` into `zumapathattr.dll`, and with `zumapriolayer.dll` expanded curve priority (rolling marbles, shadows, cutouts, and path preview sparkles) across all layers 0..20 (Max 20).
   - Added session and permanent warning prompt suppression (`[DismissedWarnings] SuppressPriority=1` in `canvas\zupathconf.inf`).
   - Synchronized `show_teleport_warning_dialog` and `show_clump_loose_warning_dialog` compatibility strings to explicitly document the module transition from `v0.6.2 (zumateleport.dll)` to `v0.7+ (zumapathattr.dll)`.
 - **Clay UI Action History Stepper (`src/ui/zupather_clay.h`, `src/ui/zupather_clay.c`, `src/dialog_modals.c`)**:
-  - Replaced clumsy raw text input with a modern Clay numeric stepper: `[-] [ 64 ] [+] actions` (with 16-step increments/decrements, mouse wheel support, and clean owner-drawn buttons), eliminating Win32 edit box border artifacts and cursor distractions.
-- **Complete Restoration & Expansion of `README.md` (`README.md`)**:
-  - Fully restored all architectural sections, complete 4-mode keyboard shortcut tables, 33 Affinity blend modes catalog, binary `.dat` & hybrid `ZPV1` trailer specifications, engine compatibility matrix, and clean build instructions across Windows and macOS.
+  - Replaced raw text input with a modern Clay numeric stepper: `[-] [ 64 ] [+] actions` (with 16-step increments/decrements, mouse wheel support, and clean owner-drawn buttons), eliminating Win32 edit box border artifacts and cursor distractions.
 - **Dismissed Warnings Management in Settings (`src/dialog_modals.c`, `src/zupather_state.h`, `src/zupather_state.c`)**:
   - Added single-row control in Settings Modal Card 3 (Workspace & Environment): `"Dismissed Warning Prompts:"` paired with `[ Reset Session ]` and `[ Reset All ]` action buttons (24px height).
   - Silent INI persistence under section `[DismissedWarnings]` in `canvas\zupathconf.inf`.
 - **Immediate Real-Time Zuma Asset Auto-Loading (`src/dialog_modals.c`, `src/level_io.c`)**:
   - Selecting a Zuma Deluxe directory via `handle_set_zuma_folder` or toggling `Use Assets from Linked Zuma Folder` immediately synchronizes `g_use_zuma_assets`, reloads all game assets via `reload_all_game_assets()`, and repaints `g_hwnd_main` in real time.
-- **Third-Party Attribution**:
-  - Added official credit and license notice for Nic Barker (`nicbarker/clay`) across `LICENSE.md`, `README.md`, and `CHANGELOG.md`.
+
+
 ## [0.4.1.1] - 2026-11-08
 
 ### Fixed
