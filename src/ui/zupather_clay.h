@@ -189,6 +189,27 @@ bool zupather_clay_layout_about(
     ZupatherClayAboutLayout *out_layout
 );
 
+/* Declarative Guide HUD Layout via Clay */
+typedef struct {
+    RECT rc_panel;
+    RECT rc_header;
+    RECT rc_title;
+    RECT rc_hint;
+    RECT rc_chev;
+    RECT rc_sep;
+    RECT rc_content;
+    int  panel_width;
+    int  panel_height;
+} ZupatherClayGuideLayout;
+
+bool zupather_clay_layout_guide(
+    int width,
+    int content_h,
+    int work_h,
+    bool is_collapsed,
+    ZupatherClayGuideLayout *out_layout
+);
+
 /* Universal Sharp Vector Chevron / Triangle Renderer */
 typedef enum {
     CHEVRON_DOWN = 0,

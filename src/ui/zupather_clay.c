@@ -1198,6 +1198,181 @@ bool zupather_clay_layout_about(
 }
 
 /* ========================================================================= */
+/* Declarative Guide HUD Layout via Clay                                     */
+/* ========================================================================= */
+bool zupather_clay_layout_guide(
+    int width,
+    int content_h,
+    int work_h,
+    bool is_collapsed,
+    ZupatherClayGuideLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 330;
+    int p_width = is_collapsed ? 135 : width;
+    int header_h = 24;
+    int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
+    if (max_avail_h < 26) max_avail_h = 26;
+
+    int p_height = is_collapsed ? 26 : ((content_h > max_avail_h) ? max_avail_h : content_h);
+    if (p_height < 26) p_height = 26;
+
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(p_width, p_height);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("GuideRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)p_width), CLAY_SIZING_FIXED((float)p_height) },
+            .padding = { 0, 0, 0, 0 }
+        }
+    }) {
+        CLAY(CLAY_ID("GuideHeader"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)header_h) },
+                .padding = { 8, 8, 4, 4 },
+                .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                .childGap = 6
+            }
+        }) {
+            CLAY(CLAY_ID("GuideTitle"), {
+                .layout = {
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) }
+                }
+            }) {}
+
+            CLAY(CLAY_ID("GuideHint"), {
+                .layout = {
+                    .sizing = { CLAY_SIZING_FIT(), CLAY_SIZING_FIXED(14) }
+                }
+            }) {}
+
+            CLAY(CLAY_ID("GuideChevron"), {
+                .layout = {
+                    .sizing = { CLAY_SIZING_FIXED(10), CLAY_SIZING_FIXED(10) }
+                }
+            }) {}
+        }
+
+        if (!is_collapsed) {
+            CLAY(CLAY_ID("GuideSeparator"), {
+                .layout = {
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(1) }
+                }
+            }) {}
+
+            float content_layout_h = (float)(p_height - header_h - 1);
+            if (content_layout_h < 0) content_layout_h = 0;
+            CLAY(CLAY_ID("GuideContent"), {
+                .layout = {
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(content_layout_h) },
+                    .padding = { 10, 10, 4, 8 }
+                }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    /* Retrieve exact bounding boxes from Clay layout */
+    out_layout->panel_width = p_width;
+    out_layout->panel_height = p_height;
+
+    Clay_ElementData rootData = Clay_GetElementData(CLAY_ID("GuideRoot"));
+    if (rootData.found) {
+        out_layout->rc_panel = (RECT){
+            (int)rootData.boundingBox.x,
+            (int)rootData.boundingBox.y,
+            (int)(rootData.boundingBox.x + rootData.boundingBox.width),
+            (int)(rootData.boundingBox.y + rootData.boundingBox.height)
+        };
+    } else {
+        out_layout->rc_panel = (RECT){ 0, 0, p_width, p_height };
+    }
+
+    Clay_ElementData hdrData = Clay_GetElementData(CLAY_ID("GuideHeader"));
+    if (hdrData.found) {
+        out_layout->rc_header = (RECT){
+            (int)hdrData.boundingBox.x,
+            (int)hdrData.boundingBox.y,
+            (int)(hdrData.boundingBox.x + hdrData.boundingBox.width),
+            (int)(hdrData.boundingBox.y + hdrData.boundingBox.height)
+        };
+    } else {
+        out_layout->rc_header = (RECT){ 0, 0, p_width, header_h };
+    }
+
+    Clay_ElementData titleData = Clay_GetElementData(CLAY_ID("GuideTitle"));
+    if (titleData.found) {
+        out_layout->rc_title = (RECT){
+            (int)titleData.boundingBox.x,
+            (int)titleData.boundingBox.y,
+            (int)(titleData.boundingBox.x + titleData.boundingBox.width),
+            (int)(titleData.boundingBox.y + titleData.boundingBox.height)
+        };
+    } else {
+        out_layout->rc_title = (RECT){ 8, 4, p_width - 80, 20 };
+    }
+
+    Clay_ElementData hintData = Clay_GetElementData(CLAY_ID("GuideHint"));
+    if (hintData.found) {
+        out_layout->rc_hint = (RECT){
+            (int)hintData.boundingBox.x,
+            (int)hintData.boundingBox.y,
+            (int)(hintData.boundingBox.x + hintData.boundingBox.width),
+            (int)(hintData.boundingBox.y + hintData.boundingBox.height)
+        };
+    } else {
+        out_layout->rc_hint = (RECT){ p_width - 90, 5, p_width - 22, 19 };
+    }
+
+    Clay_ElementData chevData = Clay_GetElementData(CLAY_ID("GuideChevron"));
+    if (chevData.found) {
+        out_layout->rc_chev = (RECT){
+            (int)chevData.boundingBox.x,
+            (int)chevData.boundingBox.y,
+            (int)(chevData.boundingBox.x + chevData.boundingBox.width),
+            (int)(chevData.boundingBox.y + chevData.boundingBox.height)
+        };
+    } else {
+        out_layout->rc_chev = (RECT){ p_width - 18, 7, p_width - 8, 17 };
+    }
+
+    Clay_ElementData sepData = Clay_GetElementData(CLAY_ID("GuideSeparator"));
+    if (sepData.found) {
+        out_layout->rc_sep = (RECT){
+            (int)sepData.boundingBox.x,
+            (int)sepData.boundingBox.y,
+            (int)(sepData.boundingBox.x + sepData.boundingBox.width),
+            (int)(sepData.boundingBox.y + sepData.boundingBox.height)
+        };
+    } else {
+        out_layout->rc_sep = (RECT){ 1, header_h, p_width - 1, header_h + 1 };
+    }
+
+    Clay_ElementData contentData = Clay_GetElementData(CLAY_ID("GuideContent"));
+    if (contentData.found) {
+        out_layout->rc_content = (RECT){
+            (int)contentData.boundingBox.x,
+            (int)contentData.boundingBox.y,
+            (int)(contentData.boundingBox.x + contentData.boundingBox.width),
+            (int)(contentData.boundingBox.y + contentData.boundingBox.height)
+        };
+    } else {
+        out_layout->rc_content = (RECT){ 0, header_h + 1, p_width, p_height };
+    }
+
+    return true;
+}
+
+/* ========================================================================= */
 /* Universal Sharp Vector Chevron / Triangle Renderer                        */
 /* ========================================================================= */
 void draw_ui_chevron_triangle(HDC hdc, RECT rc, ChevronDirection dir, COLORREF color) {

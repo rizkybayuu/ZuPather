@@ -1101,8 +1101,9 @@ static void render_hud_clump_guide_and_tools(const char *filename) {
     int num_g = sizeof(g_rows) / sizeof(g_rows[0]);
 
     /* Calculate dynamic height for Clump Guide to eliminate bottom dead space */
-    int gl_x = 16, gl_y = 38, gl_w = 440;
-    int desc_w = gl_w - 142 - 12;
+    int gl_x = 16, gl_y = 38, gl_w = 330;
+    int key_w = 104, gap = 8;
+    int desc_w = gl_w - (10 + key_w + gap) - 12;
     int calc_gl_h = 28;
     for (int i = 0; i < num_g; ++i) {
         RECT rc_calc = { 0, 0, desc_w, 0 };
@@ -1165,12 +1166,12 @@ static void render_hud_clump_guide_and_tools(const char *filename) {
 
             SelectObject(hdc, s_font_mono_bold);
             SetTextColor(hdc, RGB(255, 215, 0));
-            RECT rc_k = { gl_x + 13, cur_y + 2, gl_x + 138, cur_y + row_h };
+            RECT rc_k = { gl_x + 13, cur_y + 2, gl_x + 10 + key_w, cur_y + row_h };
             DrawTextA(hdc, g_rows[i].k, -1, &rc_k, DT_SINGLELINE | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
             SelectObject(hdc, s_font_primary_bold);
             SetTextColor(hdc, RGB(255, 235, 120));
-            RECT rc_d = { gl_x + 142, cur_y + 2, gl_x + gl_w - 12, cur_y + row_h };
+            RECT rc_d = { gl_x + 10 + key_w + gap, cur_y + 2, gl_x + gl_w - 12, cur_y + row_h };
             DrawTextA(hdc, g_rows[i].d, -1, &rc_d, DT_WORDBREAK | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
             cur_y += row_h;
@@ -1192,12 +1193,12 @@ static void render_hud_clump_guide_and_tools(const char *filename) {
 
             SelectObject(hdc, s_font_mono_bold);
             SetTextColor(hdc, RGB(96, 165, 250));
-            RECT rc_k = { gl_x + 8, cur_y + 2, gl_x + 138, cur_y + row_h };
+            RECT rc_k = { gl_x + 10, cur_y + 2, gl_x + 10 + key_w, cur_y + row_h };
             DrawTextA(hdc, g_rows[i].k, -1, &rc_k, DT_SINGLELINE | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
             SelectObject(hdc, s_font_primary_regular);
             SetTextColor(hdc, RGB(220, 228, 242));
-            RECT rc_d = { gl_x + 142, cur_y + 2, gl_x + gl_w - 12, cur_y + row_h };
+            RECT rc_d = { gl_x + 10 + key_w + gap, cur_y + 2, gl_x + gl_w - 12, cur_y + row_h };
             DrawTextA(hdc, g_rows[i].d, -1, &rc_d, DT_WORDBREAK | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
             cur_y += row_h;

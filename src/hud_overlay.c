@@ -201,92 +201,131 @@ static const GuideRow* get_active_curve_guide(int *out_count) {
     }
 }
 
-static const GuideRow s_overlay_guide[] = {
-    /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Sub-Tool (Cutout/Sprite/BgAlpha)", true },
-    { "Ctrl+Shift+O",    "Import overlay asset file",             true },
-    { "F1",              "Toggle Guide panel",                    true },
-    { "F2",              "Toggle Overlay Tools panel",            true },
-
-    /* Tool Actions & Layer Controls */
-    { "LMB",             "Place active overlay at cursor",        false },
-    { "LMB on Item",     "Select & drag item to reposition",      false },
-    { "RMB on Item",     "Delete hovered overlay / cancel carry", false },
-    { "Ctrl + LMB",      "Select single item (replace)",          false },
-    { "Ctrl+Alt+LMB",    "Select underneath (cycle layers)",      false },
-    { "Ctrl+Shift+LMB",  "Add clicked item to multi-selection",   false },
-    { "Ctrl+Shift+Drag", "Marquee add to multi-selection",        false },
-    { "Alt+Shift+LMB",   "Remove item from multi-selection",      false },
-    { "Alt+Shift+Drag",  "Marquee deselect items",                false },
-    { "Ctrl+Alt+Shift",  "Toggle item selection state",           false },
-    { "Ctrl + A",        "Select all overlay items",              false },
-    { "Ctrl + I",        "Invert selection",                      false },
-    { "Ctrl + D",        "Deselect all overlay items",            false },
-    { "Delete",          "Delete all selected overlay items",     false },
-    { "Arrows",          "Nudge selected item(s) by 1px",         false },
-    { "Shift + Arrows",  "Nudge selected item(s) by 10px",        false },
-    { "Wheel on Item",   "Adjust layer Priority (0..99)",         false },
-    { "Ctrl + J",        "Motion vector (BgAlpha) / Priority",    false },
-    { "Esc",             "Cancel current drag or placement",      false }
+/* Restore Original Rich Workflow & Mode Guides */
+static const char *g_overlay_guide_lines[] = {
+    "Sub-Tools: Click [+ BgAlpha], [+ Sprite], or [+ Cutout]",
+    "Mouse Wheel: Scroll up/down anywhere to adjust Priority (0..99)",
+    "LMB (Left Click): Place at cursor (Locks X, Y, and Priority)",
+    "LMB on Placed Item: Pick up & carry to reposition / change Pri",
+    "RMB (Right Click): Delete hovered overlay item (or cancel)",
+    "Selection & Multi-Select:",
+    "  * Ctrl + LMB: Select item (Replace selection)",
+    "  * Ctrl + Alt + LMB: Select underneath (cycle layers)",
+    "  * Ctrl + Shift + LMB / Drag: Add to Multi-Select",
+    "  * Alt + Shift + LMB / Drag: Subtract from Multi-Select",
+    "  * Ctrl + Alt + Shift + LMB / Drag: Toggle Multi-Select",
+    "  * Ctrl + A: Select All | Ctrl + I: Invert",
+    "  * Ctrl + D: Deselect All",
+    "  * Delete: Delete multi-selected items",
+    "  * Arrow Keys: Nudge selected items by 1px",
+    "Overlay Variable Adjustment:",
+    "  * Ctrl+J: Set Motion (BgAlpha) / Set Pri (Cutout/Sprite)",
+    "  1. BgAlpha: Aim donut for Vx/Vy [-1, 0, 1]",
+    "  2. Cutout/Sprite: Scroll wheel to adjust Priority (0..99)",
+    "  3. LMB confirms / RMB or Esc cancels adjustment",
+    "F1: Guide | F2: Tools"
 };
 
-static const GuideRow s_element_guide[] = {
-    /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Element (Frog / Coin slots)",     true },
-    { "F1",              "Toggle Guide panel",                    true },
-    { "F2",              "Toggle Element Tools panel",            true },
-
-    /* Element Actions & Placement Controls */
-    { "LMB",             "Place or drag Frog / Coin at cursor",   false },
-    { "RMB on Coin",     "Delete hovered Coin slot",              false },
-    { "Ctrl + LMB",      "Select element / Drag to move",         false },
-    { "Ctrl+Shift+LMB",  "Add Coin slot to selection",            false },
-    { "Ctrl + A",        "Select Frog and all Coins",             false },
-    { "Ctrl + D",        "Deselect all elements",                 false },
-    { "Delete",          "Delete selected Coin slot(s)",          false },
-    { "Arrows",          "Nudge selected element by 1px",         false },
-    { "Shift + Arrows",  "Nudge selected element by 10px",        false },
-    { "Wheel",           "Rotate Frog cannon angle (0..359 deg)", false },
-    { "Esc",             "Cancel placement or selection",         false }
+static const char *g_element_guide_lines[] = {
+    "Element Tools:",
+    "  * Click [Edit Frog] or press Ctrl+P to place / reposition Frog",
+    "  * Click [+ Coin] or press Ctrl+K to add / place Treasure Point",
+    "  * LMB on Placed Item: Pick up & carry to reposition",
+    "  * RMB (Right Click): Delete hovered Coin / cancel carry (Frog cannot be deleted)",
+    "Selection & Multi-Select:",
+    "  * Ctrl + LMB: Select item (Replace selection)",
+    "  * Ctrl + Shift + LMB / Drag: Add to Multi-Select",
+    "  * Alt + Shift + LMB / Drag: Subtract from Multi-Select",
+    "  * Ctrl + Alt + Shift + LMB / Drag: Toggle Multi-Select",
+    "  * Ctrl + A: Select All | Ctrl + I: Invert",
+    "  * Ctrl + D: Deselect All",
+    "  * Delete: Delete multi-selected Coin(s) (Frog cannot be deleted)",
+    "  * Arrow Keys: Nudge selected items by 1px",
+    "Shortcuts: Ctrl+P (Frog) | Ctrl+K (Coin) | F1 (Guide) | F2 (Tools)"
 };
 
-static const GuideRow s_canvas_guide[] = {
-    /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Ctrl + M",        "Toggle Canvas / Curve Mode",            true },
-    { "Ctrl + S",        "Save canvas project",                   true },
-    { "Ctrl + O",        "Open canvas project",                   true },
-    { "F1",              "Toggle Guide panel",                    true },
-    { "F2",              "Toggle Canvas Tools panel",             true },
-
-    /* Canvas Transformations & Controls */
-    { "Drag Edges",      "Resize canvas width or height",         false },
-    { "Drag Corners",    "Resize width & height simultaneously",  false },
-    { "Drag Center",     "Shift canvas frame over scene objects", false },
-    { "Shift + Drag",    "Lock aspect ratio / 45 deg axis snap",  false },
-    { "Ctrl + Drag",     "Symmetric mirror resize from center",   false },
-    { "Ctrl+Shift+Drag", "Mirror resize & lock aspect ratio",     false },
-    { "Fit Modes",       "Original, Fit, Fill, or Stretch bg",    false },
-    { "Alignment",       "9 Anchor points (Top-Left, Center...)", false },
-    { "Presets",         "640x480, 800x600, 1024x768, 1280x720",  false },
-    { "Esc",             "Cancel current canvas transform drag",  false }
+static const char *g_canvas_guide_lines[] = {
+    "Canvas Transformation & Controls:",
+    "  * 8 Directional Arrow Pointers:",
+    "    - Drag top, bottom, left, right edges to resize canvas.",
+    "    - Drag 4 corners to resize width & height simultaneously.",
+    "    - Top & Left resizes auto-shift scene objects (Zero Drift!).",
+    "  * Center Move Cross Arrows (Center Anchor):",
+    "    - Drag center 4-way cross to shift canvas frame over scene.",
+    "    - Level objects stay pinned at world coordinates.",
+    "  * Modifiers (Aspect Ratio & Symmetric Mirror):",
+    "    - Shift + Drag Edge/Corner: Lock aspect ratio.",
+    "    - Ctrl + Drag Edge/Corner: Mirror / symmetric resize.",
+    "    - Ctrl + Shift + Drag: Mirror & lock aspect ratio.",
+    "    - Shift + Drag Center: Snap movement to 45-degree axes.",
+    "Background Image Placement & Sizing:",
+    "  * Fit Modes (Image Behavior):",
+    "    - Original: Background keeps raw original pixel size.",
+    "    - Fit: Proportional scale to fit completely within canvas.",
+    "    - Fill: Proportional scale to cover entire canvas (crops excess).",
+    "    - Stretch: Scale non-proportionally to match canvas dimensions.",
+    "  * Alignment (9 Anchor Points):",
+    "    - Select Top-Left, Center, Bottom-Right, etc. to position background.",
+    "Numeric Input & Presets:",
+    "  * Enter exact W & H values in Canvas Tools HUD and click Set.",
+    "  * Quick 1-click presets: 640x480, 800x600, 1024x768, 1280x720.",
+    "Affect Transform Options (Synchronized Scaling):",
+    "  * Include Element: Frog & Coins scale proportionally with canvas.",
+    "  * Include Curve: Path anchor nodes, handles & attributes scale.",
+    "  * Include Overlay: Cutouts, Sprites & Alpha masks resize & shift.",
+    "F1: Guide | F2: Tools | Ctrl+M: Toggle Canvas Mode"
 };
 
-static const GuideRow s_preview_guide[] = {
-    /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Ctrl + P",        "Toggle Live Game Simulation Preview",   true },
-    { "Space",           "Pause / Resume ball rolling simulation",true },
-    { "F1",              "Toggle Guide panel",                    true },
-    { "F2",              "Toggle Simulation Info panel",          true },
-
-    /* Simulation Playback & Display Controls */
-    { "Wheel",           "Adjust simulated ball rolling speed",   false },
-    { "R",               "Reset simulation balls to path start",  false },
-    { "1 .. 4",          "Switch preview layer rendering mode",   false },
-    { "Esc",             "Exit simulation preview mode",          false }
+static const char *g_preview_guide_lines[] = {
+    "Level Preview Shortcut: Press Ctrl+L to Play or Stop",
+    "",
+    "1. Project Setup (New / Open Canvas)",
+    " - Create a new canvas (Ctrl+N) or open existing project (Ctrl+O).",
+    " - Select your background artwork; ZuPather auto-creates the level directory.",
+    " - Set display title (dispname) and unique level ID in the Canvas Info HUD.",
+    "",
+    "2. Canvas Mode (Ctrl+M)",
+    " - Configure canvas resolution (640x480 Classic, 800x600 Zuma Compleluxe, custom).",
+    " - Position and scale artwork: Original, Fit, Fill, Stretch, or 9-point Anchor.",
+    " - Drag corner and edge transformation handles for interactive canvas resizing.",
+    "",
+    "3. Curve Mode (Ctrl+U)",
+    " - Design Zuma track curves using vector bezier paths (up to 10 paths).",
+    "   * Draw Submode (Pen Tool):",
+    "     - LMB: Place anchor nodes and drag tangent handles to curve the path.",
+    "     - Alt + LMB on Curve: Insert new anchor node between existing points.",
+    "     - Keys: C:Corner, S:Smooth, R:Reverse, X:Split, J:Join, Insert:Subdivide before node, N:New.",
+    "     - Endpoints automatically spawn Zuma skull targets (merged if < 20px).",
+    "   * Attribute Submode (Tab Toggle):",
+    "     - Press Tab to switch between Draw and Attribute submodes.",
+    "     - Adjust track priority depth with [+] and [-] keys.",
+    "     - Toggle tunnel status along track segments with [U] key.",
+    "",
+    "4. Element Mode (Ctrl+E)",
+    " - Position interactive level gameplay elements:",
+    "   * Frog Shooter: Set frog placement (gx, gy) rotation center via [Edit Frog] (Ctrl+P).",
+    "   * Treasure Coins: Place bonus gold coins via [+ Coin] (Ctrl+K) along curves.",
+    "   * Interactive coordinates badge displays exact placement offsets during drag.",
+    "",
+    "5. Overlay Mode (Ctrl+Shift+O)",
+    " - Add multi-layer visual depth elements above or below curves:",
+    "   * Cutouts: Tunnel alpha masks that cut out rolling ball trains (White = Mask, Black = Visible).",
+    "   * Sprites: Decorative overlay PNGs with transparency placed above or below balls based on priority depth.",
+    "   * BackgroundAlpha (bgAlpha): Background alpha elements with velocity vectors (vx, vy) for screen-quake stage transition events.",
+    "   * Priority Tuning (Ctrl+J): Interactively adjust Z-order layering and motion vectors.",
+    "",
+    "6. Preview Mode & Level Simulation (Ctrl+L)",
+    " - Baseline view with all edit modes toggled OFF.",
+    " - Press Ctrl+L or click [Play Level Preview] on Canvas Info HUD.",
+    " - Simulates animated 11-color ball waves rolling toward end skulls at 1.5x speed!",
+    "",
+    "Shortcuts: Ctrl+M:Canvas  Ctrl+U:Curve  Ctrl+E:Element  Ctrl+Shift+O:Overlay  F1:Guide  F2:Info"
 };
 
 static int calculate_guide_table_content_height(const GuideRow *guide, int count, int panel_w) {
-    int desc_w = panel_w - 142 - 12;
+    int key_w = 104;
+    int gap = 8;
+    int desc_w = panel_w - (10 + key_w + gap) - 12;
     HDC hdc_screen = GetDC(NULL);
     HFONT old_f = NULL;
     if (hdc_screen) {
@@ -320,7 +359,11 @@ static void render_guide_table_rows(HDC dc, const GuideRow *guide, int count, in
                                     int scroll_y, COLORREF panel_bg, bool is_dark, const ThemeColors *th) {
     (void)panel_h;
     int cur_y = 28 - scroll_y;
-    int desc_w = panel_w - 142 - 12;
+    int key_w = 104;
+    int gap = 8;
+    int key_x = 10;
+    int desc_x = key_x + key_w + gap;
+    int desc_w = panel_w - desc_x - 12;
 
     for (int i = 0; i < count; ++i) {
         RECT rc_calc = { 0, 0, desc_w, 0 };
@@ -348,14 +391,14 @@ static void render_guide_table_rows(HDC dc, const GuideRow *guide, int count, in
             SelectObject(dc, g_font_mono_bold);
             COLORREF key_gold = is_dark ? RGB(255, 215, 0) : RGB(190, 110, 0);
             SetTextColor(dc, key_gold);
-            RECT rc_badge = { 13, cur_y + 2, 138, cur_y + row_h };
+            RECT rc_badge = { key_x + 3, cur_y + 2, key_x + key_w, cur_y + row_h };
             DrawTextA(dc, guide[i].key, -1, &rc_badge, DT_SINGLELINE | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
             /* Primary Description: Warm Gold font with multi-line word wrap */
             SelectObject(dc, g_font_primary_bold);
             COLORREF desc_gold = is_dark ? RGB(255, 235, 120) : RGB(140, 75, 0);
             SetTextColor(dc, desc_gold);
-            RECT rc_desc = { 142, cur_y + 2, panel_w - 12, cur_y + row_h };
+            RECT rc_desc = { desc_x, cur_y + 2, panel_w - 12, cur_y + row_h };
             DrawTextA(dc, guide[i].desc, -1, &rc_desc, DT_WORDBREAK | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
             cur_y += row_h;
@@ -380,16 +423,133 @@ static void render_guide_table_rows(HDC dc, const GuideRow *guide, int count, in
 
             SelectObject(dc, g_font_mono_bold);
             SetTextColor(dc, th->text_accent_blue);
-            RECT rc_badge = { 8, cur_y + 2, 138, cur_y + row_h };
+            RECT rc_badge = { key_x, cur_y + 2, key_x + key_w, cur_y + row_h };
             DrawTextA(dc, guide[i].key, -1, &rc_badge, DT_SINGLELINE | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
             SelectObject(dc, g_font_primary_regular);
             SetTextColor(dc, th->text_primary);
-            RECT rc_desc = { 142, cur_y + 2, panel_w - 12, cur_y + row_h };
+            RECT rc_desc = { desc_x, cur_y + 2, panel_w - 12, cur_y + row_h };
             DrawTextA(dc, guide[i].desc, -1, &rc_desc, DT_WORDBREAK | DT_TOP | DT_LEFT | DT_NOPREFIX);
 
             cur_y += row_h;
         }
+    }
+}
+
+static int calculate_text_guide_content_height(const char * const *lines, int num_lines, int panel_w) {
+    int text_w = panel_w - 24;
+    HDC hdc_screen = GetDC(NULL);
+    HFONT old_f = NULL;
+    if (hdc_screen) {
+        old_f = (HFONT)SelectObject(hdc_screen, g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+    }
+
+    int total_h = 28; /* Header (24px) + margin (4px) */
+    for (int i = 0; i < num_lines; ++i) {
+        const char *line = lines[i];
+        if (!line || line[0] == '\0') {
+            total_h += 8; /* Paragraph spacing for blank line */
+            continue;
+        }
+
+        bool is_first = (i == 0);
+        bool is_last = (i == num_lines - 1);
+        bool is_num_header = (line[0] >= '1' && line[0] <= '9');
+        bool is_special_header = (line[0] != ' ' && !is_last && !is_first);
+        bool is_sub_header = (strstr(line, "Draw Submode") != NULL ||
+                              strstr(line, "Attribute Submode") != NULL ||
+                              strstr(line, "Frog Shooter:") != NULL ||
+                              strstr(line, "Treasure Coins:") != NULL ||
+                              strstr(line, "Cutouts:") != NULL ||
+                              strstr(line, "Sprites:") != NULL ||
+                              strstr(line, "BackgroundAlpha") != NULL ||
+                              strstr(line, "Priority Tuning") != NULL);
+
+        HFONT target_font = g_font_primary_regular;
+        if (is_first && (strstr(line, "Shortcut:") != NULL || strstr(line, "Level Preview") != NULL)) {
+            target_font = g_font_mono_bold;
+        } else if (is_last && (strstr(line, "Shortcuts:") != NULL || strstr(line, "F1:") != NULL)) {
+            target_font = g_font_mono_bold;
+        } else if (is_num_header || is_special_header || is_sub_header) {
+            target_font = g_font_primary_bold;
+        }
+
+        if (hdc_screen) {
+            SelectObject(hdc_screen, target_font ? target_font : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
+            RECT rc_calc = { 0, 0, text_w, 0 };
+            DrawTextA(hdc_screen, line, -1, &rc_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            int row_h = rc_calc.bottom - rc_calc.top;
+            if (row_h < 16) row_h = 16;
+            total_h += row_h + 3;
+        } else {
+            total_h += 19;
+        }
+    }
+
+    if (hdc_screen) {
+        if (old_f) SelectObject(hdc_screen, old_f);
+        ReleaseDC(NULL, hdc_screen);
+    }
+    total_h += 8; /* Clean bottom margin with zero dead space */
+    return total_h;
+}
+
+static void render_text_guide_lines(HDC dc, const char * const *lines, int num_lines,
+                                    int panel_w, int panel_h, int scroll_y,
+                                    bool is_dark, const ThemeColors *th) {
+    (void)panel_h;
+    int cur_y = 28 - scroll_y;
+    int text_w = panel_w - 24;
+
+    for (int i = 0; i < num_lines; ++i) {
+        const char *line = lines[i];
+        if (!line || line[0] == '\0') {
+            cur_y += 8; /* Paragraph spacing */
+            continue;
+        }
+
+        bool is_first = (i == 0);
+        bool is_last = (i == num_lines - 1);
+        bool is_num_header = (line[0] >= '1' && line[0] <= '9');
+        bool is_special_header = (line[0] != ' ' && !is_last && !is_first);
+        bool is_sub_header = (strstr(line, "Draw Submode") != NULL ||
+                              strstr(line, "Attribute Submode") != NULL ||
+                              strstr(line, "Frog Shooter:") != NULL ||
+                              strstr(line, "Treasure Coins:") != NULL ||
+                              strstr(line, "Cutouts:") != NULL ||
+                              strstr(line, "Sprites:") != NULL ||
+                              strstr(line, "BackgroundAlpha") != NULL ||
+                              strstr(line, "Priority Tuning") != NULL);
+
+        if (is_first && (strstr(line, "Shortcut:") != NULL || strstr(line, "Level Preview") != NULL)) {
+            SelectObject(dc, g_font_mono_bold);
+            SetTextColor(dc, is_dark ? RGB(255, 215, 0) : RGB(190, 110, 0));
+        } else if (is_last && (strstr(line, "Shortcuts:") != NULL || strstr(line, "F1:") != NULL)) {
+            SelectObject(dc, g_font_mono_bold);
+            SetTextColor(dc, is_dark ? RGB(255, 200, 60) : RGB(190, 110, 0));
+        } else if (is_num_header) {
+            SelectObject(dc, g_font_primary_bold);
+            SetTextColor(dc, th->text_accent_blue);
+        } else if (is_sub_header) {
+            SelectObject(dc, g_font_primary_bold);
+            SetTextColor(dc, is_dark ? RGB(160, 205, 255) : RGB(25, 75, 160));
+        } else if (is_special_header) {
+            SelectObject(dc, g_font_primary_bold);
+            SetTextColor(dc, th->text_accent_blue);
+        } else {
+            SelectObject(dc, g_font_primary_regular);
+            SetTextColor(dc, th->text_primary);
+        }
+
+        RECT rc_calc = { 0, 0, text_w, 0 };
+        DrawTextA(dc, line, -1, &rc_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+        int row_h = rc_calc.bottom - rc_calc.top;
+        if (row_h < 16) row_h = 16;
+
+        RECT rc_draw = { 10, cur_y, 10 + text_w, cur_y + row_h };
+        DrawTextA(dc, line, -1, &rc_draw, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
+
+        cur_y += row_h + 3;
     }
 }
 
@@ -398,7 +558,7 @@ int get_guide_content_height(void) {
 
     int count = 0;
     const GuideRow *cur_guide = get_active_curve_guide(&count);
-    return calculate_guide_table_content_height(cur_guide, count, 440);
+    return calculate_guide_table_content_height(cur_guide, count, GUIDE_HUD_EXPANDED_WIDTH);
 }
 
 int get_guide_hud_max_scroll(int work_h) {
@@ -501,22 +661,20 @@ void get_top_right_hud_rect(int client_w, int work_h, RECT *rc) {
 
 /* Calculate Top-Left HUD bounding rect (Guide & Help Panel) */
 void get_top_left_hud_rect(int work_h, RECT *rc) {
-    int tl_w = g_hud_shortcuts_collapsed ? 135 : 440;
     int full_h = get_guide_content_height();
-    int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
-    if (max_avail_h < 26) max_avail_h = 26;
-    int tl_h = (full_h > max_avail_h) ? max_avail_h : full_h;
+    ZupatherClayGuideLayout clay;
+    zupather_clay_layout_guide(GUIDE_HUD_EXPANDED_WIDTH, full_h, work_h, g_hud_shortcuts_collapsed, &clay);
 
     rc->left = 12;
     rc->top = TOOLBAR_HEIGHT + 8;
-    rc->right = rc->left + tl_w;
-    rc->bottom = rc->top + tl_h;
+    rc->right = rc->left + clay.panel_width;
+    rc->bottom = rc->top + clay.panel_height;
 }
 
 int get_overlay_guide_content_height(void) {
     if (g_hud_overlay_guide_collapsed) return 26;
-    int count = (int)(sizeof(s_overlay_guide) / sizeof(s_overlay_guide[0]));
-    return calculate_guide_table_content_height(s_overlay_guide, count, 440);
+    int num_lines = (int)(sizeof(g_overlay_guide_lines) / sizeof(g_overlay_guide_lines[0]));
+    return calculate_text_guide_content_height(g_overlay_guide_lines, num_lines, GUIDE_HUD_EXPANDED_WIDTH);
 }
 
 int get_overlay_guide_hud_max_scroll(int work_h) {
@@ -560,16 +718,14 @@ bool get_overlay_guide_scroll_geometry(int work_h, int *out_track_y, int *out_tr
 
 /* Calculate Top-Left Overlay Guide HUD bounding rect */
 void get_top_left_overlay_guide_hud_rect(int work_h, RECT *rc) {
-    int tl_w = g_hud_overlay_guide_collapsed ? 135 : 440;
     int full_h = get_overlay_guide_content_height();
-    int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
-    if (max_avail_h < 26) max_avail_h = 26;
-    int tl_h = g_hud_overlay_guide_collapsed ? 26 : ((full_h > max_avail_h) ? max_avail_h : full_h);
+    ZupatherClayGuideLayout clay;
+    zupather_clay_layout_guide(GUIDE_HUD_EXPANDED_WIDTH, full_h, work_h, g_hud_overlay_guide_collapsed, &clay);
 
     rc->left = 12;
     rc->top = TOOLBAR_HEIGHT + 8;
-    rc->right = rc->left + tl_w;
-    rc->bottom = rc->top + tl_h;
+    rc->right = rc->left + clay.panel_width;
+    rc->bottom = rc->top + clay.panel_height;
 }
 
 /* Zuma Deluxe / ZuCompleluxe 33 Affinity Blending Modes Specifications */
@@ -1447,8 +1603,8 @@ void render_overlay_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         HRGN clip_tl = CreateRectRgn(1, 25, tl_w - 1, tl_h - 1);
         SelectClipRgn(dc_tl, clip_tl);
 
-        int count = (int)(sizeof(s_overlay_guide) / sizeof(s_overlay_guide[0]));
-        render_guide_table_rows(dc_tl, s_overlay_guide, count, tl_w, tl_h, g_hud_overlay_guide_scroll_y, panel_bg, is_dark, th);
+        int num_lines = (int)(sizeof(g_overlay_guide_lines) / sizeof(g_overlay_guide_lines[0]));
+        render_text_guide_lines(dc_tl, g_overlay_guide_lines, num_lines, tl_w, tl_h, g_hud_overlay_guide_scroll_y, is_dark, th);
 
         SelectClipRgn(dc_tl, NULL);
         DeleteObject(clip_tl);
@@ -1800,8 +1956,8 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
 int get_element_guide_content_height(void) {
     if (g_hud_element_guide_collapsed) return 26;
-    int count = (int)(sizeof(s_element_guide) / sizeof(s_element_guide[0]));
-    return calculate_guide_table_content_height(s_element_guide, count, 440);
+    int num_lines = (int)(sizeof(g_element_guide_lines) / sizeof(g_element_guide_lines[0]));
+    return calculate_text_guide_content_height(g_element_guide_lines, num_lines, GUIDE_HUD_EXPANDED_WIDTH);
 }
 
 int get_element_guide_hud_max_scroll(int work_h) {
@@ -1844,16 +2000,14 @@ bool get_element_guide_scroll_geometry(int work_h, int *out_track_y, int *out_tr
 }
 
 void get_top_left_element_guide_hud_rect(int work_h, RECT *rc) {
-    int tl_w = g_hud_element_guide_collapsed ? 135 : 440;
     int full_h = get_element_guide_content_height();
-    int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
-    if (max_avail_h < 26) max_avail_h = 26;
-    int tl_h = g_hud_element_guide_collapsed ? 26 : ((full_h > max_avail_h) ? max_avail_h : full_h);
+    ZupatherClayGuideLayout clay;
+    zupather_clay_layout_guide(GUIDE_HUD_EXPANDED_WIDTH, full_h, work_h, g_hud_element_guide_collapsed, &clay);
 
     rc->left = 12;
     rc->top = TOOLBAR_HEIGHT + 8;
-    rc->right = rc->left + tl_w;
-    rc->bottom = rc->top + tl_h;
+    rc->right = rc->left + clay.panel_width;
+    rc->bottom = rc->top + clay.panel_height;
 }
 
 void render_element_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *th) {
@@ -1939,8 +2093,8 @@ void render_element_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         HRGN clip_tl = CreateRectRgn(1, 25, tl_w - 1, tl_h - 1);
         SelectClipRgn(dc_tl, clip_tl);
 
-        int count = (int)(sizeof(s_element_guide) / sizeof(s_element_guide[0]));
-        render_guide_table_rows(dc_tl, s_element_guide, count, tl_w, tl_h, g_hud_element_guide_scroll_y, panel_bg, is_dark, th);
+        int num_lines = (int)(sizeof(g_element_guide_lines) / sizeof(g_element_guide_lines[0]));
+        render_text_guide_lines(dc_tl, g_element_guide_lines, num_lines, tl_w, tl_h, g_hud_element_guide_scroll_y, is_dark, th);
 
         SelectClipRgn(dc_tl, NULL);
         DeleteObject(clip_tl);
@@ -2198,8 +2352,8 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
 int get_canvas_guide_content_height(void) {
     if (g_hud_canvas_guide_collapsed) return 26;
-    int count = (int)(sizeof(s_canvas_guide) / sizeof(s_canvas_guide[0]));
-    return calculate_guide_table_content_height(s_canvas_guide, count, 440);
+    int num_lines = (int)(sizeof(g_canvas_guide_lines) / sizeof(g_canvas_guide_lines[0]));
+    return calculate_text_guide_content_height(g_canvas_guide_lines, num_lines, GUIDE_HUD_EXPANDED_WIDTH);
 }
 
 int get_canvas_guide_hud_max_scroll(int work_h) {
@@ -2242,16 +2396,14 @@ bool get_canvas_guide_scroll_geometry(int work_h, int *out_track_y, int *out_tra
 }
 
 void get_top_left_canvas_guide_hud_rect(int work_h, RECT *rc) {
-    int tl_w = g_hud_canvas_guide_collapsed ? 135 : 440;
     int full_h = get_canvas_guide_content_height();
-    int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
-    if (max_avail_h < 26) max_avail_h = 26;
-    int tl_h = (full_h > max_avail_h) ? max_avail_h : full_h;
+    ZupatherClayGuideLayout clay;
+    zupather_clay_layout_guide(GUIDE_HUD_EXPANDED_WIDTH, full_h, work_h, g_hud_canvas_guide_collapsed, &clay);
 
     rc->left = 12;
     rc->top = TOOLBAR_HEIGHT + 8;
-    rc->right = rc->left + tl_w;
-    rc->bottom = rc->top + tl_h;
+    rc->right = rc->left + clay.panel_width;
+    rc->bottom = rc->top + clay.panel_height;
 }
 
 void render_canvas_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *th) {
@@ -2336,8 +2488,8 @@ void render_canvas_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeCo
         HRGN clip_tl = CreateRectRgn(1, 25, tl_w - 1, tl_h - 1);
         SelectClipRgn(dc_tl, clip_tl);
 
-        int count = (int)(sizeof(s_canvas_guide) / sizeof(s_canvas_guide[0]));
-        render_guide_table_rows(dc_tl, s_canvas_guide, count, tl_w, tl_h, g_hud_canvas_guide_scroll_y, panel_bg, is_dark, th);
+        int num_lines = (int)(sizeof(g_canvas_guide_lines) / sizeof(g_canvas_guide_lines[0]));
+        render_text_guide_lines(dc_tl, g_canvas_guide_lines, num_lines, tl_w, tl_h, g_hud_canvas_guide_scroll_y, is_dark, th);
 
         SelectClipRgn(dc_tl, NULL);
         DeleteObject(clip_tl);
@@ -2830,8 +2982,8 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
 
 int get_preview_guide_content_height(void) {
     if (g_hud_preview_guide_collapsed) return 26;
-    int count = (int)(sizeof(s_preview_guide) / sizeof(s_preview_guide[0]));
-    return calculate_guide_table_content_height(s_preview_guide, count, 440);
+    int num_lines = (int)(sizeof(g_preview_guide_lines) / sizeof(g_preview_guide_lines[0]));
+    return calculate_text_guide_content_height(g_preview_guide_lines, num_lines, GUIDE_HUD_EXPANDED_WIDTH);
 }
 
 int get_preview_guide_hud_max_scroll(int work_h) {
@@ -2874,16 +3026,14 @@ bool get_preview_guide_scroll_geometry(int work_h, int *out_track_y, int *out_tr
 }
 
 void get_top_left_preview_guide_hud_rect(int work_h, RECT *rc) {
-    int tl_w = g_hud_preview_guide_collapsed ? 135 : 440;
     int full_h = get_preview_guide_content_height();
-    int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
-    if (max_avail_h < 26) max_avail_h = 26;
-    int tl_h = g_hud_preview_guide_collapsed ? 26 : ((full_h > max_avail_h) ? max_avail_h : full_h);
+    ZupatherClayGuideLayout clay;
+    zupather_clay_layout_guide(GUIDE_HUD_EXPANDED_WIDTH, full_h, work_h, g_hud_preview_guide_collapsed, &clay);
 
     rc->left = 12;
     rc->top = TOOLBAR_HEIGHT + 8;
-    rc->right = rc->left + tl_w;
-    rc->bottom = rc->top + tl_h;
+    rc->right = rc->left + clay.panel_width;
+    rc->bottom = rc->top + clay.panel_height;
 }
 
 void render_preview_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *th) {
@@ -2967,8 +3117,8 @@ void render_preview_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
         HRGN clip_tl = CreateRectRgn(1, 25, tl_w - 1, tl_h - 1);
         SelectClipRgn(dc_tl, clip_tl);
 
-        int count = (int)(sizeof(s_preview_guide) / sizeof(s_preview_guide[0]));
-        render_guide_table_rows(dc_tl, s_preview_guide, count, tl_w, tl_h, g_hud_preview_guide_scroll_y, panel_bg, is_dark, th);
+        int num_lines = (int)(sizeof(g_preview_guide_lines) / sizeof(g_preview_guide_lines[0]));
+        render_text_guide_lines(dc_tl, g_preview_guide_lines, num_lines, tl_w, tl_h, g_hud_preview_guide_scroll_y, is_dark, th);
 
         SelectClipRgn(dc_tl, NULL);
         DeleteObject(clip_tl);

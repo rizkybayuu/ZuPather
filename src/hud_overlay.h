@@ -3,6 +3,9 @@
 
 #include "zupather_state.h"
 
+#define GUIDE_HUD_EXPANDED_WIDTH 330
+#define GUIDE_HUD_COLLAPSED_WIDTH 135
+
 int get_guide_content_height(void);
 int get_guide_hud_max_scroll(int work_h);
 bool get_guide_scroll_geometry(int work_h, int *out_track_y, int *out_track_h, int *out_thumb_y, int *out_thumb_h);
