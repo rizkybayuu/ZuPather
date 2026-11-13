@@ -1353,11 +1353,6 @@ void load_frog_sprite(void) {
         g_has_frog_img = true;
         return;
     }
-
-    if (image_load_from_file("D:\\Files\\Project\\Reverse Engineer\\ZuPather - Zuma Deluxe Path Maker\\assets\\media\\SMALLFROGonPAD.png", &g_frog_img)) {
-        g_has_frog_img = true;
-        return;
-    }
 }
 
 void load_coin_sprite(void) {
@@ -1397,11 +1392,6 @@ void load_coin_sprite(void) {
     }
 
     if (image_load_from_file("assets\\media\\COIN.png", &g_coin_img)) {
-        g_has_coin_img = true;
-        return;
-    }
-
-    if (image_load_from_file("D:\\Files\\Project\\Reverse Engineer\\ZuPather - Zuma Deluxe Path Maker\\assets\\media\\COIN.png", &g_coin_img)) {
         g_has_coin_img = true;
         return;
     }
@@ -1997,11 +1987,6 @@ void load_level_preview_assets(void) {
                 snprintf(path_buf, sizeof(path_buf), "assets\\media\\%s.png", s_ball_files[i]);
                 if (image_load_from_file(path_buf, &g_ball_imgs[i])) {
                     g_has_ball_imgs[i] = true;
-                } else {
-                    snprintf(path_buf, sizeof(path_buf), "D:\\Files\\Project\\Reverse Engineer\\ZuPather - Zuma Deluxe Path Maker\\assets\\media\\%s.png", s_ball_files[i]);
-                    if (image_load_from_file(path_buf, &g_ball_imgs[i])) {
-                        g_has_ball_imgs[i] = true;
-                    }
                 }
             }
             if (g_has_ball_imgs[i]) {
@@ -2020,8 +2005,6 @@ void load_level_preview_assets(void) {
             if (image_load_from_file(skull_path, &g_skull_img)) {
                 g_has_skull_img = true;
             } else if (image_load_from_file("assets\\media\\SKULL.png", &g_skull_img)) {
-                g_has_skull_img = true;
-            } else if (image_load_from_file("D:\\Files\\Project\\Reverse Engineer\\ZuPather - Zuma Deluxe Path Maker\\assets\\media\\SKULL.png", &g_skull_img)) {
                 g_has_skull_img = true;
             }
         }
@@ -3740,11 +3723,6 @@ void load_splash_image(void) {
     }
 
     if (image_load_from_file("assets\\media\\ZuSPLASHscreen.jpg", &g_splash_img)) {
-        g_has_splash_img = true;
-        return;
-    }
-
-    if (image_load_from_file("D:\\Files\\Project\\Reverse Engineer\\ZuPather - Zuma Deluxe Path Maker\\assets\\media\\ZuSPLASHscreen.jpg", &g_splash_img)) {
         g_has_splash_img = true;
         return;
     }

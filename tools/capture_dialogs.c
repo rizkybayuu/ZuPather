@@ -89,9 +89,7 @@ static HDC create_dib_dc(int width, int height, HBITMAP *out_bm, uint32_t **out_
 }
 
 static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
-    char path1[MAX_PATH];
     char path2[MAX_PATH];
-    snprintf(path1, sizeof(path1), "C:\\Users\\Rizky Bayuu\\.gemini\\antigravity\\brain\\388ab8fd-0878-462a-a68f-59e826fc8485\\%s", filename);
     snprintf(path2, sizeof(path2), "docs\\mockups\\%s", filename);
 
     uint8_t *rgba = (uint8_t*)malloc(w * h * 4);
@@ -103,12 +101,10 @@ static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
         rgba[i * 4 + 3] = 255;                         /* A */
     }
 
-    stbi_write_png(path1, w, h, 4, rgba, w * 4);
     stbi_write_png(path2, w, h, 4, rgba, w * 4);
 
     /* Also write _v048 version to bust any browser webview image caching */
     char v_name[MAX_PATH];
-    char path1_v[MAX_PATH];
     char path2_v[MAX_PATH];
     const char *dot = strrchr(filename, '.');
     if (dot) {
@@ -117,9 +113,7 @@ static void save_png(uint32_t *pixels, int w, int h, const char *filename) {
     } else {
         snprintf(v_name, sizeof(v_name), "%s_v048", filename);
     }
-    snprintf(path1_v, sizeof(path1_v), "C:\\Users\\Rizky Bayuu\\.gemini\\antigravity\\brain\\388ab8fd-0878-462a-a68f-59e826fc8485\\%s", v_name);
     snprintf(path2_v, sizeof(path2_v), "docs\\mockups\\%s", v_name);
-    stbi_write_png(path1_v, w, h, 4, rgba, w * 4);
     stbi_write_png(path2_v, w, h, 4, rgba, w * 4);
 
     free(rgba);

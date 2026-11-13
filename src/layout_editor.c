@@ -3772,7 +3772,7 @@ static bool popcap_font_load(
         snprintf(txt_path, sizeof(txt_path), "%s\\..\\Zuma Compleluxe\\fonts\\%s.txt", root_dir, font_name);
     }
     if (GetFileAttributesA(txt_path) == INVALID_FILE_ATTRIBUTES) {
-        snprintf(txt_path, sizeof(txt_path), "D:\\Files\\Project\\Reverse Engineer\\Zuma Compleluxe\\fonts\\%s.txt", font_name);
+        snprintf(txt_path, sizeof(txt_path), "..\\Zuma Compleluxe\\fonts\\%s.txt", font_name);
     }
     if (GetFileAttributesA(txt_path) == INVALID_FILE_ATTRIBUTES) return false;
 
@@ -3790,7 +3790,7 @@ static bool popcap_font_load(
         if (!layout_get_zuma_asset_path(mask_name, mask_path, sizeof(mask_path))) {
             snprintf(mask_path, sizeof(mask_path), "%s\\fonts\\%s.gif", root_dir, mask_name);
             if (GetFileAttributesA(mask_path) == INVALID_FILE_ATTRIBUTES) {
-                snprintf(mask_path, sizeof(mask_path), "D:\\Files\\Project\\Reverse Engineer\\Zuma Compleluxe\\fonts\\%s.gif", mask_name);
+                snprintf(mask_path, sizeof(mask_path), "..\\Zuma Compleluxe\\fonts\\%s.gif", mask_name);
             }
         }
         if (GetFileAttributesA(mask_path) != INVALID_FILE_ATTRIBUTES) {
@@ -3805,7 +3805,7 @@ static bool popcap_font_load(
         if (!layout_get_zuma_asset_path(outline_name, out_path, sizeof(out_path))) {
             snprintf(out_path, sizeof(out_path), "%s\\fonts\\%s.gif", root_dir, outline_name);
             if (GetFileAttributesA(out_path) == INVALID_FILE_ATTRIBUTES) {
-                snprintf(out_path, sizeof(out_path), "D:\\Files\\Project\\Reverse Engineer\\Zuma Compleluxe\\fonts\\%s.gif", outline_name);
+                snprintf(out_path, sizeof(out_path), "..\\Zuma Compleluxe\\fonts\\%s.gif", outline_name);
             }
         }
         if (GetFileAttributesA(out_path) != INVALID_FILE_ATTRIBUTES) {

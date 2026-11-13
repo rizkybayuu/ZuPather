@@ -70,6 +70,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Synchronized teleportation directional flow arrows and clamping/loose halo colors and opacity scaling (`select_state`) when paths are unselected or hovered.
 - **Auto-Updater Asset Selector Hardening (`src/dialog_modals.c`)**:
   - Removed the brittle `strchr(..., ']')` bound in `select_best_release_asset` (using the full JSON buffer limit) and prioritized `.zip` release archives (`+70`) over bare `.exe` assets (`+50`) on Windows.
+- **Portable Relative Asset & Capture Paths (`src/zupather_state.c`, `src/layout_editor.c`, `tools/capture_dialogs.c`)**:
+  - Removed developer-specific absolute fallback paths in favor of executable-relative and workspace-relative paths for clean portability across clones.
 
 
 ## [0.4.1.1] - 2026-11-08
