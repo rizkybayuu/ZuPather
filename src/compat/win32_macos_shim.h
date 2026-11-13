@@ -933,6 +933,7 @@ typedef struct _SYSTEMTIME {
 /* Cursor Identifiers (IDC_*) */
 #define IDC_ARROW                ((LPCSTR)32512)
 #define IDC_IBEAM                ((LPCSTR)32513)
+#define IDC_WAIT                 ((LPCSTR)32514)
 #define IDC_CROSS                ((LPCSTR)32515)
 #define IDC_SIZEALL              ((LPCSTR)32646)
 #define IDC_SIZENWSE             ((LPCSTR)32642)
@@ -1574,6 +1575,50 @@ BOOL    WritePrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lp
 #ifndef DT_NOCLIP
 #define DT_NOCLIP 0x00000100
 #endif
+
+#ifndef EM_SETMARGINS
+#define EM_SETMARGINS 0x00D3
+#endif
+#ifndef EC_LEFTMARGIN
+#define EC_LEFTMARGIN 0x0001
+#endif
+#ifndef EC_RIGHTMARGIN
+#define EC_RIGHTMARGIN 0x0002
+#endif
+
+#ifndef WVR_REDRAW
+#define WVR_REDRAW 0x0300
+#endif
+
+typedef struct tagNCCALCSIZE_PARAMS {
+    RECT  rgrc[3];
+    void *lppos;
+} NCCALCSIZE_PARAMS, *LPNCCALCSIZE_PARAMS;
+
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1
+#define DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1 19
+#endif
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+#ifndef DWMWA_WINDOW_CORNER_PREFERENCE
+#define DWMWA_WINDOW_CORNER_PREFERENCE 33
+#endif
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWCP_ROUNDSMALL
+#define DWMWCP_ROUNDSMALL 3
+#endif
+
+#ifndef LoadCursorA
+#define LoadCursorA LoadCursor
+#endif
+
+static inline void OutputDebugStringA(LPCSTR lpOutputString) {
+    if (lpOutputString) fprintf(stderr, "%s", lpOutputString);
+}
+#define OutputDebugString OutputDebugStringA
 
 static inline BOOL SetRectEmpty(LPRECT lprc) {
     if (!lprc) return FALSE;

@@ -97,10 +97,19 @@ jobs:
         run: |
           cmake --build build --config Release
 
+      - name: Verify Self-Contained Static Linking & Resources
+        run: |
+          otool -L build/ZuPather.app/Contents/MacOS/ZuPather
+          if otool -L build/ZuPather.app/Contents/MacOS/ZuPather | grep -E "homebrew|usr/local|libwebp|libzstd"; then
+            echo "ERROR: Dynamic Homebrew library dependency detected!"
+            exit 1
+          fi
+          test -f build/ZuPather.app/Contents/Resources/ZuPather.icns
+
       - name: Package macOS App Bundle
         run: |
           cd build
-          zip -r ZuPather-macOS.zip ZuPather.app
+          zip -ry ZuPather-macOS.zip ZuPather.app
 
       - name: Upload macOS App Bundle Artifact
         uses: actions/upload-artifact@v4

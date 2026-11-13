@@ -72,6 +72,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Removed the brittle `strchr(..., ']')` bound in `select_best_release_asset` (using the full JSON buffer limit) and prioritized `.zip` release archives (`+70`) over bare `.exe` assets (`+50`) on Windows.
 - **Portable Relative Asset & Capture Paths (`src/zupather_state.c`, `src/layout_editor.c`, `tools/capture_dialogs.c`)**:
   - Removed developer-specific absolute fallback paths in favor of executable-relative and workspace-relative paths for clean portability across clones.
+- **macOS Compatibility, Cocoa Input, CoreGraphics Clipping & Self-Contained Static Linking (`src/ui/zupather_clay.h`, `src/compat/win32_macos_shim.h`, `src/compat/win32_macos_gdi.m`, `src/compat/win32_macos_user.m`, `src/dialog_modals.c`, `CMakeLists.txt`, `build_macos.command`, `.github/workflows/build.yml`)**:
+  - Guarded `<windows.h>` with `#if defined(_WIN32) && !defined(__APPLE__)` in `src/ui/zupather_clay.h` and added missing Win32 shim declarations (`NCCALCSIZE_PARAMS`, `WVR_REDRAW`, `EM_SETMARGINS`, `EC_*MARGIN`, `DWMWA_*`, `DWMWCP_ROUNDSMALL`, `IDC_WAIT`, `LoadCursorA`, `OutputDebugStringA`).
+  - Replaced private `CGContextResetClip` with explicit `clipSaveDepth` `CGContextSaveGState`/`CGContextRestoreGState` tracking, clamped `RoundRect` corner radii, and upgraded `DrawTextA` to CoreText `CTTypesetter` multi-line wrapping and ellipsis truncation (`DT_WORDBREAK`, `DT_END_ELLIPSIS`, `DT_PATH_ELLIPSIS`).
+  - Implemented `CREATESTRUCTA` `WM_CREATE` payloads, `SWP_NOMOVE`/`SWP_NOSIZE` guards in `SetWindowPos`, `Edit` child text/backspace/`EN_CHANGE` handling, `A-Z`/`0-9` key mapping, child `WM_MOUSEWHEEL` routing, `TranslateAcceleratorA`, and `performKeyEquivalent:` so `Cmd+H` and editor shortcuts bypass AppKit menu interception cleanly.
+  - Configured `CMakeLists.txt` and `build_macos.command` to prefer static WebP/Zstd archives (`.a`), bundle generated `ZuPather.icns`, link `-lz`, and verify zero dynamic Homebrew dependencies via `otool -L` in CI (`build-macos`), while clarifying macOS browser-download prompt wording in the auto-updater.
 
 
 ## [0.4.1.1] - 2026-11-08

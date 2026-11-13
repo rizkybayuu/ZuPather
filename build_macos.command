@@ -116,6 +116,23 @@ if [ -d "$SCRIPT_DIR/assets" ]; then
     fi
 fi
 
+# Generate ZuPather.icns application icon if sips & iconutil are available
+if [ -f "$SCRIPT_DIR/assets/media/SMALLFROGonPAD.png" ] && command -v sips &> /dev/null && command -v iconutil &> /dev/null; then
+    ICONSET_DIR="$SCRIPT_DIR/.ZuPather.iconset"
+    rm -rf "$ICONSET_DIR"
+    mkdir -p "$ICONSET_DIR"
+    sips -z 16 16     "$SCRIPT_DIR/assets/media/SMALLFROGonPAD.png" --out "$ICONSET_DIR/icon_16x16.png" >/dev/null 2>&1 || true
+    sips -z 32 32     "$SCRIPT_DIR/assets/media/SMALLFROGonPAD.png" --out "$ICONSET_DIR/icon_16x16@2x.png" >/dev/null 2>&1 || true
+    sips -z 32 32     "$SCRIPT_DIR/assets/media/SMALLFROGonPAD.png" --out "$ICONSET_DIR/icon_32x32.png" >/dev/null 2>&1 || true
+    sips -z 64 64     "$SCRIPT_DIR/assets/media/SMALLFROGonPAD.png" --out "$ICONSET_DIR/icon_32x32@2x.png" >/dev/null 2>&1 || true
+    sips -z 128 128   "$SCRIPT_DIR/assets/media/SMALLFROGonPAD.png" --out "$ICONSET_DIR/icon_128x128.png" >/dev/null 2>&1 || true
+    sips -z 256 256   "$SCRIPT_DIR/assets/media/SMALLFROGonPAD.png" --out "$ICONSET_DIR/icon_128x128@2x.png" >/dev/null 2>&1 || true
+    sips -z 256 256   "$SCRIPT_DIR/assets/media/SMALLFROGonPAD.png" --out "$ICONSET_DIR/icon_256x256.png" >/dev/null 2>&1 || true
+    sips -z 512 512   "$SCRIPT_DIR/assets/media/SMALLFROGonPAD.png" --out "$ICONSET_DIR/icon_256x256@2x.png" >/dev/null 2>&1 || true
+    iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/ZuPather.icns" >/dev/null 2>&1 || true
+    rm -rf "$ICONSET_DIR"
+fi
+
 # 5. Compile directly via Apple Clang
 echo "[COMPILING] Building native binary with Apple Clang..."
 
@@ -146,12 +163,13 @@ clang -O2 \
     "$SCRIPT_DIR/src/compat/win32_macos_io.m" \
     -framework Cocoa \
     -framework Carbon \
+    -framework QuartzCore \
     -framework CoreGraphics \
     -framework CoreText \
     -framework ImageIO \
     -framework UniformTypeIdentifiers \
     $BREW_LDFLAGS \
-    $STATIC_DEPS -lm -lpthread \
+    $STATIC_DEPS -lz -lm -lpthread \
     -o "$MACOS_DIR/ZuPather"
 
 # 6. Ad-hoc codesign for immediate execution on macOS Gatekeeper

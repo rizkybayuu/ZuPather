@@ -64,6 +64,35 @@ elseif(APPLE)
     file(GLOB_RECURSE MACOS_BUNDLE_MEDIA "${CMAKE_CURRENT_SOURCE_DIR}/assets/media/*.*")
     set(MACOS_BUNDLE_RESOURCES ${MACOS_BUNDLE_FONTS} ${MACOS_BUNDLE_MEDIA})
 
+    set(MACOS_ICON_PNG "${CMAKE_CURRENT_SOURCE_DIR}/assets/media/SMALLFROGonPAD.png")
+    set(MACOS_ICON_ICNS "${CMAKE_CURRENT_BINARY_DIR}/ZuPather.icns")
+    if(EXISTS "${MACOS_ICON_PNG}")
+        execute_process(
+            COMMAND bash -c "
+                if command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+                    ICONSET=\"${CMAKE_CURRENT_BINARY_DIR}/ZuPather.iconset\"
+                    rm -rf \"\$ICONSET\" && mkdir -p \"\$ICONSET\"
+                    sips -z 16 16     \"${MACOS_ICON_PNG}\" --out \"\$ICONSET/icon_16x16.png\" >/dev/null 2>&1
+                    sips -z 32 32     \"${MACOS_ICON_PNG}\" --out \"\$ICONSET/icon_16x16@2x.png\" >/dev/null 2>&1
+                    sips -z 32 32     \"${MACOS_ICON_PNG}\" --out \"\$ICONSET/icon_32x32.png\" >/dev/null 2>&1
+                    sips -z 64 64     \"${MACOS_ICON_PNG}\" --out \"\$ICONSET/icon_32x32@2x.png\" >/dev/null 2>&1
+                    sips -z 128 128   \"${MACOS_ICON_PNG}\" --out \"\$ICONSET/icon_128x128.png\" >/dev/null 2>&1
+                    sips -z 256 256   \"${MACOS_ICON_PNG}\" --out \"\$ICONSET/icon_128x128@2x.png\" >/dev/null 2>&1
+                    sips -z 256 256   \"${MACOS_ICON_PNG}\" --out \"\$ICONSET/icon_256x256.png\" >/dev/null 2>&1
+                    sips -z 512 512   \"${CMAKE_CURRENT_SOURCE_DIR}/assets/media/SMALLFROGonPAD.png\" --out \"\$ICONSET/icon_256x256@2x.png\" >/dev/null 2>&1
+                    sips -z 512 512   \"${MACOS_ICON_PNG}\" --out \"\$ICONSET/icon_512x512.png\" >/dev/null 2>&1
+                    sips -z 1024 1024 \"${MACOS_ICON_PNG}\" --out \"\$ICONSET/icon_512x512@2x.png\" >/dev/null 2>&1
+                    iconutil -c icns \"\$ICONSET\" -o \"${MACOS_ICON_ICNS}\"
+                    rm -rf \"\$ICONSET\"
+                fi
+            "
+            RESULT_VARIABLE _ICNS_RES
+        )
+        if(_ICNS_RES EQUAL 0 AND EXISTS "${MACOS_ICON_ICNS}")
+            list(APPEND MACOS_BUNDLE_RESOURCES "${MACOS_ICON_ICNS}")
+        endif()
+    endif()
+
     set_source_files_properties(${MACOS_BUNDLE_RESOURCES} PROPERTIES
         MACOSX_PACKAGE_LOCATION "Resources"
     )
@@ -86,6 +115,7 @@ elseif(APPLE)
         MACOSX_BUNDLE_GUI_IDENTIFIER "com.rizkybayuu.zupather"
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_ICON_FILE "ZuPather.icns"
     )
 
     # Apple Native Frameworks
@@ -111,6 +141,42 @@ if(MINGW)
         -lsharpyuv
         -Wl,-Bdynamic
     )
+elseif(APPLE)
+    # Prefer static Homebrew/local archives so ZuPather.app stays self-contained
+    find_path(WEBP_APPLE_INCLUDE_DIR NAMES webp/decode.h
+        HINTS /opt/homebrew/opt/webp/include /opt/homebrew/include /usr/local/opt/webp/include /usr/local/include)
+    if(WEBP_APPLE_INCLUDE_DIR)
+        target_include_directories(ZuPather PRIVATE "${WEBP_APPLE_INCLUDE_DIR}")
+    endif()
+    find_library(WEBP_STATIC_MUX NAMES libwebpmux.a
+        HINTS /opt/homebrew/opt/webp/lib /opt/homebrew/lib /usr/local/opt/webp/lib /usr/local/lib)
+    find_library(WEBP_STATIC_DEMUX NAMES libwebpdemux.a
+        HINTS /opt/homebrew/opt/webp/lib /opt/homebrew/lib /usr/local/opt/webp/lib /usr/local/lib)
+    find_library(WEBP_STATIC_LIB NAMES libwebp.a
+        HINTS /opt/homebrew/opt/webp/lib /opt/homebrew/lib /usr/local/opt/webp/lib /usr/local/lib)
+    find_library(SHARPYUV_STATIC_LIB NAMES libsharpyuv.a
+        HINTS /opt/homebrew/opt/webp/lib /opt/homebrew/opt/libsharpyuv/lib /opt/homebrew/lib /usr/local/opt/webp/lib /usr/local/lib)
+    if(WEBP_STATIC_MUX AND WEBP_STATIC_DEMUX AND WEBP_STATIC_LIB)
+        target_link_libraries(ZuPather PRIVATE
+            "${WEBP_STATIC_MUX}"
+            "${WEBP_STATIC_DEMUX}"
+            "${WEBP_STATIC_LIB}"
+        )
+        if(SHARPYUV_STATIC_LIB)
+            target_link_libraries(ZuPather PRIVATE "${SHARPYUV_STATIC_LIB}")
+        endif()
+    else()
+        find_package(WebP CONFIG REQUIRED)
+        set(WEBP_LIBS WebP::webp WebP::webpdemux)
+        if(TARGET WebP::libwebpmux)
+            list(APPEND WEBP_LIBS WebP::libwebpmux)
+        elseif(TARGET WebP::webpmux)
+            list(APPEND WEBP_LIBS WebP::webpmux)
+        elseif(TARGET WebP::mux)
+            list(APPEND WEBP_LIBS WebP::mux)
+        endif()
+        target_link_libraries(ZuPather PRIVATE ${WEBP_LIBS})
+    endif()
 else()
     find_package(WebP CONFIG QUIET)
     if(WebP_FOUND)
@@ -146,6 +212,32 @@ if(MINGW)
         -lz
         -Wl,-Bdynamic
     )
+elseif(APPLE)
+    find_path(ZSTD_APPLE_INCLUDE_DIR NAMES zstd.h
+        HINTS /opt/homebrew/opt/zstd/include /opt/homebrew/include /usr/local/opt/zstd/include /usr/local/include)
+    if(ZSTD_APPLE_INCLUDE_DIR)
+        target_include_directories(ZuPather PRIVATE "${ZSTD_APPLE_INCLUDE_DIR}")
+    endif()
+    find_library(ZSTD_STATIC_LIB NAMES libzstd.a
+        HINTS /opt/homebrew/opt/zstd/lib /opt/homebrew/lib /usr/local/opt/zstd/lib /usr/local/lib)
+    if(ZSTD_STATIC_LIB)
+        target_link_libraries(ZuPather PRIVATE "${ZSTD_STATIC_LIB}")
+    else()
+        find_package(zstd CONFIG QUIET)
+        if(TARGET zstd::libzstd_static)
+            target_link_libraries(ZuPather PRIVATE zstd::libzstd_static)
+        elseif(TARGET zstd::libzstd_shared)
+            target_link_libraries(ZuPather PRIVATE zstd::libzstd_shared)
+        else()
+            target_link_libraries(ZuPather PRIVATE zstd)
+        endif()
+    endif()
+    find_package(ZLIB QUIET)
+    if(ZLIB_FOUND)
+        target_link_libraries(ZuPather PRIVATE ZLIB::ZLIB)
+    else()
+        target_link_libraries(ZuPather PRIVATE z)
+    endif()
 else()
     find_package(zstd CONFIG QUIET)
     if(zstd_FOUND)

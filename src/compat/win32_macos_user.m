@@ -90,6 +90,54 @@ static HWND g_main_hwnd = NULL;
 static HWND g_focus_hwnd = NULL;
 static HWND g_capture_hwnd = NULL;
 static POINT g_cursor_pos = { 0, 0 };
+static HACCEL g_active_accel = NULL;
+static BOOL s_has_pending_key_msg = FALSE;
+static MSG s_pending_key_msg;
+
+#ifndef VK_OEM_PERIOD
+#define VK_OEM_PERIOD 0xBE
+#endif
+
+static int zp_macos_vk_from_event(NSEvent *event) {
+    unsigned short keyCode = event.keyCode;
+    switch (keyCode) {
+        case 51:  return VK_BACK;
+        case 117: return VK_DELETE;
+        case 48:  return VK_TAB;
+        case 36:
+        case 76:  return VK_RETURN;
+        case 53:  return VK_ESCAPE;
+        case 49:  return VK_SPACE;
+        case 123: return VK_LEFT;
+        case 124: return VK_RIGHT;
+        case 126: return VK_UP;
+        case 125: return VK_DOWN;
+        case 114: return VK_INSERT;
+        case 122: return VK_F1;
+        case 120: return VK_F2;
+        case 24:  return VK_OEM_PLUS;
+        case 27:  return VK_OEM_MINUS;
+        case 43:  return VK_OEM_COMMA;
+        case 47:  return VK_OEM_PERIOD;
+        case 33:  return VK_OEM_4;
+        case 30:  return VK_OEM_6;
+        default:  break;
+    }
+    NSString *chars = event.charactersIgnoringModifiers;
+    if (chars.length > 0) {
+        unichar ch = [chars characterAtIndex:0];
+        if (ch >= 'a' && ch <= 'z') return 'A' + (int)(ch - 'a');
+        if (ch >= 'A' && ch <= 'Z') return (int)ch;
+        if (ch >= '0' && ch <= '9') return (int)ch;
+        if (ch == ',') return VK_OEM_COMMA;
+        if (ch == '.') return VK_OEM_PERIOD;
+        if (ch == '+' || ch == '=') return VK_OEM_PLUS;
+        if (ch == '-' || ch == '_') return VK_OEM_MINUS;
+        if (ch == '[') return VK_OEM_4;
+        if (ch == ']') return VK_OEM_6;
+    }
+    return 0;
+}
 
 /* Cocoa Application View Wrapper */
 @interface ZPContentView : NSView <NSTextInputClient> {
@@ -500,50 +548,117 @@ static int s_active_cb_selected_index = -1;
 }
 
 - (void)scrollWheel:(NSEvent *)event {
+    if (!hwndOwner) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     g_cursor_pos.x = (LONG)p.x;
     g_cursor_pos.y = (LONG)p.y;
 
     int delta = (int)(event.scrollingDeltaY * 40.0f);
     WPARAM wp = MAKEWPARAM(0, delta);
+
+    for (int i = hwndOwner->childCount - 1; i >= 0; --i) {
+        HWND child = hwndOwner->children[i];
+        if (child && child->visible && child->enabled && child->wndProc) {
+            if (p.x >= child->x && p.x < child->x + child->w &&
+                p.y >= child->y && p.y < child->y + child->h) {
+                LPARAM clp = MAKELPARAM((int)(p.x - child->x), (int)(p.y - child->y));
+                child->wndProc(child, WM_MOUSEWHEEL, wp, clp);
+                [self setNeedsDisplay:YES];
+                return;
+            }
+        }
+    }
+
     LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
     SendMessageA(hwndOwner, WM_MOUSEWHEEL, wp, lp);
     [self setNeedsDisplay:YES];
 }
 
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+    if (!hwndOwner || !self.window || ![self.window isKeyWindow]) return NO;
+    NSEventModifierFlags mods = event.modifierFlags;
+    if (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
+        [self keyDown:event];
+        return YES;
+    }
+    return [super performKeyEquivalent:event];
+}
+
 - (void)keyDown:(NSEvent *)event {
-    unsigned short keyCode = event.keyCode;
-    int vk = 0;
-    switch (keyCode) {
-        case 51: vk = VK_DELETE; break;
-        case 48: vk = VK_TAB; break;
-        case 36: vk = VK_RETURN; break;
-        case 53: vk = VK_ESCAPE; break;
-        case 49: vk = VK_SPACE; break;
-        case 123: vk = VK_LEFT; break;
-        case 124: vk = VK_RIGHT; break;
-        case 126: vk = VK_UP; break;
-        case 125: vk = VK_DOWN; break;
-        case 117: vk = VK_DELETE; break;
-        case 114: vk = VK_INSERT; break;
-        case 122: vk = VK_F1; break;
-        case 120: vk = VK_F2; break;
-        case 24: vk = VK_OEM_PLUS; break;
-        case 27: vk = VK_OEM_MINUS; break;
-        case 43: vk = VK_OEM_COMMA; break;
-        case 33: vk = VK_OEM_4; break;
-        case 30: vk = VK_OEM_6; break;
-        default: break;
+    if (!hwndOwner) return;
+    int vk = zp_macos_vk_from_event(event);
+    NSEventModifierFlags mods = event.modifierFlags;
+    BOOL hasModifier = (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
+
+    /* Live typing & backspace for focused Edit child controls */
+    if (!hasModifier && g_focus_hwnd && g_focus_hwnd->parent == hwndOwner &&
+        strcasecmp(g_focus_hwnd->className, "Edit") == 0) {
+        if (vk != VK_RETURN && vk != VK_ESCAPE && vk != VK_TAB) {
+            if (g_focus_hwnd->enabled && !(g_focus_hwnd->style & ES_READONLY)) {
+                if (vk == VK_BACK) {
+                    size_t len = strlen(g_focus_hwnd->windowText);
+                    if (len > 0) {
+                        while (len > 0 && ((unsigned char)g_focus_hwnd->windowText[len - 1] & 0xC0) == 0x80) {
+                            len--;
+                        }
+                        if (len > 0) len--;
+                        g_focus_hwnd->windowText[len] = '\0';
+                        if (g_focus_hwnd->wndProc) {
+                            g_focus_hwnd->wndProc(g_focus_hwnd, WM_CHAR, (WPARAM)'\b', 0);
+                        }
+                        SendMessageA(hwndOwner, WM_COMMAND,
+                                     MAKEWPARAM(g_focus_hwnd->idCtrl, EN_CHANGE),
+                                     (LPARAM)g_focus_hwnd);
+                    }
+                    [self setNeedsDisplay:YES];
+                    return;
+                }
+                NSString *chars = event.characters;
+                if (chars.length > 0) {
+                    unichar c = [chars characterAtIndex:0];
+                    if (c >= 32 && c < 127) {
+                        if (!(g_focus_hwnd->style & ES_NUMBER) || (c >= '0' && c <= '9')) {
+                            size_t len = strlen(g_focus_hwnd->windowText);
+                            if (len + 1 < sizeof(g_focus_hwnd->windowText)) {
+                                g_focus_hwnd->windowText[len] = (char)c;
+                                g_focus_hwnd->windowText[len + 1] = '\0';
+                                if (g_focus_hwnd->wndProc) {
+                                    g_focus_hwnd->wndProc(g_focus_hwnd, WM_CHAR, (WPARAM)c, 0);
+                                }
+                                SendMessageA(hwndOwner, WM_COMMAND,
+                                             MAKEWPARAM(g_focus_hwnd->idCtrl, EN_CHANGE),
+                                             (LPARAM)g_focus_hwnd);
+                            }
+                        }
+                    }
+                    [self setNeedsDisplay:YES];
+                    return;
+                }
+            }
+        }
+    }
+
+    /* MacBook Delete (keyCode 51) deletes canvas nodes when not editing text */
+    if (vk == VK_BACK) {
+        vk = VK_DELETE;
     }
 
     if (vk != 0) {
-        SendMessageA(hwndOwner, WM_KEYDOWN, (WPARAM)vk, 0);
+        memset(&s_pending_key_msg, 0, sizeof(s_pending_key_msg));
+        s_pending_key_msg.hwnd = hwndOwner;
+        s_pending_key_msg.message = WM_KEYDOWN;
+        s_pending_key_msg.wParam = (WPARAM)vk;
+        s_pending_key_msg.lParam = 0;
+        s_pending_key_msg.time = (DWORD)([event timestamp] * 1000.0);
+        s_has_pending_key_msg = TRUE;
     }
 
-    NSString *chars = event.characters;
-    if (chars.length > 0) {
-        unichar c = [chars characterAtIndex:0];
-        SendMessageA(hwndOwner, WM_CHAR, (WPARAM)c, 0);
+    if (!hasModifier) {
+        NSString *chars = event.characters;
+        if (chars.length > 0) {
+            unichar c = [chars characterAtIndex:0];
+            SendMessageA(hwndOwner, WM_CHAR, (WPARAM)c, 0);
+        }
     }
 
     [self setNeedsDisplay:YES];
@@ -623,6 +738,21 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
         }
     }
 
+    CREATESTRUCTA cs;
+    memset(&cs, 0, sizeof(cs));
+    cs.lpCreateParams = lpParam;
+    cs.hInstance      = hInstance;
+    cs.hMenu          = hMenu;
+    cs.hwndParent     = hWndParent;
+    cs.cy             = nHeight;
+    cs.cx             = nWidth;
+    cs.y              = Y;
+    cs.x              = X;
+    cs.style          = (LONG)dwStyle;
+    cs.lpszName       = lpWindowName;
+    cs.lpszClass      = lpClassName;
+    cs.dwExStyle      = dwExStyle;
+
     if (hWndParent && (dwStyle & WS_CHILD)) {
         /* Virtual Child Window */
         if (hWndParent->childCount >= hWndParent->childCap) {
@@ -632,7 +762,7 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
         }
         hWndParent->children[hWndParent->childCount++] = hwnd;
         if (hwnd->wndProc) {
-            hwnd->wndProc(hwnd, WM_CREATE, 0, (LPARAM)lpParam);
+            hwnd->wndProc(hwnd, WM_CREATE, 0, (LPARAM)&cs);
         }
         return hwnd;
     }
@@ -661,7 +791,7 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
 
     /* Trigger WM_CREATE */
     if (hwnd->wndProc) {
-        hwnd->wndProc(hwnd, WM_CREATE, 0, (LPARAM)lpParam);
+        hwnd->wndProc(hwnd, WM_CREATE, 0, (LPARAM)&cs);
     }
 
     if (hwnd->visible) {
@@ -673,6 +803,12 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
 
 BOOL DestroyWindow(HWND hWnd) {
     if (!hWnd) return FALSE;
+    if (g_focus_hwnd == hWnd || (g_focus_hwnd && g_focus_hwnd->parent == hWnd)) {
+        g_focus_hwnd = NULL;
+    }
+    if (g_capture_hwnd == hWnd || (g_capture_hwnd && g_capture_hwnd->parent == hWnd)) {
+        g_capture_hwnd = NULL;
+    }
     if (hWnd->wndProc) {
         hWnd->wndProc(hWnd, WM_DESTROY, 0, 0);
     }
@@ -777,8 +913,19 @@ BOOL MoveWindow(HWND hWnd, int X, int Y, int nWidth, int nHeight, BOOL bRepaint)
 }
 
 BOOL SetWindowPos(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, int cy, UINT uFlags) {
-    (void)hWndInsertAfter; (void)uFlags;
-    return MoveWindow(hWnd, X, Y, cx, cy, TRUE);
+    (void)hWndInsertAfter;
+    if (!hWnd) return FALSE;
+    int newX = (uFlags & SWP_NOMOVE) ? hWnd->x : X;
+    int newY = (uFlags & SWP_NOMOVE) ? hWnd->y : Y;
+    int newW = (uFlags & SWP_NOSIZE) ? hWnd->w : cx;
+    int newH = (uFlags & SWP_NOSIZE) ? hWnd->h : cy;
+    BOOL ok = MoveWindow(hWnd, newX, newY, newW, newH, !(uFlags & SWP_NOREDRAW));
+    if (uFlags & SWP_SHOWWINDOW) {
+        ShowWindow(hWnd, SW_SHOW);
+    } else if (uFlags & SWP_HIDEWINDOW) {
+        ShowWindow(hWnd, SW_HIDE);
+    }
+    return ok;
 }
 
 BOOL IsWindow(HWND hWnd) {
@@ -958,17 +1105,35 @@ BOOL GetMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax)
     (void)hWnd; (void)wMsgFilterMin; (void)wMsgFilterMax;
     ensure_nsapp();
 
+    s_has_pending_key_msg = FALSE;
     NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
                                         untilDate:[NSDate distantFuture]
                                            inMode:NSDefaultRunLoopMode
                                           dequeue:YES];
     if (!event) return FALSE;
 
-    [NSApp sendEvent:event];
+    BOOL handled = NO;
+    if ([event type] == NSEventTypeKeyDown &&
+        ([event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
+        NSWindow *kw = [NSApp keyWindow];
+        if (kw && [[kw contentView] isKindOfClass:[ZPContentView class]]) {
+            handled = [(ZPContentView *)[kw contentView] performKeyEquivalent:event];
+        }
+    }
+    if (!handled) {
+        [NSApp sendEvent:event];
+    }
 
     if (lpMsg) {
-        memset(lpMsg, 0, sizeof(MSG));
-        lpMsg->time = (DWORD)([event timestamp] * 1000.0);
+        if (s_has_pending_key_msg) {
+            *lpMsg = s_pending_key_msg;
+            s_has_pending_key_msg = FALSE;
+        } else {
+            memset(lpMsg, 0, sizeof(MSG));
+            lpMsg->time = (DWORD)([event timestamp] * 1000.0);
+        }
+    } else {
+        s_has_pending_key_msg = FALSE;
     }
     return TRUE;
 }
@@ -1000,7 +1165,13 @@ BOOL TranslateMessage(const MSG *lpMsg) {
 }
 
 LRESULT DispatchMessageA(const MSG *lpMsg) {
-    (void)lpMsg;
+    if (lpMsg && lpMsg->hwnd && lpMsg->message != 0) {
+        LRESULT res = SendMessageA(lpMsg->hwnd, lpMsg->message, lpMsg->wParam, lpMsg->lParam);
+        if (lpMsg->hwnd->nsView) {
+            [lpMsg->hwnd->nsView setNeedsDisplay:YES];
+        }
+        return res;
+    }
     return 0;
 }
 
@@ -1468,16 +1639,47 @@ HACCEL CreateAcceleratorTableA(LPACCEL paccel, int cAccel) {
     h->count = cAccel;
     h->accels = (ACCEL*)malloc((size_t)cAccel * sizeof(ACCEL));
     memcpy(h->accels, paccel, (size_t)cAccel * sizeof(ACCEL));
+    g_active_accel = (HACCEL)h;
     return (HACCEL)h;
 }
 
 int TranslateAcceleratorA(HWND hWnd, HACCEL hAccTable, LPMSG lpMsg) {
-    (void)hWnd; (void)hAccTable; (void)lpMsg;
+    if (!lpMsg || lpMsg->message != WM_KEYDOWN) return 0;
+    struct ZP_HACCEL__ *h = (struct ZP_HACCEL__*)(hAccTable ? hAccTable : g_active_accel);
+    if (!h || !h->accels || h->count <= 0) return 0;
+
+    HWND target = hWnd ? hWnd : lpMsg->hwnd;
+    if (!target) return 0;
+
+    BOOL ctrl  = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    BOOL shift = (GetKeyState(VK_SHIFT)   & 0x8000) != 0;
+    BOOL alt   = (GetKeyState(VK_MENU)    & 0x8000) != 0;
+    WORD key   = (WORD)lpMsg->wParam;
+
+    for (int i = 0; i < h->count; ++i) {
+        const ACCEL *a = &h->accels[i];
+        BOOL needCtrl  = (a->fVirt & FCONTROL) != 0;
+        BOOL needShift = (a->fVirt & FSHIFT) != 0;
+        BOOL needAlt   = (a->fVirt & FALT) != 0;
+        if (needCtrl != ctrl || needShift != shift || needAlt != alt) continue;
+
+        WORD accKey = a->key;
+        if (accKey >= 'a' && accKey <= 'z') accKey = (WORD)('A' + (accKey - 'a'));
+        WORD msgKey = key;
+        if (msgKey >= 'a' && msgKey <= 'z') msgKey = (WORD)('A' + (msgKey - 'a'));
+
+        if (accKey == msgKey) {
+            SendMessageA(target, WM_COMMAND, MAKEWPARAM(a->cmd, 1), 0);
+            if (target->nsView) [target->nsView setNeedsDisplay:YES];
+            return 1;
+        }
+    }
     return 0;
 }
 
 BOOL DestroyAcceleratorTable(HACCEL hAccel) {
     if (!hAccel) return FALSE;
+    if (g_active_accel == hAccel) g_active_accel = NULL;
     struct ZP_HACCEL__ *h = (struct ZP_HACCEL__*)hAccel;
     if (h->accels) free(h->accels);
     free(h);

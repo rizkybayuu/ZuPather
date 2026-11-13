@@ -62,6 +62,7 @@ struct ZP_HDC__ {
     COLORREF             bkColor;
     int                  bkMode;
     POINT                curPos;
+    int                  clipSaveDepth;
 };
 
 /* Stock Objects (Singletons) */
@@ -95,6 +96,10 @@ HDC CreateCompatibleDC(HDC hdc) {
 BOOL DeleteDC(HDC hdc) {
     if (!hdc) return FALSE;
     struct ZP_HDC__ *dc = (struct ZP_HDC__*)hdc;
+    while (dc->ctx && dc->clipSaveDepth > 0) {
+        CGContextRestoreGState(dc->ctx);
+        dc->clipSaveDepth--;
+    }
     if (dc->selectedPen && dc->selectedPen != &g_stock_null_pen) {
         free(dc->selectedPen);
     }
@@ -170,9 +175,14 @@ HGDIOBJ SelectObject(HDC hdc, HGDIOBJ h) {
 
     if (obj->type == ZP_OBJ_BITMAP) {
         struct ZP_HBITMAP__ *bmp = (struct ZP_HBITMAP__*)obj;
+        while (dc->ctx && dc->clipSaveDepth > 0) {
+            CGContextRestoreGState(dc->ctx);
+            dc->clipSaveDepth--;
+        }
         HGDIOBJ old = dc->selectedBitmap;
         dc->selectedBitmap = bmp;
         dc->ctx = bmp->cgContext;
+        dc->clipSaveDepth = 0;
         return old;
     } else if (obj->type == ZP_OBJ_PEN) {
         struct ZP_HPEN__ *pen = (struct ZP_HPEN__*)obj;
@@ -444,11 +454,16 @@ int SelectClipRgn(HDC hdc, HRGN hrgn) {
     if (!hdc) return 0;
     struct ZP_HDC__ *dc = (struct ZP_HDC__*)hdc;
     if (!dc->ctx) return 0;
+    while (dc->clipSaveDepth > 0) {
+        CGContextRestoreGState(dc->ctx);
+        dc->clipSaveDepth--;
+    }
     if (!hrgn) {
-        CGContextResetClip(dc->ctx);
         return 1;
     }
     struct ZP_HRGN__ *rgn = (struct ZP_HRGN__*)hrgn;
+    CGContextSaveGState(dc->ctx);
+    dc->clipSaveDepth++;
     CGContextClipToRect(dc->ctx, rgn->rect);
     return 1;
 }
@@ -534,11 +549,13 @@ BOOL RoundRect(HDC hdc, int left, int top, int right, int bottom, int width, int
     CGFloat h = (CGFloat)(bottom - top);
     if (w <= 0 || h <= 0) return TRUE;
 
-    CGFloat radius = (CGFloat)(width / 2);
-    if (radius <= 0) radius = 4.0f;
+    CGFloat rx = (width > 0) ? (CGFloat)width * 0.5f : 4.0f;
+    CGFloat ry = (height > 0) ? (CGFloat)height * 0.5f : rx;
+    if (rx > w * 0.5f) rx = w * 0.5f;
+    if (ry > h * 0.5f) ry = h * 0.5f;
 
     CGRect r = CGRectMake((CGFloat)left, (CGFloat)top, w, h);
-    CGPathRef path = CGPathCreateWithRoundedRect(r, radius, radius, NULL);
+    CGPathRef path = CGPathCreateWithRoundedRect(r, rx, ry, NULL);
 
     if (dc->selectedBrush && dc->selectedBrush != &g_stock_null_brush) {
         CGColorRef fillCol = create_cgcolor_from_colorref(dc->selectedBrush->color, 1.0f);
@@ -548,17 +565,27 @@ BOOL RoundRect(HDC hdc, int left, int top, int right, int bottom, int width, int
         CGColorRelease(fillCol);
     }
 
-    if (dc->selectedPen && dc->selectedPen != &g_stock_null_pen) {
+    if (dc->selectedPen && dc->selectedPen != &g_stock_null_pen && w > 1.0f && h > 1.0f) {
         CGColorRef strokeCol = create_cgcolor_from_colorref(dc->selectedPen->color, 1.0f);
         CGContextSetStrokeColorWithColor(ctx, strokeCol);
         CGContextSetLineWidth(ctx, (CGFloat)dc->selectedPen->width);
 
         CGFloat offset = 0.5f;
-        CGRect strokeR = CGRectMake((CGFloat)left + offset, (CGFloat)top + offset, w - 1.0f, h - 1.0f);
-        CGPathRef strokePath = CGPathCreateWithRoundedRect(strokeR, radius, radius, NULL);
-        CGContextAddPath(ctx, strokePath);
-        CGContextStrokePath(ctx);
-        CGPathRelease(strokePath);
+        CGFloat sw = w - 1.0f;
+        CGFloat sh = h - 1.0f;
+        CGFloat srx = rx;
+        CGFloat sry = ry;
+        if (srx > sw * 0.5f) srx = sw * 0.5f;
+        if (sry > sh * 0.5f) sry = sh * 0.5f;
+        CGRect strokeR = CGRectMake((CGFloat)left + offset, (CGFloat)top + offset, sw, sh);
+        if (srx > 0.0f && sry > 0.0f) {
+            CGPathRef strokePath = CGPathCreateWithRoundedRect(strokeR, srx, sry, NULL);
+            CGContextAddPath(ctx, strokePath);
+            CGContextStrokePath(ctx);
+            CGPathRelease(strokePath);
+        } else {
+            CGContextStrokeRect(ctx, strokeR);
+        }
         CGColorRelease(strokeCol);
     }
 
@@ -919,7 +946,13 @@ int DrawTextA(HDC hdc, LPCSTR lpchText, int cchText, LPRECT lprc, UINT format) {
     struct ZP_HDC__ *dc = (struct ZP_HDC__*)hdc;
 
     size_t len = (cchText < 0) ? strlen(lpchText) : (size_t)cchText;
-    if (len == 0) return 0;
+    if (len == 0) {
+        if (format & DT_CALCRECT) {
+            lprc->right = lprc->left;
+            lprc->bottom = lprc->top;
+        }
+        return 0;
+    }
 
     CFStringRef str = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8*)lpchText, len, kCFStringEncodingUTF8, false);
     if (!str) {
@@ -943,55 +976,205 @@ int DrawTextA(HDC hdc, LPCSTR lpchText, int cchText, LPRECT lprc, UINT format) {
                                                &kCFTypeDictionaryKeyCallBacks,
                                                &kCFTypeDictionaryValueCallBacks);
 
-    CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, str, attrs);
-    CTLineRef line = CTLineCreateWithAttributedString(attrStr);
+    BOOL isSingleLine = ((format & DT_SINGLELINE) != 0) && (memchr(lpchText, '\n', len) == NULL);
 
-    CGFloat ascent = 0, descent = 0, leading = 0;
-    double lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
-    CGFloat lineHeight = ascent + descent;
+    if (isSingleLine) {
+        CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, str, attrs);
+        CTLineRef line = CTLineCreateWithAttributedString(attrStr);
 
-    if (format & DT_CALCRECT) {
-        lprc->right = lprc->left + (LONG)ceil(lineWidth);
-        lprc->bottom = lprc->top + (LONG)ceil(lineHeight);
+        CGFloat ascent = 0, descent = 0, leading = 0;
+        double lineWidth = CTLineGetTypographicBounds(line, &ascent, &descent, &leading);
+        CGFloat lineHeight = ascent + descent;
+
+        if (format & DT_CALCRECT) {
+            lprc->right = lprc->left + (LONG)ceil(lineWidth);
+            lprc->bottom = lprc->top + (LONG)ceil(lineHeight);
+            CFRelease(line);
+            CFRelease(attrStr);
+            CFRelease(attrs);
+            CGColorRelease(textCol);
+            CFRelease(font);
+            CFRelease(str);
+            return (int)ceil(lineHeight);
+        }
+
+        CGContextRef ctx = dc->ctx;
+        if (ctx) {
+            CTLineRef drawLine = (CTLineRef)CFRetain(line);
+            double drawWidth = lineWidth;
+            double availW = (double)(lprc->right - lprc->left);
+
+            if (availW > 0.0 && (format & (DT_END_ELLIPSIS | DT_PATH_ELLIPSIS)) && lineWidth > availW) {
+                CFAttributedStringRef ellAttr = CFAttributedStringCreate(kCFAllocatorDefault, CFSTR("..."), attrs);
+                CTLineRef ellLine = CTLineCreateWithAttributedString(ellAttr);
+                CTLineTruncationType truncType = (format & DT_PATH_ELLIPSIS) ? kCTLineTruncationMiddle : kCTLineTruncationEnd;
+                CTLineRef trunc = CTLineCreateTruncatedLine(line, availW, truncType, ellLine);
+                if (trunc) {
+                    CFRelease(drawLine);
+                    drawLine = trunc;
+                    drawWidth = CTLineGetTypographicBounds(drawLine, NULL, NULL, NULL);
+                }
+                CFRelease(ellLine);
+                CFRelease(ellAttr);
+            }
+
+            CGFloat x = (CGFloat)lprc->left;
+            CGFloat y = (CGFloat)lprc->top;
+
+            if (format & DT_CENTER) {
+                x = (CGFloat)lprc->left + ((CGFloat)(lprc->right - lprc->left) - (CGFloat)drawWidth) / 2.0f;
+            } else if (format & DT_RIGHT) {
+                x = (CGFloat)lprc->right - (CGFloat)drawWidth;
+            }
+
+            if (format & DT_VCENTER) {
+                y = (CGFloat)lprc->top + ((CGFloat)(lprc->bottom - lprc->top) - lineHeight) / 2.0f;
+            } else if (format & DT_BOTTOM) {
+                y = (CGFloat)lprc->bottom - lineHeight;
+            }
+
+            CGContextSaveGState(ctx);
+            if (!(format & DT_NOCLIP) && lprc->right > lprc->left && lprc->bottom > lprc->top) {
+                CGContextClipToRect(ctx, CGRectMake((CGFloat)lprc->left, (CGFloat)lprc->top,
+                                                    (CGFloat)(lprc->right - lprc->left),
+                                                    (CGFloat)(lprc->bottom - lprc->top)));
+            }
+            CGContextSetTextMatrix(ctx, CGAffineTransformMakeScale(1.0f, -1.0f));
+            CGContextSetTextPosition(ctx, x, y + ascent);
+            CTLineDraw(drawLine, ctx);
+            CGContextRestoreGState(ctx);
+            CFRelease(drawLine);
+        }
+
         CFRelease(line);
         CFRelease(attrStr);
         CFRelease(attrs);
         CGColorRelease(textCol);
         CFRelease(font);
         CFRelease(str);
-        return (int)lineHeight;
+        return (int)ceil(lineHeight);
     }
 
-    CGContextRef ctx = dc->ctx;
+    /* Multi-line / DT_WORDBREAK Layout Engine via CoreText CTTypesetter */
+    CFIndex totalLen = CFStringGetLength(str);
+    CGFloat fontAscent = CTFontGetAscent(font);
+    CGFloat fontDescent = CTFontGetDescent(font);
+    CGFloat fontLeading = CTFontGetLeading(font);
+    CGFloat defaultLineH = ceil(fontAscent + fontDescent + (fontLeading > 0.0f ? fontLeading : 2.0f));
+    if (defaultLineH < 12.0f) defaultLineH = 12.0f;
+
+    CGFloat boxW = (lprc->right > lprc->left) ? (CGFloat)(lprc->right - lprc->left) : 0.0f;
+    BOOL doWrap = ((format & DT_WORDBREAK) != 0) && (boxW > 4.0f);
+    double maxWidth = doWrap ? (double)boxW : 100000.0;
+
+    CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, str, attrs);
+    CTTypesetterRef typesetter = CTTypesetterCreateWithAttributedString(attrStr);
+
+    double maxSeenW = 0.0;
+    CGFloat curY = (CGFloat)lprc->top;
+    CGContextRef ctx = (format & DT_CALCRECT) ? NULL : dc->ctx;
+
     if (ctx) {
-        CGFloat x = (CGFloat)lprc->left;
-        CGFloat y = (CGFloat)lprc->top;
-
-        if (format & DT_CENTER) {
-            x = (CGFloat)lprc->left + ((CGFloat)(lprc->right - lprc->left) - (CGFloat)lineWidth) / 2.0f;
-        } else if (format & DT_RIGHT) {
-            x = (CGFloat)lprc->right - (CGFloat)lineWidth;
-        }
-
-        if (format & DT_VCENTER) {
-            y = (CGFloat)lprc->top + ((CGFloat)(lprc->bottom - lprc->top) - lineHeight) / 2.0f;
-        }
-
         CGContextSaveGState(ctx);
-        CGContextSetTextMatrix(ctx, CGAffineTransformMakeScale(1.0f, -1.0f));
-        CGContextSetTextPosition(ctx, x, y + ascent);
-        CTLineDraw(line, ctx);
+        if (!(format & DT_NOCLIP) && lprc->right > lprc->left && lprc->bottom > lprc->top) {
+            CGContextClipToRect(ctx, CGRectMake((CGFloat)lprc->left, (CGFloat)lprc->top,
+                                                (CGFloat)(lprc->right - lprc->left),
+                                                (CGFloat)(lprc->bottom - lprc->top)));
+        }
+    }
+
+    CFIndex idx = 0;
+    while (idx <= totalLen) {
+        /* Locate next explicit '\n' boundary */
+        CFIndex paraEnd = idx;
+        while (paraEnd < totalLen) {
+            UniChar ch = CFStringGetCharacterAtIndex(str, paraEnd);
+            if (ch == '\n') break;
+            paraEnd++;
+        }
+        CFIndex trimEnd = paraEnd;
+        if (trimEnd > idx && CFStringGetCharacterAtIndex(str, trimEnd - 1) == '\r') {
+            trimEnd--;
+        }
+
+        if (trimEnd == idx) {
+            /* Blank paragraph line */
+            curY += defaultLineH;
+        } else {
+            CFIndex pos = idx;
+            while (pos < trimEnd) {
+                CFIndex count = doWrap ? CTTypesetterSuggestLineBreak(typesetter, pos, maxWidth) : (trimEnd - pos);
+                if (count <= 0) count = 1;
+                if (pos + count > trimEnd) count = trimEnd - pos;
+
+                CTLineRef segLine = CTTypesetterCreateLine(typesetter, CFRangeMake(pos, count));
+                if (segLine) {
+                    CGFloat la = 0, ld = 0, ll = 0;
+                    double lw = CTLineGetTypographicBounds(segLine, &la, &ld, &ll);
+                    if (lw > maxSeenW) maxSeenW = lw;
+                    CGFloat lh = ceil(la + ld + (ll > 0.0f ? ll : 2.0f));
+                    if (lh < defaultLineH) lh = defaultLineH;
+
+                    if (ctx) {
+                        CTLineRef drawSeg = (CTLineRef)CFRetain(segLine);
+                        double drawW = lw;
+                        if (!doWrap && boxW > 0.0f && (format & (DT_END_ELLIPSIS | DT_PATH_ELLIPSIS)) && lw > (double)boxW) {
+                            CFAttributedStringRef ellAttr = CFAttributedStringCreate(kCFAllocatorDefault, CFSTR("..."), attrs);
+                            CTLineRef ellLine = CTLineCreateWithAttributedString(ellAttr);
+                            CTLineTruncationType truncType = (format & DT_PATH_ELLIPSIS) ? kCTLineTruncationMiddle : kCTLineTruncationEnd;
+                            CTLineRef trunc = CTLineCreateTruncatedLine(segLine, (double)boxW, truncType, ellLine);
+                            if (trunc) {
+                                CFRelease(drawSeg);
+                                drawSeg = trunc;
+                                drawW = CTLineGetTypographicBounds(drawSeg, NULL, NULL, NULL);
+                            }
+                            CFRelease(ellLine);
+                            CFRelease(ellAttr);
+                        }
+
+                        CGFloat x = (CGFloat)lprc->left;
+                        if (format & DT_CENTER) {
+                            x = (CGFloat)lprc->left + (boxW - (CGFloat)drawW) / 2.0f;
+                        } else if (format & DT_RIGHT) {
+                            x = (CGFloat)lprc->right - (CGFloat)drawW;
+                        }
+                        CGContextSetTextMatrix(ctx, CGAffineTransformMakeScale(1.0f, -1.0f));
+                        CGContextSetTextPosition(ctx, x, curY + la);
+                        CTLineDraw(drawSeg, ctx);
+                        CFRelease(drawSeg);
+                    }
+                    curY += lh;
+                    CFRelease(segLine);
+                }
+                pos += count;
+            }
+        }
+
+        if (paraEnd >= totalLen) break;
+        idx = paraEnd + 1;
+        if (idx == totalLen) break; /* Trailing '\n' does not add extra blank row */
+    }
+
+    if (ctx) {
         CGContextRestoreGState(ctx);
     }
 
-    CFRelease(line);
+    CGFloat totalH = curY - (CGFloat)lprc->top;
+    if (format & DT_CALCRECT) {
+        if (!doWrap || boxW <= 0.0f) {
+            lprc->right = lprc->left + (LONG)ceil(maxSeenW);
+        }
+        lprc->bottom = lprc->top + (LONG)ceil(totalH);
+    }
+
+    CFRelease(typesetter);
     CFRelease(attrStr);
     CFRelease(attrs);
     CGColorRelease(textCol);
     CFRelease(font);
     CFRelease(str);
 
-    return (int)lineHeight;
+    return (int)ceil(totalH);
 }
 
 int DrawTextW(HDC hdc, LPCWSTR lpchText, int cchText, LPRECT lprc, UINT format) {

@@ -1,7 +1,11 @@
 #ifndef ZUPATHER_CLAY_H
 #define ZUPATHER_CLAY_H
 
+#if defined(_WIN32) && !defined(__APPLE__)
 #include <windows.h>
+#elif defined(__APPLE__)
+#include "../compat/win32_macos_shim.h"
+#endif
 #include <stdbool.h>
 #include "clay.h"
 

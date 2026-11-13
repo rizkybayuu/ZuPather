@@ -14378,7 +14378,11 @@ void handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
                      "  - Current Version: %s\n"
                      "  - Latest Version:  %s\n"
                      "  - Release Title:   %s\n\n"
+#if defined(__APPLE__)
+                     "Would you like to open the browser to download the latest macOS .zip package?",
+#else
                      "Would you like to download and install this update now?",
+#endif
                      ZUPATHER_VERSION_STR,
                      res->latest_tag,
                      clean_title);
