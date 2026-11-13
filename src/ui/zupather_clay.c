@@ -9,6 +9,36 @@ static uint8_t s_clay_arena_memory[8 * 1024 * 1024];
 static bool s_clay_initialized = false;
 static HDC s_measure_dc = NULL;
 
+static inline RECT zpc_clay_get_rect(Clay_ElementId id) {
+    Clay_ElementData d = Clay_GetElementData(id);
+    if (d.found) {
+        RECT r = {
+            (int)d.boundingBox.x,
+            (int)d.boundingBox.y,
+            (int)(d.boundingBox.x + d.boundingBox.width),
+            (int)(d.boundingBox.y + d.boundingBox.height)
+        };
+        return r;
+    }
+    RECT empty = {0, 0, 0, 0};
+    return empty;
+}
+
+static inline RECT zpc_clay_get_rect_def(Clay_ElementId id, int def_x, int def_y, int def_w, int def_h) {
+    Clay_ElementData d = Clay_GetElementData(id);
+    if (d.found) {
+        RECT r = {
+            (int)d.boundingBox.x,
+            (int)d.boundingBox.y,
+            (int)(d.boundingBox.x + d.boundingBox.width),
+            (int)(d.boundingBox.y + d.boundingBox.height)
+        };
+        return r;
+    }
+    RECT def_r = { def_x, def_y, def_x + def_w, def_y + def_h };
+    return def_r;
+}
+
 static void zupather_clay_error_handler(Clay_ErrorData errorData) {
     char buf[512];
     snprintf(buf, sizeof(buf), "[Clay Error] %.*s\n", (int)errorData.errorText.length, errorData.errorText.chars);
@@ -713,14 +743,7 @@ bool zupather_clay_layout_settings(
 
     Clay_EndLayout(0);
 
-    #define GET_RECT(id_literal) ({ \
-        Clay_ElementData _d = Clay_GetElementData(CLAY_ID(id_literal)); \
-        RECT _r = {0,0,0,0}; \
-        if (_d.found) { \
-            _r = (RECT){ (int)_d.boundingBox.x, (int)_d.boundingBox.y, (int)(_d.boundingBox.x + _d.boundingBox.width), (int)(_d.boundingBox.y + _d.boundingBox.height) }; \
-        } \
-        _r; \
-    })
+    #define GET_RECT(id_literal) zpc_clay_get_rect(CLAY_ID(id_literal))
 
     out_layout->rc_header_title = GET_RECT("SettingsHeaderTitle");
     out_layout->rc_header_sub = GET_RECT("SettingsHeaderSub");
@@ -832,16 +855,7 @@ bool zupather_clay_layout_update_status(
 
     Clay_EndLayout(0);
 
-    #define GET_RECT(id_str, def_x, def_y, def_w, def_h) ({ \
-        Clay_ElementData d = Clay_GetElementData(CLAY_ID(id_str)); \
-        RECT _r; \
-        if (d.found) { \
-            _r = (RECT){ (int)d.boundingBox.x, (int)d.boundingBox.y, (int)(d.boundingBox.x + d.boundingBox.width), (int)(d.boundingBox.y + d.boundingBox.height) }; \
-        } else { \
-            _r = (RECT){ (def_x), (def_y), (def_x) + (def_w), (def_y) + (def_h) }; \
-        } \
-        _r; \
-    })
+    #define GET_RECT(id_str, def_x, def_y, def_w, def_h) zpc_clay_get_rect_def(CLAY_ID(id_str), (def_x), (def_y), (def_w), (def_h))
 
     out_layout->rc_badge = GET_RECT("UpdateStatusBadge", 16, (has_progress ? 16 : 20), 32, 32);
     out_layout->rc_title = GET_RECT("UpdateStatusTitle", 58, (has_progress ? 14 : 18), width - 78, 20);
@@ -998,14 +1012,7 @@ bool zupather_clay_layout_map_manager(
 
     Clay_EndLayout(0);
 
-    #define GET_MM_RECT(id_str) ({ \
-        Clay_ElementData d = Clay_GetElementData(CLAY_ID(id_str)); \
-        RECT _r = {0}; \
-        if (d.found) { \
-            _r = (RECT){ (int)d.boundingBox.x, (int)d.boundingBox.y, (int)(d.boundingBox.x + d.boundingBox.width), (int)(d.boundingBox.y + d.boundingBox.height) }; \
-        } \
-        _r; \
-    })
+    #define GET_MM_RECT(id_str) zpc_clay_get_rect(CLAY_ID(id_str))
 
     out_layout->rc_header_title = GET_MM_RECT("MapManagerTitle");
     out_layout->rc_header_sub = GET_MM_RECT("MapManagerSub");
@@ -1155,14 +1162,7 @@ bool zupather_clay_layout_about(
 
     Clay_EndLayout(0);
 
-    #define GET_AB_RECT(id_str) ({ \
-        Clay_ElementData d = Clay_GetElementData(CLAY_ID(id_str)); \
-        RECT _r = {0}; \
-        if (d.found) { \
-            _r = (RECT){ (int)d.boundingBox.x, (int)d.boundingBox.y, (int)(d.boundingBox.x + d.boundingBox.width), (int)(d.boundingBox.y + d.boundingBox.height) }; \
-        } \
-        _r; \
-    })
+    #define GET_AB_RECT(id_str) zpc_clay_get_rect(CLAY_ID(id_str))
 
     out_layout->rc_icon = GET_AB_RECT("AboutIcon");
     out_layout->rc_title = GET_AB_RECT("AboutTitle");
@@ -1423,14 +1423,7 @@ bool zupather_clay_layout_shortcuts(
     Clay_EndLayout(0);
 
     /* Retrieve exact bounding boxes from Clay layout */
-    #define GET_SC_RECT(id) ({ \
-        Clay_ElementData d = Clay_GetElementData(id); \
-        RECT _r = {0}; \
-        if (d.found) { \
-            _r = (RECT){ (int)d.boundingBox.x, (int)d.boundingBox.y, (int)(d.boundingBox.x + d.boundingBox.width), (int)(d.boundingBox.y + d.boundingBox.height) }; \
-        } \
-        _r; \
-    })
+    #define GET_SC_RECT(id) zpc_clay_get_rect(id)
 
     out_layout->rc_header = GET_SC_RECT(CLAY_ID("ShortcutsHeader"));
     out_layout->rc_title = GET_SC_RECT(CLAY_ID("ShortcutsTitle"));
