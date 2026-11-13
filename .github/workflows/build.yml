@@ -147,8 +147,8 @@ jobs:
           cp artifact-windows/ZuPather.exe dist/
           cp README.md CHANGELOG.md LICENSE.md dist/
           cd dist
-          zip -r "ZuPather-${{ github.ref_name }}-windows.zip" *
-          rm -rf *
+          zip -r "ZuPather-${{ github.ref_name }}-windows.zip" ZuPather.exe README.md CHANGELOG.md LICENSE.md
+          rm -f ZuPather.exe README.md CHANGELOG.md LICENSE.md
           cd ..
           # Package macOS zip
           unzip artifact-macos/ZuPather-macOS.zip -d macos-tmp
