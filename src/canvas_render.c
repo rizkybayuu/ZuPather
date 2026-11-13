@@ -1324,7 +1324,7 @@ static void draw_arrow_halo_alpha(HDC hdc, const POINT *pts, int n_pts, bool is_
  * - Clamp/Loose: Translucent outer halo stroke on arrow matching curve halo exactly
  * - Priority >= 10: Scaled size and stroke thickness
  */
-static void draw_curve_directional_arrows(HDC hdc, BezierPath *bp, const RECT *rc_canvas, COLORREF arrow_col) {
+static void draw_curve_directional_arrows(HDC hdc, BezierPath *bp, const RECT *rc_canvas, COLORREF arrow_col, int select_state) {
     if (!bp || bp->node_count < 2) return;
     if (bp->cache.is_dirty) path_cache_update(bp);
     const PathCache *c = &bp->cache;
@@ -1401,7 +1401,10 @@ static void draw_curve_directional_arrows(HDC hdc, BezierPath *bp, const RECT *r
                 r_pts[2].x = (LONG)roundf(r_cx - tx * tip_len - nx * wing_w);
                 r_pts[2].y = (LONG)roundf(r_cy - ty * tip_len - ny * wing_w);
 
-                HPEN tp_pen = CreatePen(PS_SOLID, arrow_pen_w, RGB(255, 255, 255));
+                COLORREF tp_col = (select_state == 2) ? RGB(255, 255, 255)
+                                : ((select_state == 1) ? RGB(205, 210, 218)
+                                : ((g_current_theme == THEME_DARK) ? RGB(155, 162, 172) : RGB(175, 180, 190)));
+                HPEN tp_pen = CreatePen(PS_SOLID, arrow_pen_w, tp_col);
                 HPEN prev_p = (HPEN)SelectObject(hdc, tp_pen);
                 Polyline(hdc, f_pts, 3);
                 Polyline(hdc, r_pts, 3);
@@ -1418,10 +1421,15 @@ static void draw_curve_directional_arrows(HDC hdc, BezierPath *bp, const RECT *r
 
                 COLORREF cur_arrow_col = get_priority_mixed_color(arrow_col, prio);
 
-                /* Translucent outer stroke for Clamping (Red) / Loose (White) */
+                /* Translucent outer stroke for Clamping (Red) / Loose (White), dimmed with select_state */
                 bool has_halo = (cl < -0.005f || cl > 0.005f);
-                COLORREF halo_col = (cl < -0.005f) ? RGB(255, 30, 30) : RGB(255, 255, 255);
-                float halo_op = has_halo ? fminf(1.0f, fabsf(cl)) : 0.0f;
+                float state_op_scale = (select_state == 2) ? 1.0f : ((select_state == 1) ? 0.65f : 0.35f);
+                COLORREF clamp_halo = (select_state == 2) ? RGB(255, 30, 30)
+                                    : ((select_state == 1) ? RGB(205, 55, 55) : RGB(155, 65, 68));
+                COLORREF loose_halo = (select_state == 2) ? RGB(255, 255, 255)
+                                    : ((select_state == 1) ? RGB(215, 215, 222) : RGB(165, 172, 184));
+                COLORREF halo_col = (cl < -0.005f) ? clamp_halo : loose_halo;
+                float halo_op = has_halo ? (fminf(1.0f, fabsf(cl)) * state_op_scale) : 0.0f;
 
                 if (tun == 1) {
                     /* Unhittable (Tunnel): Open V-shaped line arrow */
@@ -2575,7 +2583,7 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
         render_path_trajectory_with_spans(mem_dc, bp, rc_canvas, curve_col, pen_width, select_state);
 
         /* A1. Render Real-time Directional Flow Arrows */
-        draw_curve_directional_arrows(mem_dc, bp, rc_canvas, arrow_col);
+        draw_curve_directional_arrows(mem_dc, bp, rc_canvas, arrow_col, select_state);
 
         /* A2. Render Active Attribute Drag Preview */
         if (is_active_path && g_var_dragging && g_curve_submode != CURVE_SUBMODE_DRAW) {

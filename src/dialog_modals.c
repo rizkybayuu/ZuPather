@@ -1100,7 +1100,7 @@ static LRESULT CALLBACK NewCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, L
                 bool is_pressed = (dis->itemState & ODS_SELECTED) != 0;
                 bool is_create = (dis->CtlID == ID_DLG_BTN_CREATE);
 
-                COLORREF bg_color = is_create ? (is_pressed ? RGB(18, 70, 140) : th->text_accent_blue)
+                COLORREF bg_color = is_create ? (is_pressed ? ((g_current_theme == THEME_DARK) ? RGB(72, 145, 210) : RGB(18, 70, 140)) : th->text_accent_blue)
                                               : (is_pressed ? th->btn_bg_pressed : th->btn_bg);
                 HBRUSH bg_brush = CreateSolidBrush(bg_color);
                 FillRect(dis->hDC, &dis->rcItem, bg_brush);
@@ -1118,7 +1118,7 @@ static LRESULT CALLBACK NewCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, L
                 GetWindowTextA(dis->hwndItem, text, sizeof(text));
 
                 SetBkMode(dis->hDC, TRANSPARENT);
-                COLORREF text_col = is_create ? RGB(255, 255, 255) : th->btn_text;
+                COLORREF text_col = is_create ? ((g_current_theme == THEME_DARK) ? RGB(12, 15, 20) : RGB(255, 255, 255)) : th->btn_text;
                 SetTextColor(dis->hDC, text_col);
                 SelectObject(dis->hDC, is_create ? g_font_primary_bold : g_font_primary_regular);
 
@@ -2593,7 +2593,7 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 bool is_pressed = (dis->itemState & ODS_SELECTED) != 0;
                 bool is_save = (dis->CtlID == ID_SAVE_BTN_SAVE);
 
-                COLORREF bg_color = is_save ? (is_pressed ? RGB(18, 70, 140) : th->text_accent_blue)
+                COLORREF bg_color = is_save ? (is_pressed ? ((g_current_theme == THEME_DARK) ? RGB(72, 145, 210) : RGB(18, 70, 140)) : th->text_accent_blue)
                                             : (is_pressed ? th->btn_bg_pressed : th->btn_bg);
                 HBRUSH bg_brush = CreateSolidBrush(bg_color);
                 FillRect(dis->hDC, &dis->rcItem, bg_brush);
@@ -2611,7 +2611,7 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 GetWindowTextA(dis->hwndItem, text, sizeof(text));
 
                 SetBkMode(dis->hDC, TRANSPARENT);
-                COLORREF text_col = is_save ? RGB(255, 255, 255) : th->btn_text;
+                COLORREF text_col = is_save ? ((g_current_theme == THEME_DARK) ? RGB(12, 15, 20) : RGB(255, 255, 255)) : th->btn_text;
                 SetTextColor(dis->hDC, text_col);
                 SelectObject(dis->hDC, is_save ? g_font_primary_bold : g_font_primary_regular);
 
@@ -4202,7 +4202,7 @@ static LRESULT CALLBACK RenameCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam
                 bool is_pressed = (dis->itemState & ODS_SELECTED) != 0;
                 bool is_ok = (dis->CtlID == ID_RENAME_BTN_OK);
 
-                COLORREF bg_color = is_ok ? (is_pressed ? RGB(18, 70, 140) : th->text_accent_blue)
+                COLORREF bg_color = is_ok ? (is_pressed ? ((g_current_theme == THEME_DARK) ? RGB(72, 145, 210) : RGB(18, 70, 140)) : th->text_accent_blue)
                                           : (is_pressed ? th->btn_bg_pressed : th->btn_bg);
                 HBRUSH bg_brush = CreateSolidBrush(bg_color);
                 FillRect(dis->hDC, &dis->rcItem, bg_brush);
@@ -4220,7 +4220,7 @@ static LRESULT CALLBACK RenameCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam
                 GetWindowTextA(dis->hwndItem, text, sizeof(text));
 
                 SetBkMode(dis->hDC, TRANSPARENT);
-                COLORREF text_col = is_ok ? RGB(255, 255, 255) : th->btn_text;
+                COLORREF text_col = is_ok ? ((g_current_theme == THEME_DARK) ? RGB(12, 15, 20) : RGB(255, 255, 255)) : th->btn_text;
                 SetTextColor(dis->hDC, text_col);
                 SelectObject(dis->hDC, is_ok ? g_font_primary_bold : g_font_primary_regular);
 
@@ -4813,7 +4813,7 @@ static LRESULT CALLBACK OpenCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 bool is_pressed = (dis->itemState & ODS_SELECTED) != 0;
                 bool is_select = (dis->CtlID == ID_OPEN_BTN_SELECT);
 
-                COLORREF bg_color = is_select ? (is_pressed ? RGB(18, 70, 140) : th->text_accent_blue)
+                COLORREF bg_color = is_select ? (is_pressed ? ((g_current_theme == THEME_DARK) ? RGB(72, 145, 210) : RGB(18, 70, 140)) : th->text_accent_blue)
                                               : (is_pressed ? th->btn_bg_pressed : th->btn_bg);
                 HBRUSH bg_brush = CreateSolidBrush(bg_color);
                 FillRect(dis->hDC, &dis->rcItem, bg_brush);
@@ -4831,7 +4831,7 @@ static LRESULT CALLBACK OpenCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 GetWindowTextA(dis->hwndItem, text, sizeof(text));
 
                 SetBkMode(dis->hDC, TRANSPARENT);
-                COLORREF text_col = is_select ? RGB(255, 255, 255) : th->btn_text;
+                COLORREF text_col = is_select ? ((g_current_theme == THEME_DARK) ? RGB(12, 15, 20) : RGB(255, 255, 255)) : th->btn_text;
                 SetTextColor(dis->hDC, text_col);
                 SelectObject(dis->hDC, is_select ? g_font_primary_bold : g_font_primary_regular);
 
@@ -5404,9 +5404,9 @@ static LRESULT CALLBACK ThemedNoticeModalProc(HWND hwnd, UINT msg, WPARAM wParam
                     border_color = th->btn_border;
                     text_color = th->btn_text;
                 } else {
-                    bg_color = is_pressed ? RGB(18, 70, 140) : th->text_accent_blue;
+                    bg_color = is_pressed ? ((g_current_theme == THEME_DARK) ? RGB(72, 145, 210) : RGB(18, 70, 140)) : th->text_accent_blue;
                     border_color = bg_color;
-                    text_color = RGB(255, 255, 255);
+                    text_color = (g_current_theme == THEME_DARK) ? RGB(12, 15, 20) : RGB(255, 255, 255);
                 }
 
                 HBRUSH bg_brush = CreateSolidBrush(bg_color);
@@ -6558,11 +6558,12 @@ static LRESULT CALLBACK ThemedConfirmModalProc(HWND hwnd, UINT msg, WPARAM wPara
                     if (data && data->is_danger) {
                         bg_col = is_pressed ? RGB(160, 35, 30) : RGB(210, 48, 40);
                         border_col = bg_col;
+                        text_col = RGB(255, 255, 255);
                     } else {
-                        bg_col = is_pressed ? RGB(18, 70, 140) : th->text_accent_blue;
+                        bg_col = is_pressed ? ((g_current_theme == THEME_DARK) ? RGB(72, 145, 210) : RGB(18, 70, 140)) : th->text_accent_blue;
                         border_col = bg_col;
+                        text_col = (g_current_theme == THEME_DARK) ? RGB(12, 15, 20) : RGB(255, 255, 255);
                     }
-                    text_col = RGB(255, 255, 255);
                 } else {
                     bg_col = is_pressed ? th->btn_bg_pressed : th->btn_bg;
                     border_col = th->btn_border;
@@ -10396,7 +10397,7 @@ static LRESULT CALLBACK RenameZumaMapModalProc(HWND hwnd, UINT msg, WPARAM wPara
                 bool is_pressed = (dis->itemState & ODS_SELECTED) != 0;
                 bool is_ok = (dis->CtlID == ID_RENAME_ZUMA_BTN_OK);
 
-                COLORREF bg_color = is_ok ? (is_pressed ? RGB(18, 70, 140) : th->text_accent_blue)
+                COLORREF bg_color = is_ok ? (is_pressed ? ((g_current_theme == THEME_DARK) ? RGB(72, 145, 210) : RGB(18, 70, 140)) : th->text_accent_blue)
                                           : (is_pressed ? th->btn_bg_pressed : th->btn_bg);
                 HBRUSH bg_brush = CreateSolidBrush(bg_color);
                 FillRect(dis->hDC, &dis->rcItem, bg_brush);
@@ -10414,7 +10415,7 @@ static LRESULT CALLBACK RenameZumaMapModalProc(HWND hwnd, UINT msg, WPARAM wPara
                 GetWindowTextA(dis->hwndItem, text, sizeof(text));
 
                 SetBkMode(dis->hDC, TRANSPARENT);
-                COLORREF text_col = is_ok ? RGB(255, 255, 255) : th->btn_text;
+                COLORREF text_col = is_ok ? ((g_current_theme == THEME_DARK) ? RGB(12, 15, 20) : RGB(255, 255, 255)) : th->btn_text;
                 SetTextColor(dis->hDC, text_col);
                 SelectObject(dis->hDC, is_ok ? g_font_primary_bold : g_font_primary_regular);
 
@@ -11665,8 +11666,8 @@ static LRESULT CALLBACK ManageLevelsModalProc(HWND hwnd, UINT msg, WPARAM wParam
                         text_color = th->text_dim;
                         border_color = th->btn_border;
                     } else {
-                        bg_color = is_pressed ? RGB(18, 70, 140) : th->text_accent_blue;
-                        text_color = RGB(255, 255, 255);
+                        bg_color = is_pressed ? ((g_current_theme == THEME_DARK) ? RGB(72, 145, 210) : RGB(18, 70, 140)) : th->text_accent_blue;
+                        text_color = (g_current_theme == THEME_DARK) ? RGB(12, 15, 20) : RGB(255, 255, 255);
                         border_color = th->text_accent_blue;
                     }
                 } else if (cid == ID_MANAGE_BTN_EXPORT) {
@@ -12279,7 +12280,13 @@ static void draw_settings_card(HDC hdc, int x, int y, int w, int h, const char *
         DrawTextA(hdc, title, -1, &rc_t, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
         SelectObject(hdc, old_f);
 
-
+        int sep_y = y + 28;
+        HPEN sep_pen = CreatePen(PS_SOLID, 1, card_bd);
+        HPEN old_sp = (HPEN)SelectObject(hdc, sep_pen);
+        MoveToEx(hdc, x + 12, sep_y, NULL);
+        LineTo(hdc, x + w - 12, sep_y);
+        SelectObject(hdc, old_sp);
+        DeleteObject(sep_pen);
     }
 }
 
@@ -12975,9 +12982,9 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 COLORREF text_col;
 
                 if (is_save) {
-                    bg_col = is_pressed ? RGB(18, 70, 140) : th->text_accent_blue;
+                    bg_col = is_pressed ? ((g_current_theme == THEME_DARK) ? RGB(72, 145, 210) : RGB(18, 70, 140)) : th->text_accent_blue;
                     border_col = bg_col;
-                    text_col = RGB(255, 255, 255);
+                    text_col = (g_current_theme == THEME_DARK) ? RGB(12, 15, 20) : RGB(255, 255, 255);
                 } else {
                     bg_col = is_pressed ? th->btn_bg_pressed : th->btn_bg;
                     border_col = th->btn_border;
@@ -13625,8 +13632,7 @@ static void select_best_release_asset(const char *json_buf, char *out_url, size_
     if (!assets_ptr) return;
 
     const char *p = assets_ptr;
-    const char *assets_end = strchr(p, ']');
-    if (!assets_end) assets_end = p + strlen(p);
+    const char *assets_end = p + strlen(p);
 
     int best_score = -1;
     char best_url[512] = {0};
@@ -13674,8 +13680,8 @@ static void select_best_release_asset(const char *json_buf, char *out_url, size_
 #else
                 /* Windows platform asset matching */
                 if (strstr(lower_name, "windows") || strstr(lower_name, "win64") || strstr(lower_name, "win32")) score += 100;
-                if (strstr(lower_name, ".zip")) score += 50;
-                if (strstr(lower_name, ".exe")) score += 60;
+                if (strstr(lower_name, ".zip")) score += 70;
+                if (strstr(lower_name, ".exe")) score += 50;
                 if (strstr(lower_name, "macos") || strstr(lower_name, "mac-") || strstr(lower_name, "darwin") || strstr(lower_name, "linux")) score -= 200;
 #endif
                 if (score > best_score) {
@@ -14566,15 +14572,27 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 HFONT font_to_use = g_font_primary_bold;
 
                 if (cid == ID_ABOUT_BTN_BUY_COFFEE) {
-                    /* Amber / Warm golden highlight */
-                    bg_col = is_pressed ? RGB(210, 130, 10) : RGB(235, 155, 15);
-                    text_col = RGB(255, 255, 255);
-                    border_col = RGB(200, 120, 10);
+                    /* Amber / Warm golden highlight (Theme Adaptive) */
+                    if (is_dark) {
+                        bg_col = is_pressed ? RGB(210, 130, 10) : RGB(235, 155, 15);
+                        text_col = RGB(12, 15, 20); /* High-contrast dark text on bright golden amber */
+                        border_col = RGB(200, 120, 10);
+                    } else {
+                        bg_col = is_pressed ? RGB(180, 105, 5) : RGB(215, 130, 10);
+                        text_col = RGB(255, 255, 255); /* Crisp white text on dark golden amber */
+                        border_col = RGB(160, 90, 5);
+                    }
                 } else if (cid == ID_ABOUT_BTN_CHECK_UPDATES) {
-                    /* Blue accent button */
-                    bg_col = is_pressed ? RGB(20, 85, 160) : th->text_accent_blue;
-                    text_col = RGB(255, 255, 255);
-                    border_col = th->text_accent_blue;
+                    /* Blue accent button (Theme Adaptive) */
+                    if (is_dark) {
+                        bg_col = is_pressed ? RGB(72, 145, 210) : th->text_accent_blue;
+                        text_col = RGB(12, 15, 20); /* High-contrast dark text on bright pastel sky blue */
+                        border_col = th->text_accent_blue;
+                    } else {
+                        bg_col = is_pressed ? RGB(18, 70, 140) : th->text_accent_blue;
+                        text_col = RGB(255, 255, 255); /* Crisp white text on dark navy blue */
+                        border_col = th->text_accent_blue;
+                    }
                 } else if (cid == ID_ABOUT_BTN_GITHUB) {
                     /* Standard framed button */
                     bg_col = is_pressed ? th->btn_bg_pressed : th->btn_bg;

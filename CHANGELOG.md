@@ -5,7 +5,7 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.5] - 2026-11-09
+## [0.5] - 2026-11-13
 
 ### Added
 - **Interactive Keyboard Shortcuts Modal & Strict "One Function = One Shortcut" Standard (`src/dialog_modals.c`, `src/dialog_modals.h`, `src/zupather_ui.c`, `src/ui/zupather_clay.c`, `src/ui/zupather_clay.h`, `src/compat/win32_macos_user.m`)**:
@@ -62,6 +62,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Silent INI persistence under section `[DismissedWarnings]` in `canvas\zupathconf.inf`.
 - **Immediate Real-Time Zuma Asset Auto-Loading (`src/dialog_modals.c`, `src/level_io.c`)**:
   - Selecting a Zuma Deluxe directory via `handle_set_zuma_folder` or toggling `Use Assets from Linked Zuma Folder` immediately synchronizes `g_use_zuma_assets`, reloads all game assets via `reload_all_game_assets()`, and repaints `g_hwnd_main` in real time.
+
+### Fixed
+- **Global Modal Card Header Separator Lines (`src/dialog_modals.c`)**:
+  - Added thin horizontal separator lines beneath section card headers in `Preferences` and related modal dialogs for consistent visual hierarchy.
+- **Teleportation Path Directional Arrow & Halo Deselection Opacity (`src/canvas_render.c`)**:
+  - Synchronized teleportation directional flow arrows and clamping/loose halo colors and opacity scaling (`select_state`) when paths are unselected or hovered.
+- **Auto-Updater Asset Selector Hardening (`src/dialog_modals.c`)**:
+  - Removed the brittle `strchr(..., ']')` bound in `select_best_release_asset` (using the full JSON buffer limit) and prioritized `.zip` release archives (`+70`) over bare `.exe` assets (`+50`) on Windows.
 
 
 ## [0.4.1.1] - 2026-11-08
