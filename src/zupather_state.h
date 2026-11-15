@@ -326,7 +326,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 
 #define RIGHT_PANEL_WIDTH         254
 #define TOOLBAR_NEEDED_WIDTH      620
-#define ZUPATHER_VERSION_STR      "v0.5"
+#define ZUPATHER_VERSION_STR      "v0.5.1"
 #define ZUPATHER_GITHUB_REPO_URL  "https://github.com/rizkybayuu/ZuPather"
 #define ZUPATHER_GITHUB_API_URL   "https://api.github.com/repos/rizkybayuu/ZuPather/releases/latest"
 #define ZUPATHER_KOFI_URL         "https://ko-fi.com/rizkybayuu_/tip"
@@ -435,6 +435,7 @@ typedef struct {
     int x;                          /* Top-Left X coordinate on canvas */
     int y;                          /* Top-Left Y coordinate on canvas */
     int pri;                        /* Rendering layer priority (default 1, min 0, max 99) */
+    int xml_order;                  /* Unified XML declaration order shared across Cutout & Sprite */
     char image_name[64];            /* Image basename without extension (e.g. "tunnel01") */
     char source_filepath[MAX_PATH]; /* Original source image file on disk */
     CanvasImage img;                /* Loaded image asset */
@@ -451,6 +452,7 @@ typedef struct {
     int x;                          /* Top-Left X coordinate on canvas */
     int y;                          /* Top-Left Y coordinate on canvas */
     int pri;                        /* Rendering layer priority (default 1, min 0, max 99) */
+    int xml_order;                  /* Unified XML declaration order shared across Cutout & Sprite */
     char image_name[64];            /* Image basename without extension (e.g. "sprite01") */
     char source_filepath[MAX_PATH]; /* Original source image file on disk */
     CanvasImage img;                /* Loaded image asset */
@@ -590,6 +592,7 @@ extern CanvasImage   g_pending_cutout_img;
 extern bool          g_has_pending_cutout_img;
 extern char          g_pending_cutout_filepath[MAX_PATH];
 extern int           g_pending_cutout_blend_mode;
+extern int           g_pending_cutout_xml_order;
 extern HBITMAP       g_pending_cutout_mask_light;
 extern HDC           g_pending_cutout_hdc_light;
 extern HBITMAP       g_pending_cutout_mask_dark;
@@ -603,6 +606,7 @@ extern int           g_hovered_sprite_idx;
 extern int           g_selected_sprite_idx;
 extern int           g_pending_sprite_pri;
 extern int           g_pending_sprite_blend_mode;
+extern int           g_pending_sprite_xml_order;
 extern CanvasImage   g_default_sprite_img;
 extern bool          g_has_default_sprite_img;
 extern CanvasImage   g_pending_sprite_img;
@@ -940,6 +944,11 @@ void free_bgalpha(LevelBackgroundAlpha *ba);
 void sync_cutout_image_names(void);
 void sync_sprite_image_names(void);
 void sync_bgalpha_image_names(void);
+int  overlay_effective_pri(int raw_pri);
+int  overlay_next_xml_order(void);
+int  overlay_compare_z(int pri_a, int ord_a, int type_a, int pri_b, int ord_b, int type_b);
+bool overlay_cutout_covers_sprite(const LevelCutout *co, const LevelSprite *sp);
+bool overlay_shift_selected_z_order(HWND hwnd, int delta);
 void free_pending_cutout(void);
 void free_pending_sprite(void);
 void free_pending_bgalpha(void);

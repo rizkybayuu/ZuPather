@@ -136,6 +136,7 @@ CanvasImage   g_pending_cutout_img;
 bool          g_has_pending_cutout_img    = false;
 char          g_pending_cutout_filepath[MAX_PATH] = "";
 int           g_pending_cutout_blend_mode = 0;
+int           g_pending_cutout_xml_order  = -1;
 HBITMAP       g_pending_cutout_mask_light = NULL;
 HDC           g_pending_cutout_hdc_light  = NULL;
 HBITMAP       g_pending_cutout_mask_dark  = NULL;
@@ -150,6 +151,7 @@ int           g_hovered_sprite_idx      = -1;
 int           g_selected_sprite_idx     = 0;
 int           g_pending_sprite_pri      = 1;
 int           g_pending_sprite_blend_mode = 0;
+int           g_pending_sprite_xml_order  = -1;
 CanvasImage   g_default_sprite_img;
 bool          g_has_default_sprite_img  = false;
 
@@ -696,7 +698,7 @@ bool cycle_overlay_selection_at(HWND hwnd, float cx, float cy) {
     OverlayHitItem hits[MAX_CUTOUTS + MAX_SPRITES + MAX_BG_ALPHAS];
     int hit_count = 0;
 
-    /* 1. Check Cutouts in top-to-bottom visual rendering order (highest index to lowest) */
+    /* 1. Check Cutouts */
     for (int i = g_cutout_count - 1; i >= 0; --i) {
         int cw = g_cutouts[i].has_img ? g_cutouts[i].img.width : (g_has_default_cutout_img ? g_default_cutout_img.width : 160);
         int ch = g_cutouts[i].has_img ? g_cutouts[i].img.height : (g_has_default_cutout_img ? g_default_cutout_img.height : 140);
@@ -708,7 +710,7 @@ bool cycle_overlay_selection_at(HWND hwnd, float cx, float cy) {
         }
     }
 
-    /* 2. Check Sprites in top-to-bottom visual rendering order */
+    /* 2. Check Sprites (equal hierarchy with Cutout: sorted together below by (pri, xml_order)) */
     for (int i = g_sprite_count - 1; i >= 0; --i) {
         int sw = g_sprites[i].has_img ? g_sprites[i].img.width : (g_has_default_sprite_img ? g_default_sprite_img.width : 120);
         int sh = g_sprites[i].has_img ? g_sprites[i].img.height : (g_has_default_sprite_img ? g_default_sprite_img.height : 120);
@@ -717,6 +719,22 @@ bool cycle_overlay_selection_at(HWND hwnd, float cx, float cy) {
             hits[hit_count].type = 1;
             hits[hit_count].idx = i;
             hit_count++;
+        }
+    }
+
+    /* Sort Cutout & Sprite hits descending by visual Z-order (highest (pri, xml_order) first) */
+    int overlay_hit_count = hit_count;
+    for (int a = 0; a < overlay_hit_count - 1; ++a) {
+        for (int b = a + 1; b < overlay_hit_count; ++b) {
+            int pa = (hits[a].type == 0) ? g_cutouts[hits[a].idx].pri : g_sprites[hits[a].idx].pri;
+            int oa = (hits[a].type == 0) ? g_cutouts[hits[a].idx].xml_order : g_sprites[hits[a].idx].xml_order;
+            int pb = (hits[b].type == 0) ? g_cutouts[hits[b].idx].pri : g_sprites[hits[b].idx].pri;
+            int ob = (hits[b].type == 0) ? g_cutouts[hits[b].idx].xml_order : g_sprites[hits[b].idx].xml_order;
+            if (overlay_compare_z(pa, oa, hits[a].type, pb, ob, hits[b].type) < 0) {
+                OverlayHitItem tmp = hits[a];
+                hits[a] = hits[b];
+                hits[b] = tmp;
+            }
         }
     }
 
@@ -1443,7 +1461,7 @@ void sync_sprite_image_names(void) {
     int sprite_count = 0;
     int overlay_count = 0;
     for (int i = 0; i < g_sprite_count; ++i) {
-        int pri = (g_sprites[i].pri > 0) ? g_sprites[i].pri : 1;
+        int pri = overlay_effective_pri(g_sprites[i].pri);
         if (pri >= 10) overlay_count++;
         else sprite_count++;
     }
@@ -1451,7 +1469,7 @@ void sync_sprite_image_names(void) {
     int cur_s = 0;
     int cur_o = 0;
     for (int i = 0; i < g_sprite_count; ++i) {
-        int pri = (g_sprites[i].pri > 0) ? g_sprites[i].pri : 1;
+        int pri = overlay_effective_pri(g_sprites[i].pri);
         if (pri >= 10) {
             cur_o++;
             if (overlay_count == 1) {
@@ -1491,6 +1509,7 @@ void free_pending_cutout(void) {
     if (g_pending_cutout_mask_dark)  { DeleteObject(g_pending_cutout_mask_dark); g_pending_cutout_mask_dark = NULL; }
     g_pending_cutout_filepath[0] = '\0';
     g_pending_cutout_blend_mode = 0;
+    g_pending_cutout_xml_order = -1;
 }
 
 void free_pending_sprite(void) {
@@ -1500,6 +1519,154 @@ void free_pending_sprite(void) {
     }
     g_pending_sprite_filepath[0] = '\0';
     g_pending_sprite_blend_mode = 0;
+    g_pending_sprite_xml_order = -1;
+}
+
+int overlay_effective_pri(int raw_pri) {
+    return (raw_pri >= 0 && raw_pri <= 99) ? raw_pri : 1;
+}
+
+int overlay_next_xml_order(void) {
+    int max_ord = -1;
+    for (int i = 0; i < g_cutout_count; ++i) {
+        if (g_cutouts[i].xml_order > max_ord) max_ord = g_cutouts[i].xml_order;
+    }
+    for (int i = 0; i < g_sprite_count; ++i) {
+        if (g_sprites[i].xml_order > max_ord) max_ord = g_sprites[i].xml_order;
+    }
+    return max_ord + 1;
+}
+
+int overlay_compare_z(int pri_a, int ord_a, int type_a, int pri_b, int ord_b, int type_b) {
+    int pa = overlay_effective_pri(pri_a);
+    int pb = overlay_effective_pri(pri_b);
+    if (pa != pb) return (pa < pb) ? -1 : 1;
+    if (ord_a != ord_b) return (ord_a < ord_b) ? -1 : 1;
+    if (type_a != type_b) return (type_a < type_b) ? -1 : 1;
+    return 0;
+}
+
+bool overlay_cutout_covers_sprite(const LevelCutout *co, const LevelSprite *sp) {
+    if (!co || !sp) return false;
+    int co_pri = overlay_effective_pri(co->pri);
+    int sp_pri = overlay_effective_pri(sp->pri);
+    if (co_pri > sp_pri) return true;
+    if (co_pri == sp_pri && co->xml_order > sp->xml_order) return true;
+    return false;
+}
+
+bool overlay_shift_selected_z_order(HWND hwnd, int delta) {
+    if (!g_mode_overlay || !g_has_canvas || delta == 0) return false;
+
+    int sel_type = -1, sel_idx = -1, sel_count = 0;
+    for (int i = 0; i < g_cutout_count; ++i) {
+        if (g_cutouts[i].selected) { sel_type = 0; sel_idx = i; sel_count++; }
+    }
+    for (int i = 0; i < g_sprite_count; ++i) {
+        if (g_sprites[i].selected) { sel_type = 1; sel_idx = i; sel_count++; }
+    }
+    if (sel_count == 0) {
+        if (g_hovered_cutout_idx >= 0 && g_hovered_cutout_idx < g_cutout_count) {
+            sel_type = 0; sel_idx = g_hovered_cutout_idx; sel_count = 1;
+        } else if (g_hovered_sprite_idx >= 0 && g_hovered_sprite_idx < g_sprite_count) {
+            sel_type = 1; sel_idx = g_hovered_sprite_idx; sel_count = 1;
+        }
+    }
+    if (sel_count != 1 || sel_type < 0) return false;
+
+    typedef struct {
+        int type;
+        int idx;
+        int pri;
+        int xml_order;
+    } OverlayOrderItem;
+
+    OverlayOrderItem items[MAX_CUTOUTS + MAX_SPRITES];
+    int n = 0;
+    for (int i = 0; i < g_cutout_count; ++i) {
+        items[n].type = 0;
+        items[n].idx = i;
+        items[n].pri = g_cutouts[i].pri;
+        items[n].xml_order = g_cutouts[i].xml_order;
+        n++;
+    }
+    for (int i = 0; i < g_sprite_count; ++i) {
+        items[n].type = 1;
+        items[n].idx = i;
+        items[n].pri = g_sprites[i].pri;
+        items[n].xml_order = g_sprites[i].xml_order;
+        n++;
+    }
+    if (n < 2) return false;
+
+    /* First normalize xml_order cleanly to 0..n-1 preserving current XML declaration order */
+    for (int a = 0; a < n - 1; ++a) {
+        for (int b = a + 1; b < n; ++b) {
+            if (items[a].xml_order > items[b].xml_order ||
+                (items[a].xml_order == items[b].xml_order &&
+                 (items[a].type > items[b].type || (items[a].type == items[b].type && items[a].idx > items[b].idx)))) {
+                OverlayOrderItem tmp = items[a];
+                items[a] = items[b];
+                items[b] = tmp;
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        items[i].xml_order = i;
+        if (items[i].type == 0) g_cutouts[items[i].idx].xml_order = i;
+        else g_sprites[items[i].idx].xml_order = i;
+    }
+
+    /* Now sort ascending by visual Z-order (pri, xml_order) */
+    for (int a = 0; a < n - 1; ++a) {
+        for (int b = a + 1; b < n; ++b) {
+            if (overlay_compare_z(items[a].pri, items[a].xml_order, items[a].type,
+                                  items[b].pri, items[b].xml_order, items[b].type) > 0) {
+                OverlayOrderItem tmp = items[a];
+                items[a] = items[b];
+                items[b] = tmp;
+            }
+        }
+    }
+
+    int pos = -1;
+    for (int i = 0; i < n; ++i) {
+        if (items[i].type == sel_type && items[i].idx == sel_idx) {
+            pos = i;
+            break;
+        }
+    }
+    if (pos < 0) return false;
+
+    int step = (delta < 0) ? -1 : 1;
+    int target_pri = overlay_effective_pri(items[pos].pri);
+    int nbr = pos + step;
+    while (nbr >= 0 && nbr < n && overlay_effective_pri(items[nbr].pri) != target_pri) {
+        nbr += step;
+    }
+    if (nbr < 0 || nbr >= n) {
+        char status_msg[128];
+        snprintf(status_msg, sizeof(status_msg),
+                 (step < 0) ? "Already at back of Priority %d." : "Already at front of Priority %d.",
+                 target_pri);
+        if (g_hwnd_status) {
+            SetWindowTextA(g_hwnd_status, status_msg);
+        }
+        return false;
+    }
+
+    undo_ensure_baseline();
+    int ord_a = items[pos].xml_order;
+    int ord_b = items[nbr].xml_order;
+    if (items[pos].type == 0) g_cutouts[items[pos].idx].xml_order = ord_b;
+    else g_sprites[items[pos].idx].xml_order = ord_b;
+    if (items[nbr].type == 0) g_cutouts[items[nbr].idx].xml_order = ord_a;
+    else g_sprites[items[nbr].idx].xml_order = ord_a;
+
+    undo_snapshot_capture((step < 0) ? "Send Overlay Backward" : "Bring Overlay Forward");
+    if (hwnd && IsWindow(hwnd)) InvalidateRect(hwnd, NULL, FALSE);
+    update_status_bar();
+    return true;
 }
 
 void free_pending_bgalpha(void) {

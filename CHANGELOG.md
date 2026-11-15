@@ -5,6 +5,18 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-11-15
+
+### Fixed & Changed
+- **Equal `<Cutout>` & `<Sprite>` Draw/Occlusion Hierarchy Parity with *Zuma Deluxe* (`src/zupather_state.h`, `src/zupather_state.c`, `src/canvas_render.c`, `src/level_io.c`, `src/dialog_modals.c`, `src/undo_redo.c`, `src/zupather_ui.c`, `src/hud_overlay.c`)**:
+  - Aligned Cutout and Sprite layering 1:1 with *Zuma Deluxe* (`HoleMgr::mSlots[pri]`) and *ZuCompleluxe*, where `<Cutout>` and `<Sprite>` share equal draw priority sorted primarily by `pri` (`0..99`) and secondarily by unified XML declaration order (`xml_order`).
+  - Added `xml_order` tracking to `LevelCutout`, `LevelSprite`, and undo/redo snapshots (`UndoCutoutSnapshot`, `UndoSpriteSnapshot`), preserving exact declaration sequence across XML load, save, batch resize, undo/redo, and pick-up/re-drop repositioning.
+  - Replaced hardcoded Sprite-before-Cutout rendering in Edit Mode with unified `render_placed_overlays_prio()`, interleaving Cutouts and Sprites in ascending `(pri, xml_order)` order for both background (`0..9`) and overhead (`>= 10`) layers.
+  - Updated `apply_cutout_mask_to_buffer()`, `draw_sprite_blended()`, and `render_level_preview_simulation()` so a Cutout only masks a Sprite when the Cutout has higher priority or equal priority with a higher `xml_order` (`overlay_cutout_covers_sprite()`), allowing later/higher Sprites to cleanly overlap Cutouts just like in-game.
+  - Fixed implicit `pri=0 -> 1` clamping via `overlay_effective_pri()`, ensuring explicit `pri="0"` (and omitted `pri`, matching `Zuma.exe`'s default `0` on XML load) sits properly beneath `pri="0"` balls and `pri="1"` overlays.
+  - Updated `WM_MOUSEMOVE` hover detection and `Ctrl + Alt + LMB` cycling (`cycle_overlay_selection_at()`) to respect unified `(pri, xml_order)` Z-order rather than always preferring Cutouts over Sprites.
+  - Added `[` and `]` hotkeys (`overlay_shift_selected_z_order()`) in Overlay Mode to shift the active Cutout/Sprite backward or forward within its Priority tier's XML declaration order, and documented the shortcut in `g_overlay_guide_lines`.
+
 ## [0.5] - 2026-11-13
 
 ### Added

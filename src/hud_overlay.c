@@ -218,6 +218,7 @@ static const char *g_overlay_guide_lines[] = {
     "  * Ctrl + D: Deselect All",
     "  * Delete: Delete multi-selected items",
     "  * Arrow Keys: Nudge selected items by 1px",
+    "  * [ / ]: Send Backward / Bring Forward (equal Pri layer order)",
     "Overlay Variable Adjustment:",
     "  * Ctrl+J: Set Motion (BgAlpha) / Set Pri (Cutout/Sprite)",
     "  1. BgAlpha: Aim donut for Vx/Vy [-1, 0, 1]",

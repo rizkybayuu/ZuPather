@@ -7870,25 +7870,62 @@ static bool generate_zuma_settings_xml(
         fprintf(f, "        <!-- <BackgroundAlpha image=\"water\" x=\"0\" y=\"0\" vx=\"0\" vy=\"1\" /> -->\n");
     }
 
-    /* Sprite elements */
-    if (sprite_count > 0) {
+    /* Sprite & Cutout elements (merged in ascending xml_order for equal-pri occlusion parity) */
+    if (sprite_count > 0 || cutout_count > 0) {
+        typedef struct {
+            int type; /* 0 = Cutout, 1 = Sprite */
+            int idx;
+            int xml_order;
+        } BatchOverlayWriteItem;
+        BatchOverlayWriteItem w_items[MAX_CUTOUTS + MAX_SPRITES];
+        int w_count = 0;
         for (int i = 0; i < sprite_count; ++i) {
-            int pri = (sprites[i].pri >= 0 && sprites[i].pri <= 99) ? sprites[i].pri : 1;
-            fprintf(f, "        <Sprite pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
-                    pri, sprites[i].image_name, sprites[i].x, sprites[i].y);
+            w_items[w_count].type = 1;
+            w_items[w_count].idx = i;
+            w_items[w_count].xml_order = sprites[i].xml_order;
+            w_count++;
         }
-    } else {
+        for (int i = 0; i < cutout_count; ++i) {
+            w_items[w_count].type = 0;
+            w_items[w_count].idx = i;
+            w_items[w_count].xml_order = cutouts[i].xml_order;
+            w_count++;
+        }
+        for (int a = 0; a < w_count - 1; ++a) {
+            for (int b = a + 1; b < w_count; ++b) {
+                if (w_items[a].xml_order > w_items[b].xml_order ||
+                    (w_items[a].xml_order == w_items[b].xml_order &&
+                     (w_items[a].type > w_items[b].type || (w_items[a].type == w_items[b].type && w_items[a].idx > w_items[b].idx)))) {
+                    BatchOverlayWriteItem tmp = w_items[a];
+                    w_items[a] = w_items[b];
+                    w_items[b] = tmp;
+                }
+            }
+        }
+        for (int w = 0; w < w_count; ++w) {
+            if (w_items[w].type == 1) {
+                int i = w_items[w].idx;
+                int pri = overlay_effective_pri(sprites[i].pri);
+                if (sprites[i].blend_mode > 0 && sprites[i].blend_mode < BLEND_MODE_COUNT) {
+                    const char *bkey = get_zuma_blend_mode_xml_key(sprites[i].blend_mode);
+                    fprintf(f, "        <Sprite pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" blend=\"%s\" />\n",
+                            pri, sprites[i].image_name, sprites[i].x, sprites[i].y, bkey);
+                } else {
+                    fprintf(f, "        <Sprite pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
+                            pri, sprites[i].image_name, sprites[i].x, sprites[i].y);
+                }
+            } else {
+                int i = w_items[w].idx;
+                int pri = overlay_effective_pri(cutouts[i].pri);
+                fprintf(f, "        <Cutout pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
+                        pri, cutouts[i].image_name, cutouts[i].x, cutouts[i].y);
+            }
+        }
+    }
+    if (sprite_count == 0) {
         fprintf(f, "        <!-- <Sprite image=\"tree\" x=\"100\" y=\"200\" /> -->\n");
     }
-
-    /* Cutout elements */
-    if (cutout_count > 0) {
-        for (int i = 0; i < cutout_count; ++i) {
-            int pri = (cutouts[i].pri >= 0 && cutouts[i].pri <= 99) ? cutouts[i].pri : 1;
-            fprintf(f, "        <Cutout pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
-                    pri, cutouts[i].image_name, cutouts[i].x, cutouts[i].y);
-        }
-    } else {
+    if (cutout_count == 0) {
         fprintf(f, "        <!-- <Cutout pri=\"1\" image=\"tunnel\" x=\"0\" y=\"0\" /> -->\n");
     }
 
@@ -8224,6 +8261,7 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
 
     TreasurePoint coins[MAX_TREASURE_POINTS];
     int coin_count = 0;
+    int overlay_seq = 0;
 
     const char *scan = gfx_end;
     while (scan < block_end) {
@@ -8256,8 +8294,14 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
             memset(sp, 0, sizeof(LevelSprite));
             get_xml_attr_int(elem, "x", &sp->x);
             get_xml_attr_int(elem, "y", &sp->y);
-            sp->pri = 1;
+            sp->pri = 0;
             get_xml_attr_int(elem, "pri", &sp->pri);
+            sp->pri = overlay_effective_pri(sp->pri);
+            sp->xml_order = overlay_seq++;
+            char bbuf[64] = {0};
+            if (get_xml_attr_str(elem, "blend", bbuf, sizeof(bbuf))) {
+                sp->blend_mode = parse_zuma_blend_mode(bbuf);
+            }
             char simg[64] = {0};
             get_xml_attr_str(elem, "image", simg, sizeof(simg));
             strncpy(orig_sprite_images[sprite_count], simg, 63);
@@ -8267,8 +8311,10 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
             memset(co, 0, sizeof(LevelCutout));
             get_xml_attr_int(elem, "x", &co->x);
             get_xml_attr_int(elem, "y", &co->y);
-            co->pri = 1;
+            co->pri = 0;
             get_xml_attr_int(elem, "pri", &co->pri);
+            co->pri = overlay_effective_pri(co->pri);
+            co->xml_order = overlay_seq++;
             char cimg[64] = {0};
             get_xml_attr_str(elem, "image", cimg, sizeof(cimg));
             strncpy(orig_cutout_images[cutout_count], cimg, 63);

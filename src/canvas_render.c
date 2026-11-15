@@ -1469,7 +1469,7 @@ static void apply_cutout_mask_to_buffer(
     uint32_t *bits, int stride, int bw, int bh,
     float canv_cx, float canv_cy,
     int prio,
-    bool mask_on_equal_prio
+    int mask_xml_order
 ) {
     if (!bits || bw <= 0 || bh <= 0) return;
 
@@ -1482,17 +1482,29 @@ static void apply_cutout_mask_to_buffer(
 
     for (int c = 0; c < g_cutout_count; ++c) {
         LevelCutout *co = &g_cutouts[c];
-        int co_pri = (co->pri > 0) ? co->pri : 1;
-        int eff_prio = prio; /* JANGAN di-clamp ke 1! Nilai prio=0 adalah prioritas dasar bola/skull */
+        int co_pri = overlay_effective_pri(co->pri);
 
-        /* Aturan Hierarki Cutout Masking:
-         * - Untuk Sprite (mask_on_equal_prio = true): Cutout dengan prio >= sprite akan menutup sprite.
-         * - Untuk Bola & Skull (mask_on_equal_prio = false):
+        /* Hierarki Cutout Masking (1:1 parity dengan Zuma.exe / ZuCompleluxe):
+         * - Untuk Bola & Skull (mask_xml_order < 0):
          *     Ketika prio SAMA (eff_prio >= co_pri), bola & skull diutamakan DI ATAS (unmasked).
-         *     Cutout HANYA menutup bola/skull jika co_pri > eff_prio (misal Cutout prio 1 vs Bola prio 0)!
+         *     Cutout HANYA menutup bola/skull jika co_pri > eff_prio (misal Cutout prio 1 vs Bola prio 0).
+         * - Untuk Sprite (mask_xml_order >= 0):
+         *     Cutout & Sprite berada di tingkat mSlots[pri] yang setara:
+         *     Cutout menutup Sprite HANYA jika co_pri > sp_pri, ATAU co_pri == sp_pri dengan xml_order lebih besar.
          */
-        if (mask_on_equal_prio ? (eff_prio > co_pri) : (eff_prio >= co_pri)) {
-            continue;
+        if (mask_xml_order < 0) {
+            int eff_prio = (prio >= 0 && prio <= 99) ? prio : 0;
+            if (eff_prio >= co_pri) {
+                continue;
+            }
+        } else {
+            int eff_prio = overlay_effective_pri(prio);
+            if (co_pri < eff_prio) {
+                continue;
+            }
+            if (co_pri == eff_prio && co->xml_order <= mask_xml_order) {
+                continue;
+            }
         }
 
         int cw = co->has_img ? co->img.width : (g_has_default_cutout_img ? g_default_cutout_img.width : 160);
@@ -1703,7 +1715,7 @@ static void draw_rotated_image_fast_cel(
     }
 
     if (enable_cutout_mask) {
-        apply_cutout_mask_to_buffer(s_rot_bits, s_rot_capacity, bw, bh, canv_cx, canv_cy, prio, false);
+        apply_cutout_mask_to_buffer(s_rot_bits, s_rot_capacity, bw, bh, canv_cx, canv_cy, prio, -1);
     }
 
     int screen_w = (int)roundf((float)bw * zoom);
@@ -1984,13 +1996,12 @@ static void draw_sprite_blended(
     int sh = (int)roundf((float)img_h * zoom);
     if (sw <= 0 || sh <= 0) return;
 
-    /* Fast check: does any cutout with >= priority overlap this sprite? */
+    /* Fast check: does any higher-(pri, xml_order) cutout cover & overlap this sprite? */
     bool needs_mask = false;
     if (apply_cutout_mask) {
         for (int c = 0; c < g_cutout_count; ++c) {
             LevelCutout *co = &g_cutouts[c];
-            int co_pri = (co->pri > 0) ? co->pri : 1;
-            if (prio > co_pri) continue;
+            if (!overlay_cutout_covers_sprite(co, sp)) continue;
 
             int cw = co->has_img ? co->img.width : (g_has_default_cutout_img ? g_default_cutout_img.width : 160);
             int ch = co->has_img ? co->img.height : (g_has_default_cutout_img ? g_default_cutout_img.height : 140);
@@ -2073,7 +2084,7 @@ static void draw_sprite_blended(
             apply_cutout_mask_to_buffer(s_sp_bits, s_sp_cap_w, img_w, img_h,
                                         (float)sp->x + (float)img_w * 0.5f,
                                         (float)sp->y + (float)img_h * 0.5f,
-                                        prio, true);
+                                        prio, sp->xml_order);
             active_sp_bits = s_sp_bits;
             active_stride = s_sp_cap_w;
         } else {
@@ -2382,7 +2393,13 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
     }
 
     for (int i = 0; i < g_sprite_count; ++i) {
-        int p = (g_sprites[i].pri > 0) ? g_sprites[i].pri : 1;
+        int p = overlay_effective_pri(g_sprites[i].pri);
+        if (p < min_pri) min_pri = p;
+        if (p > max_pri) max_pri = p;
+    }
+
+    for (int i = 0; i < g_cutout_count; ++i) {
+        int p = overlay_effective_pri(g_cutouts[i].pri);
         if (p < min_pri) min_pri = p;
         if (p > max_pri) max_pri = p;
     }
@@ -2472,13 +2489,28 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
             frog_and_coins_drawn = true;
         }
 
-        /* A. Sprites dengan prioritas p (Di-mask pixel-by-pixel jika overlap cutout co_pri >= s_pri) */
+        /* A. Sprites dengan prioritas p (diurutkan sesuai xml_order; hanya di-mask Cutout yang lebih tinggi Z-nya) */
+        int sp_idx_list[MAX_SPRITES];
+        int sp_match_cnt = 0;
         for (int i = 0; i < g_sprite_count; ++i) {
-            LevelSprite *sp = &g_sprites[i];
-            int s_pri = (sp->pri > 0) ? sp->pri : 1;
-            if (s_pri != p) continue;
-
-            draw_sprite_masked(mem_dc, rc_canvas, sp, s_pri, g_zoom);
+            if (overlay_effective_pri(g_sprites[i].pri) == p) {
+                sp_idx_list[sp_match_cnt++] = i;
+            }
+        }
+        for (int a = 0; a < sp_match_cnt - 1; ++a) {
+            for (int b = a + 1; b < sp_match_cnt; ++b) {
+                if (g_sprites[sp_idx_list[a]].xml_order > g_sprites[sp_idx_list[b]].xml_order ||
+                    (g_sprites[sp_idx_list[a]].xml_order == g_sprites[sp_idx_list[b]].xml_order &&
+                     sp_idx_list[a] > sp_idx_list[b])) {
+                    int tmp = sp_idx_list[a];
+                    sp_idx_list[a] = sp_idx_list[b];
+                    sp_idx_list[b] = tmp;
+                }
+            }
+        }
+        for (int k = 0; k < sp_match_cnt; ++k) {
+            LevelSprite *sp = &g_sprites[sp_idx_list[k]];
+            draw_sprite_masked(mem_dc, rc_canvas, sp, p, g_zoom);
         }
 
         /* B. Skulls di ujung kurva dengan prioritas p (Di atas sprite, di bawah bola) */
@@ -3712,24 +3744,61 @@ void render_splash_elements(HDC mem_dc, int view_w, int view_h, const ThemeColor
     }
 }
 
-static void render_placed_sprites_prio(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th,
-                                       int min_pri_filter, int max_pri_filter,
-                                       int *out_hovered_sp_idx, int *out_adjusting_sp_idx)
+static void render_placed_overlays_prio(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th,
+                                        int min_pri_filter, int max_pri_filter,
+                                        int *out_hovered_co_idx, int *out_adjusting_co_idx,
+                                        int *out_hovered_sp_idx, int *out_adjusting_sp_idx)
 {
+    load_default_cutout_sprite();
     load_default_sprite_sprite();
-    int min_sp_pri = 0, max_sp_pri = 0;
+
+    typedef struct {
+        int type; /* 0 = Cutout, 1 = Sprite */
+        int idx;
+        int pri;
+        int xml_order;
+    } RenderOverlayItem;
+
+    RenderOverlayItem items[MAX_CUTOUTS + MAX_SPRITES];
+    int count = 0;
+
+    for (int i = 0; i < g_cutout_count; ++i) {
+        int p = overlay_effective_pri(g_cutouts[i].pri);
+        if (p < min_pri_filter || p > max_pri_filter) continue;
+        items[count].type = 0;
+        items[count].idx = i;
+        items[count].pri = p;
+        items[count].xml_order = g_cutouts[i].xml_order;
+        count++;
+    }
     for (int i = 0; i < g_sprite_count; ++i) {
-        int p = (g_sprites[i].pri > 0) ? g_sprites[i].pri : 1;
-        if (i == 0 || p < min_sp_pri) min_sp_pri = p;
-        if (i == 0 || p > max_sp_pri) max_sp_pri = p;
+        int p = overlay_effective_pri(g_sprites[i].pri);
+        if (p < min_pri_filter || p > max_pri_filter) continue;
+        items[count].type = 1;
+        items[count].idx = i;
+        items[count].pri = p;
+        items[count].xml_order = g_sprites[i].xml_order;
+        count++;
     }
 
-    for (int p = min_sp_pri; p <= max_sp_pri; ++p) {
-        if (p < min_pri_filter || p > max_pri_filter) continue;
-        for (int i = 0; i < g_sprite_count; ++i) {
+    /* Sort ascending by (pri, xml_order) so Cutout and Sprite share an identical Z hierarchy */
+    for (int a = 0; a < count - 1; ++a) {
+        for (int b = a + 1; b < count; ++b) {
+            int cmp = overlay_compare_z(items[a].pri, items[a].xml_order, items[a].type,
+                                        items[b].pri, items[b].xml_order, items[b].type);
+            if (cmp > 0 || (cmp == 0 && items[a].idx > items[b].idx)) {
+                RenderOverlayItem tmp = items[a];
+                items[a] = items[b];
+                items[b] = tmp;
+            }
+        }
+    }
+
+    for (int k = 0; k < count; ++k) {
+        if (items[k].type == 1) {
+            int i = items[k].idx;
             LevelSprite *sp = &g_sprites[i];
-            int s_pri = (sp->pri > 0) ? sp->pri : 1;
-            if (s_pri != p) continue;
+            int s_pri = items[k].pri;
 
             HDC sp_hdc = sp->has_img ? sp->img.hdc_mem : (g_has_default_sprite_img ? g_default_sprite_img.hdc_mem : NULL);
             int img_w = sp->has_img ? sp->img.width : (g_has_default_sprite_img ? g_default_sprite_img.width : 120);
@@ -3759,58 +3828,49 @@ static void render_placed_sprites_prio(HDC mem_dc, const RECT *rc_canvas, const 
                     draw_object_selection_indicator(mem_dc, sx, sy, sw, sh, th->text_accent_blue);
                 }
             }
-        }
-    }
-}
+        } else {
+            int i = items[k].idx;
+            LevelCutout *co = &g_cutouts[i];
 
-static void render_placed_cutouts_prio(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th,
-                                       int min_pri_filter, int max_pri_filter,
-                                       int *out_hovered_co_idx, int *out_adjusting_co_idx)
-{
-    load_default_cutout_sprite();
-    for (int i = 0; i < g_cutout_count; ++i) {
-        LevelCutout *co = &g_cutouts[i];
-        int co_pri = co->pri;
-        if (co_pri < min_pri_filter || co_pri > max_pri_filter) continue;
+            HDC co_hdc = co->has_img ? co->img.hdc_mem : (g_has_default_cutout_img ? g_default_cutout_img.hdc_mem : NULL);
+            HDC mask_light = co->hdc_mask_light ? co->hdc_mask_light : g_default_cutout_hdc_light;
+            HDC mask_dark = co->hdc_mask_dark ? co->hdc_mask_dark : g_default_cutout_hdc_dark;
+            HDC active_mask = (g_current_theme == THEME_DARK) ? mask_dark : mask_light;
 
-        HDC co_hdc = co->has_img ? co->img.hdc_mem : (g_has_default_cutout_img ? g_default_cutout_img.hdc_mem : NULL);
-        HDC mask_light = co->hdc_mask_light ? co->hdc_mask_light : g_default_cutout_hdc_light;
-        HDC mask_dark = co->hdc_mask_dark ? co->hdc_mask_dark : g_default_cutout_hdc_dark;
-        HDC active_mask = (g_current_theme == THEME_DARK) ? mask_dark : mask_light;
+            int img_w = co->has_img ? co->img.width : (g_has_default_cutout_img ? g_default_cutout_img.width : 160);
+            int img_h = co->has_img ? co->img.height : (g_has_default_cutout_img ? g_default_cutout_img.height : 140);
 
-        int img_w = co->has_img ? co->img.width : (g_has_default_cutout_img ? g_default_cutout_img.width : 160);
-        int img_h = co->has_img ? co->img.height : (g_has_default_cutout_img ? g_default_cutout_img.height : 140);
+            int sx = rc_canvas->left + (int)roundf((float)co->x * g_zoom);
+            int sy = rc_canvas->top + (int)roundf((float)co->y * g_zoom);
+            int sw = (int)roundf((float)img_w * g_zoom);
+            int sh = (int)roundf((float)img_h * g_zoom);
 
-        int sx = rc_canvas->left + (int)roundf((float)co->x * g_zoom);
-        int sy = rc_canvas->top + (int)roundf((float)co->y * g_zoom);
-        int sw = (int)roundf((float)img_w * g_zoom);
-        int sh = (int)roundf((float)img_h * g_zoom);
+            bool is_hovered = (g_mode_overlay && !g_placing_cutout && !g_placing_sprite &&
+                               !g_adjusting_overlay_priority && !g_placing_bgalpha_vector &&
+                               g_hovered_cutout_idx == i);
+            bool is_adjusting = (g_adjusting_overlay_priority && g_editing_prio_type == 0 && g_editing_prio_idx == i);
+            if (is_hovered && out_hovered_co_idx) *out_hovered_co_idx = i;
+            if (is_adjusting && out_adjusting_co_idx) *out_adjusting_co_idx = i;
 
-        bool is_hovered = (g_mode_overlay && !g_placing_cutout && !g_placing_sprite &&
-                           !g_adjusting_overlay_priority && !g_placing_bgalpha_vector &&
-                           g_hovered_cutout_idx == i);
-        bool is_adjusting = (g_adjusting_overlay_priority && g_editing_prio_type == 0 && g_editing_prio_idx == i);
-        if (is_hovered && out_hovered_co_idx) *out_hovered_co_idx = i;
-        if (is_adjusting && out_adjusting_co_idx) *out_adjusting_co_idx = i;
+            if ((is_hovered || is_adjusting) && co_hdc) {
+                /* Hovered state: 50% opacity normal appearance */
+                BLENDFUNCTION bf_co = { AC_SRC_OVER, 0, 128, AC_SRC_ALPHA };
+                GdiAlphaBlend(mem_dc, sx, sy, sw, sh,
+                              co_hdc, 0, 0, img_w, img_h, bf_co);
+            } else if (active_mask) {
+                /* Placed & Unhovered: Black is 100% transparent, White is 25% black (Light Mode) or 25% white (Dark Mode) */
+                BLENDFUNCTION bf_mask = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+                GdiAlphaBlend(mem_dc, sx, sy, sw, sh,
+                              active_mask, 0, 0, img_w, img_h, bf_mask);
 
-        if ((is_hovered || is_adjusting) && co_hdc) {
-            /* Hovered state: 50% opacity normal appearance */
-            BLENDFUNCTION bf_co = { AC_SRC_OVER, 0, 128, AC_SRC_ALPHA };
-            GdiAlphaBlend(mem_dc, sx, sy, sw, sh,
-                          co_hdc, 0, 0, img_w, img_h, bf_co);
-        } else if (active_mask) {
-            /* Placed & Unhovered: Black is 100% transparent, White is 25% black (Light Mode) or 25% white (Dark Mode) */
-            BLENDFUNCTION bf_mask = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-            GdiAlphaBlend(mem_dc, sx, sy, sw, sh,
-                          active_mask, 0, 0, img_w, img_h, bf_mask);
-
-            if (g_mode_overlay && !g_hud_overlay_collapsed && g_overlay_active_tab == 0 && g_selected_cutout_idx == i && !is_hovered && !is_adjusting) {
-                draw_topleft_corner_brackets(mem_dc, sx, sy, sw, sh, th->text_secondary);
+                if (g_mode_overlay && !g_hud_overlay_collapsed && g_overlay_active_tab == 0 && g_selected_cutout_idx == i && !is_hovered && !is_adjusting) {
+                    draw_topleft_corner_brackets(mem_dc, sx, sy, sw, sh, th->text_secondary);
+                }
             }
-        }
 
-        if (co->selected) {
-            draw_object_selection_indicator(mem_dc, sx, sy, sw, sh, th->text_accent_blue);
+            if (co->selected) {
+                draw_object_selection_indicator(mem_dc, sx, sy, sw, sh, th->text_accent_blue);
+            }
         }
     }
 }
@@ -3997,8 +4057,9 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
     int hovered_co_idx = -1;
     int adjusting_co_idx = -1;
     if (!g_level_preview_active) {
-        render_placed_sprites_prio(mem_dc, &rc_canvas, th, 0, 9, &hovered_sp_idx, &adjusting_sp_idx);
-        render_placed_cutouts_prio(mem_dc, &rc_canvas, th, 0, 9, &hovered_co_idx, &adjusting_co_idx);
+        render_placed_overlays_prio(mem_dc, &rc_canvas, th, 0, 9,
+                                    &hovered_co_idx, &adjusting_co_idx,
+                                    &hovered_sp_idx, &adjusting_sp_idx);
     }
 
     /* 8. Placed Coins / Treasure Points (Edit Mode: under high-priority layers & hover tooltips) */
@@ -4111,8 +4172,9 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
         render_bezier_curves(mem_dc, &rc_canvas, client_w, work_h, th);
 
         /* 14.1 High-Priority Layers (pri >= 10): Rendered ON TOP of frog, coins, and curves to occlude them! */
-        render_placed_sprites_prio(mem_dc, &rc_canvas, th, 10, 99999, &hovered_sp_idx, &adjusting_sp_idx);
-        render_placed_cutouts_prio(mem_dc, &rc_canvas, th, 10, 99999, &hovered_co_idx, &adjusting_co_idx);
+        render_placed_overlays_prio(mem_dc, &rc_canvas, th, 10, 99999,
+                                    &hovered_co_idx, &adjusting_co_idx,
+                                    &hovered_sp_idx, &adjusting_sp_idx);
     } else {
         render_level_preview_simulation(mem_dc, &rc_canvas, th);
     }
@@ -4138,10 +4200,10 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
                 const char *c_id = co->image_name[0] ? co->image_name : ((g_cutout_count == 1) ? "tunnel" : "tunnel1");
                 if (co->blend_mode > 0 && co->blend_mode < BLEND_MODE_COUNT) {
                     snprintf(co_badge, sizeof(co_badge), "Cutout ID: %s | Pri: %d | Blend: %s (#%d) [X: %d, Y: %d]",
-                             c_id, co->pri > 0 ? co->pri : 1, get_zuma_blend_mode_name(co->blend_mode), idx + 1, co->x, co->y);
+                             c_id, overlay_effective_pri(co->pri), get_zuma_blend_mode_name(co->blend_mode), idx + 1, co->x, co->y);
                 } else {
                     snprintf(co_badge, sizeof(co_badge), "Cutout ID: %s | Pri: %d (#%d) [X: %d, Y: %d]",
-                             c_id, co->pri > 0 ? co->pri : 1, idx + 1, co->x, co->y);
+                             c_id, overlay_effective_pri(co->pri), idx + 1, co->x, co->y);
                 }
                 int badge_y = (sy - 24 >= rc_canvas.top + 4) ? (sy - 24) : (sy + sh + 8);
                 render_coord_badge(mem_dc, sx + sw / 2, badge_y, co_badge, th);
@@ -4161,7 +4223,7 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             draw_topleft_corner_brackets(mem_dc, sx, sy, sw, sh, th->text_accent_blue);
             if (hovered_sp_idx >= 0) {
                 char sp_badge[128];
-                int s_pri = sp->pri > 0 ? sp->pri : 1;
+                int s_pri = overlay_effective_pri(sp->pri);
                 bool is_overlay = (s_pri >= 10);
                 const char *type_name = is_overlay ? "Overlay" : "Sprite";
                 const char *def_id = is_overlay ? "overlay" : "sprite";

@@ -4506,33 +4506,51 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     InvalidateRect(hwnd, NULL, FALSE);
                 }
 
-                /* Check overlay hover (Cutout, Sprite, BgAlpha) */
+                /* Check overlay hover (Cutout & Sprite equal Z-hierarchy by (pri, xml_order), then BgAlpha) */
                 int top_co = -1, sel_co = -1;
                 if (g_has_canvas && g_cutout_count > 0) {
-                    for (int i = g_cutout_count - 1; i >= 0; i--) {
+                    for (int i = 0; i < g_cutout_count; i++) {
                         int cw = g_cutouts[i].has_img ? g_cutouts[i].img.width : (g_has_default_cutout_img ? g_default_cutout_img.width : 160);
                         int ch = g_cutouts[i].has_img ? g_cutouts[i].img.height : (g_has_default_cutout_img ? g_default_cutout_img.height : 140);
                         if (g_canvas_mouse_x >= (float)g_cutouts[i].x &&
                             g_canvas_mouse_x <= (float)(g_cutouts[i].x + cw) &&
                             g_canvas_mouse_y >= (float)g_cutouts[i].y &&
                             g_canvas_mouse_y <= (float)(g_cutouts[i].y + ch)) {
-                            if (top_co == -1) top_co = i;
-                            if (g_cutouts[i].selected && sel_co == -1) sel_co = i;
+                            if (top_co == -1 ||
+                                overlay_compare_z(g_cutouts[i].pri, g_cutouts[i].xml_order, 0,
+                                                  g_cutouts[top_co].pri, g_cutouts[top_co].xml_order, 0) >= 0) {
+                                top_co = i;
+                            }
+                            if (g_cutouts[i].selected &&
+                                (sel_co == -1 ||
+                                 overlay_compare_z(g_cutouts[i].pri, g_cutouts[i].xml_order, 0,
+                                                   g_cutouts[sel_co].pri, g_cutouts[sel_co].xml_order, 0) >= 0)) {
+                                sel_co = i;
+                            }
                         }
                     }
                 }
 
                 int top_sp = -1, sel_sp = -1;
                 if (g_has_canvas && g_sprite_count > 0) {
-                    for (int i = g_sprite_count - 1; i >= 0; i--) {
+                    for (int i = 0; i < g_sprite_count; i++) {
                         int sw = g_sprites[i].has_img ? g_sprites[i].img.width : (g_has_default_sprite_img ? g_default_sprite_img.width : 120);
                         int sh = g_sprites[i].has_img ? g_sprites[i].img.height : (g_has_default_sprite_img ? g_default_sprite_img.height : 120);
                         if (g_canvas_mouse_x >= (float)g_sprites[i].x &&
                             g_canvas_mouse_x <= (float)(g_sprites[i].x + sw) &&
                             g_canvas_mouse_y >= (float)g_sprites[i].y &&
                             g_canvas_mouse_y <= (float)(g_sprites[i].y + sh)) {
-                            if (top_sp == -1) top_sp = i;
-                            if (g_sprites[i].selected && sel_sp == -1) sel_sp = i;
+                            if (top_sp == -1 ||
+                                overlay_compare_z(g_sprites[i].pri, g_sprites[i].xml_order, 1,
+                                                  g_sprites[top_sp].pri, g_sprites[top_sp].xml_order, 1) >= 0) {
+                                top_sp = i;
+                            }
+                            if (g_sprites[i].selected &&
+                                (sel_sp == -1 ||
+                                 overlay_compare_z(g_sprites[i].pri, g_sprites[i].xml_order, 1,
+                                                   g_sprites[sel_sp].pri, g_sprites[sel_sp].xml_order, 1) >= 0)) {
+                                sel_sp = i;
+                            }
                         }
                     }
                 }
@@ -4553,12 +4571,26 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
 
                 int new_co = -1, new_sp = -1, new_ba = -1;
-                if (sel_co >= 0) {
+                if (sel_co >= 0 && sel_sp >= 0) {
+                    if (overlay_compare_z(g_cutouts[sel_co].pri, g_cutouts[sel_co].xml_order, 0,
+                                          g_sprites[sel_sp].pri, g_sprites[sel_sp].xml_order, 1) >= 0) {
+                        new_co = sel_co;
+                    } else {
+                        new_sp = sel_sp;
+                    }
+                } else if (sel_co >= 0) {
                     new_co = sel_co;
                 } else if (sel_sp >= 0) {
                     new_sp = sel_sp;
                 } else if (sel_ba >= 0) {
                     new_ba = sel_ba;
+                } else if (top_co >= 0 && top_sp >= 0) {
+                    if (overlay_compare_z(g_cutouts[top_co].pri, g_cutouts[top_co].xml_order, 0,
+                                          g_sprites[top_sp].pri, g_sprites[top_sp].xml_order, 1) >= 0) {
+                        new_co = top_co;
+                    } else {
+                        new_sp = top_sp;
+                    }
                 } else if (top_co >= 0) {
                     new_co = top_co;
                 } else if (top_sp >= 0) {
@@ -4976,6 +5008,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     co->x = cut_x;
                     co->y = cut_y;
                     co->pri = g_overlay_current_prio;
+                    co->xml_order = (g_picked_up_cutout && g_pending_cutout_xml_order >= 0)
+                                    ? g_pending_cutout_xml_order : overlay_next_xml_order();
                     co->blend_mode = g_pending_cutout_blend_mode;
                     if (g_has_pending_cutout_img) {
                         co->img = g_pending_cutout_img;
@@ -5034,6 +5068,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     sp->x = spr_x;
                     sp->y = spr_y;
                     sp->pri = g_overlay_current_prio;
+                    sp->xml_order = (g_picked_up_sprite && g_pending_sprite_xml_order >= 0)
+                                    ? g_pending_sprite_xml_order : overlay_next_xml_order();
                     sp->blend_mode = g_pending_sprite_blend_mode;
                     if (g_has_pending_sprite_img) {
                         sp->img = g_pending_sprite_img;
@@ -6053,17 +6089,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
 
-            /* Regular Left-Click: Pick-Up existing Cutout, Sprite, or BackgroundAlpha (Hierarchy: Cutout -> Sprite -> BgAlpha) */
+            /* Regular Left-Click: Pick-Up hovered Cutout, Sprite (by unified Z-order), or BackgroundAlpha */
             if (g_mode_overlay && g_has_canvas && my >= TOOLBAR_HEIGHT) {
-                /* Priority 1: Cutout (Top-most) */
+                /* Cutout */
                 if (g_hovered_cutout_idx >= 0 && g_hovered_cutout_idx < g_cutout_count) {
                     int idx = g_hovered_cutout_idx;
+                    int orig_xml_order = g_cutouts[idx].xml_order;
                     undo_ensure_baseline();
                     free_pending_cutout();
                     g_overlay_current_prio = g_cutouts[idx].pri;
                     g_pending_cutout_pri = g_overlay_current_prio;
                     g_pending_sprite_pri = g_overlay_current_prio;
                     g_pending_cutout_blend_mode = g_cutouts[idx].blend_mode;
+                    g_pending_cutout_xml_order = orig_xml_order;
                     if (g_edit_prio) {
                         char buf[16];
                         snprintf(buf, sizeof(buf), "%d", g_overlay_current_prio);
@@ -6101,15 +6139,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     update_status_bar();
                     return 0;
                 }
-                /* Priority 2: Sprite */
+                /* Sprite */
                 if (g_hovered_sprite_idx >= 0 && g_hovered_sprite_idx < g_sprite_count) {
                     int idx = g_hovered_sprite_idx;
+                    int orig_xml_order = g_sprites[idx].xml_order;
                     undo_ensure_baseline();
                     free_pending_sprite();
                     g_overlay_current_prio = g_sprites[idx].pri;
                     g_pending_cutout_pri = g_overlay_current_prio;
                     g_pending_sprite_pri = g_overlay_current_prio;
                     g_pending_sprite_blend_mode = g_sprites[idx].blend_mode;
+                    g_pending_sprite_xml_order = orig_xml_order;
                     if (g_edit_prio) {
                         char buf[16];
                         snprintf(buf, sizeof(buf), "%d", g_overlay_current_prio);
@@ -8497,6 +8537,10 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (g_mode_overlay && GetFocus() != g_edit_prio) {
                     if (ctrl_down && !shift_down && (wParam == 'J' || wParam == 'j')) {
                         toggle_overlay_variable_mode(hwnd);
+                        return 0;
+                    }
+                    if (!ctrl_down && (wParam == VK_OEM_4 || wParam == VK_OEM_6)) {
+                        overlay_shift_selected_z_order(hwnd, (wParam == VK_OEM_4) ? -1 : 1);
                         return 0;
                     }
                 }

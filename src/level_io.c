@@ -1004,7 +1004,7 @@ bool save_canvas_settings_xml(
         fprintf(f, " huerot=\"%.1f\"", g_dev_huerot);
     }
     fprintf(f, ">\n");
-    fprintf(f, "        <!-- Zuma Deluxe Visual Elements (Child tags ordered: BackgroundAlpha -> Sprite -> Cutout -> TreasurePoint) -->\n");
+    fprintf(f, "        <!-- Zuma Deluxe Visual Elements (Child tags: BackgroundAlpha -> Sprite/Cutout in (pri, XML order) -> TreasurePoint) -->\n");
 
     if (g_bg_alpha_count > 0) {
         for (int i = 0; i < g_bg_alpha_count; ++i) {
@@ -1026,51 +1026,85 @@ bool save_canvas_settings_xml(
         fprintf(f, "        <!-- <BackgroundAlpha image=\"water\" x=\"0\" y=\"0\" vx=\"0\" vy=\"1\" /> -->\n");
     }
 
-    if (g_sprite_count > 0) {
+    /* Sprite & Cutout elements: Zuma.exe shares mSlots[pri] across both tags,
+     * so save them interleaved by ascending xml_order (preserving equal-pri occlusion)! */
+    if (g_sprite_count > 0 || g_cutout_count > 0) {
+        typedef struct {
+            int type; /* 0 = Cutout, 1 = Sprite */
+            int idx;
+            int xml_order;
+        } OverlayXmlWriteItem;
+        OverlayXmlWriteItem w_items[MAX_CUTOUTS + MAX_SPRITES];
+        int w_count = 0;
         for (int i = 0; i < g_sprite_count; ++i) {
-            char sp_name[64];
-            int pri = (g_sprites[i].pri >= 0 && g_sprites[i].pri <= 99) ? g_sprites[i].pri : 1;
-            if (g_sprites[i].image_name[0]) {
-                strncpy(sp_name, g_sprites[i].image_name, sizeof(sp_name) - 1);
-                sp_name[sizeof(sp_name) - 1] = '\0';
-            } else if (pri >= 10) {
-                snprintf(sp_name, sizeof(sp_name), "overlay");
-            } else if (g_sprite_count == 1) {
-                snprintf(sp_name, sizeof(sp_name), "sprite");
-            } else {
-                snprintf(sp_name, sizeof(sp_name), "sprite%d", i + 1);
-            }
-            if (g_sprites[i].blend_mode > 0 && g_sprites[i].blend_mode < BLEND_MODE_COUNT) {
-                const char *bkey = get_zuma_blend_mode_xml_key(g_sprites[i].blend_mode);
-                fprintf(f, "        <Sprite pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" blend=\"%s\" />\n",
-                        pri, sp_name, g_sprites[i].x, g_sprites[i].y, bkey);
-            } else {
-                fprintf(f, "        <Sprite pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
-                        pri, sp_name, g_sprites[i].x, g_sprites[i].y);
+            w_items[w_count].type = 1;
+            w_items[w_count].idx = i;
+            w_items[w_count].xml_order = g_sprites[i].xml_order;
+            w_count++;
+        }
+        for (int i = 0; i < g_cutout_count; ++i) {
+            w_items[w_count].type = 0;
+            w_items[w_count].idx = i;
+            w_items[w_count].xml_order = g_cutouts[i].xml_order;
+            w_count++;
+        }
+        for (int a = 0; a < w_count - 1; ++a) {
+            for (int b = a + 1; b < w_count; ++b) {
+                if (w_items[a].xml_order > w_items[b].xml_order ||
+                    (w_items[a].xml_order == w_items[b].xml_order &&
+                     (w_items[a].type > w_items[b].type || (w_items[a].type == w_items[b].type && w_items[a].idx > w_items[b].idx)))) {
+                    OverlayXmlWriteItem tmp = w_items[a];
+                    w_items[a] = w_items[b];
+                    w_items[b] = tmp;
+                }
             }
         }
-    } else {
+        for (int w = 0; w < w_count; ++w) {
+            if (w_items[w].type == 1) {
+                int i = w_items[w].idx;
+                char sp_name[64];
+                int pri = overlay_effective_pri(g_sprites[i].pri);
+                if (g_sprites[i].image_name[0]) {
+                    strncpy(sp_name, g_sprites[i].image_name, sizeof(sp_name) - 1);
+                    sp_name[sizeof(sp_name) - 1] = '\0';
+                } else if (pri >= 10) {
+                    snprintf(sp_name, sizeof(sp_name), "overlay");
+                } else if (g_sprite_count == 1) {
+                    snprintf(sp_name, sizeof(sp_name), "sprite");
+                } else {
+                    snprintf(sp_name, sizeof(sp_name), "sprite%d", i + 1);
+                }
+                if (g_sprites[i].blend_mode > 0 && g_sprites[i].blend_mode < BLEND_MODE_COUNT) {
+                    const char *bkey = get_zuma_blend_mode_xml_key(g_sprites[i].blend_mode);
+                    fprintf(f, "        <Sprite pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" blend=\"%s\" />\n",
+                            pri, sp_name, g_sprites[i].x, g_sprites[i].y, bkey);
+                } else {
+                    fprintf(f, "        <Sprite pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
+                            pri, sp_name, g_sprites[i].x, g_sprites[i].y);
+                }
+            } else {
+                int i = w_items[w].idx;
+                char co_name[64];
+                if (g_cutouts[i].image_name[0]) {
+                    strncpy(co_name, g_cutouts[i].image_name, sizeof(co_name) - 1);
+                    co_name[sizeof(co_name) - 1] = '\0';
+                } else if (g_cutout_count == 1) {
+                    snprintf(co_name, sizeof(co_name), "tunnel");
+                } else {
+                    snprintf(co_name, sizeof(co_name), "tunnel%d", i + 1);
+                }
+                int pri = overlay_effective_pri(g_cutouts[i].pri);
+                /* In ZuCompleluxe / zumapriolayer.dll, Cutout does NOT support blend modes.
+                 * Blend modes are only valid on <Sprite>. Write standard Cutout tag without blend attribute. */
+                fprintf(f, "        <Cutout pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
+                        pri, co_name, g_cutouts[i].x, g_cutouts[i].y);
+            }
+        }
+    }
+    if (g_sprite_count == 0) {
         fprintf(f, "        <!-- <Sprite image=\"tree\" x=\"100\" y=\"200\" /> -->\n");
     }
-
-    if (g_cutout_count > 0) {
-        for (int i = 0; i < g_cutout_count; ++i) {
-            char co_name[64];
-            if (g_cutouts[i].image_name[0]) {
-                strncpy(co_name, g_cutouts[i].image_name, sizeof(co_name) - 1);
-                co_name[sizeof(co_name) - 1] = '\0';
-            } else if (g_cutout_count == 1) {
-                snprintf(co_name, sizeof(co_name), "tunnel");
-            } else {
-                snprintf(co_name, sizeof(co_name), "tunnel%d", i + 1);
-            }
-            int pri = (g_cutouts[i].pri >= 0 && g_cutouts[i].pri <= 99) ? g_cutouts[i].pri : 1;
-            /* In ZuCompleluxe / zumapriolayer.dll, Cutout does NOT support blend modes.
-             * Blend modes are only valid on <Sprite>. Write standard Cutout tag without blend attribute. */
-            fprintf(f, "        <Cutout pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
-                    pri, co_name, g_cutouts[i].x, g_cutouts[i].y);
-        }
-    } else {
+    if (g_cutout_count == 0) {
         fprintf(f, "        <!-- <Cutout pri=\"1\" image=\"tunnel\" x=\"0\" y=\"0\" /> -->\n");
     }
 
@@ -1345,6 +1379,7 @@ bool load_canvas_settings_xml(
     bool is_active_editor = (out_coins != NULL || out_cutouts != NULL || out_sprites != NULL || out_bgalphas != NULL);
     LevelDifficulty loaded_diff = LEVEL_DIFF_MEDIUM;
     bool has_loaded_diff = false;
+    int overlay_seq = 0;
 
     char line[512];
     while (fgets(line, sizeof(line), f)) {
@@ -1579,8 +1614,13 @@ bool load_canvas_settings_xml(
             }
         }
 
-        /* Zuma Deluxe Cutout tag detection */
+        /* Zuma Deluxe Cutout & Sprite tag detection (assign unified xml_order in exact file sequence) */
         char *co_tag = strstr(p, "<Cutout");
+        char *sp_tag = strstr(p, "<Sprite");
+        bool sprite_first_on_line = (co_tag && sp_tag && sp_tag < co_tag);
+        LevelCutout *parsed_co = NULL;
+        LevelSprite *parsed_sp = NULL;
+
         if (co_tag && !strstr(p, "<!--")) {
             char *x_attr = strstr(co_tag, "x=\"");
             char *y_attr = strstr(co_tag, "y=\"");
@@ -1589,7 +1629,7 @@ bool load_canvas_settings_xml(
             if (x_attr && y_attr) {
                 int cx = atoi(x_attr + 3);
                 int cy = atoi(y_attr + 3);
-                int cpri = p_attr ? atoi(p_attr + 5) : 1;
+                int cpri = p_attr ? atoi(p_attr + 5) : 0;
                 char cimg[64] = "tunnel";
                 if (img_attr) {
                     char *q = strchr(img_attr + 7, '"');
@@ -1607,9 +1647,10 @@ bool load_canvas_settings_xml(
                     memset(co, 0, sizeof(LevelCutout));
                     co->x = cx;
                     co->y = cy;
-                    co->pri = (cpri >= 0 && cpri <= 99) ? cpri : 1;
+                    co->pri = overlay_effective_pri(cpri);
                     co->blend_mode = c_blend;
                     strncpy(co->image_name, cimg, sizeof(co->image_name) - 1);
+                    parsed_co = co;
                 }
                 if (out_cutout_count) {
                     (*out_cutout_count)++;
@@ -1617,8 +1658,6 @@ bool load_canvas_settings_xml(
             }
         }
 
-        /* Zuma Deluxe Sprite tag detection */
-        char *sp_tag = strstr(p, "<Sprite");
         if (sp_tag && !strstr(p, "<!--")) {
             char *x_attr = strstr(sp_tag, "x=\"");
             char *y_attr = strstr(sp_tag, "y=\"");
@@ -1627,7 +1666,7 @@ bool load_canvas_settings_xml(
             if (x_attr && y_attr) {
                 int sx = atoi(x_attr + 3);
                 int sy = atoi(y_attr + 3);
-                int spri = p_attr ? atoi(p_attr + 5) : 1;
+                int spri = p_attr ? atoi(p_attr + 5) : 0;
                 char simg[64] = "sprite";
                 if (img_attr) {
                     char *q = strchr(img_attr + 7, '"');
@@ -1656,14 +1695,23 @@ bool load_canvas_settings_xml(
                     memset(sp, 0, sizeof(LevelSprite));
                     sp->x = sx;
                     sp->y = sy;
-                    sp->pri = (spri >= 0 && spri <= 99) ? spri : 1;
+                    sp->pri = overlay_effective_pri(spri);
                     sp->blend_mode = s_blend;
                     strncpy(sp->image_name, simg, sizeof(sp->image_name) - 1);
+                    parsed_sp = sp;
                 }
                 if (out_sprite_count) {
                     (*out_sprite_count)++;
                 }
             }
+        }
+
+        if (sprite_first_on_line) {
+            if (parsed_sp) parsed_sp->xml_order = overlay_seq++;
+            if (parsed_co) parsed_co->xml_order = overlay_seq++;
+        } else {
+            if (parsed_co) parsed_co->xml_order = overlay_seq++;
+            if (parsed_sp) parsed_sp->xml_order = overlay_seq++;
         }
 
         /* Zuma Deluxe TreasurePoint tag detection */
@@ -2166,7 +2214,7 @@ void build_save_canvas_asset_plan(SaveCanvasAssetPlan *out_plan) {
         SaveCanvasAssetItem *item = &out_plan->items[out_plan->count++];
         item->type = SAVE_ASSET_SPRITE;
         item->index = i;
-        int s_pri = sp->pri > 0 ? sp->pri : 1;
+        int s_pri = overlay_effective_pri(sp->pri);
         bool is_overlay = (s_pri >= 10);
         if (is_overlay) {
             snprintf(item->label, sizeof(item->label), "Overlay #%d", i + 1);
@@ -2500,7 +2548,7 @@ bool execute_save_canvas_with_plan(
     }
     for (int i = 0; i < g_sprite_count; ++i) {
         char sp_name[64];
-        int s_pri = g_sprites[i].pri > 0 ? g_sprites[i].pri : 1;
+        int s_pri = overlay_effective_pri(g_sprites[i].pri);
         if (g_sprites[i].image_name[0]) {
             strncpy(sp_name, g_sprites[i].image_name, sizeof(sp_name) - 1);
         } else if (s_pri >= 10) {
