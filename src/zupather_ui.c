@@ -787,7 +787,7 @@ static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         int zDelta = GET_WHEEL_DELTA_WPARAM(wParam);
         if (g_mode_overlay) {
             if (zDelta > 0) {
-                if (g_overlay_current_prio < 99) g_overlay_current_prio++;
+                if (g_overlay_current_prio < 20) g_overlay_current_prio++;
             } else if (g_overlay_current_prio > 0) {
                 g_overlay_current_prio--;
             }
@@ -2802,8 +2802,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         GetWindowTextA(g_edit_prio, buf, sizeof(buf));
                         int val = atoi(buf);
                         if (val < 0) val = 0;
+                        if (val > 20) {
+                            val = 20;
+                            show_edit_warning_popup(
+                                hwnd,
+                                "Maximum Priority Limit (Max 20)",
+                                "ZuPather and ZuCompleluxe v0.7+ support up to 20 priority depth layers (0..20).\nValues above 20 exceed the engine's maximum priority limit and have been clamped to 20.",
+                                "Priority values greater than 20",
+                                "Integer values from 0 to 20",
+                                "Max 20 priority layers supported."
+                            );
+                        }
                         if (g_mode_overlay) {
-                            if (val > 99) val = 99;
                             g_overlay_current_prio = val;
                             g_pending_cutout_pri = val;
                             g_pending_sprite_pri = val;
@@ -2816,17 +2826,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                 sync_sprite_image_names();
                             }
                         } else {
-                            if (val > 20) {
-                                val = 20;
-                                show_edit_warning_popup(
-                                    hwnd,
-                                    "Maximum Priority Limit (Max 20)",
-                                    "ZuPather and ZuCompleluxe v0.7+ support up to 20 priority depth layers (0..20).\nValues above 20 exceed the engine's maximum priority limit and have been clamped to 20.",
-                                    "Priority values greater than 20",
-                                    "Integer values from 0 to 20",
-                                    "Max 20 priority layers supported."
-                                );
-                            }
                             g_var_prio_val = (uint8_t)val;
                             g_var_write_prio = true;
                             if (val > 4) { check_first_draw_clamp_warning(hwnd); }
@@ -3072,7 +3071,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                             if (rel_x >= 172 && rel_x <= 228) {
                                 undo_ensure_baseline();
                                 if (zDelta > 0) {
-                                    if (g_overlay_current_prio < 99) g_overlay_current_prio++;
+                                    if (g_overlay_current_prio < 20) g_overlay_current_prio++;
                                 } else if (g_overlay_current_prio > 0) {
                                     g_overlay_current_prio--;
                                 }
@@ -3137,7 +3136,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     }
                 } else if (g_adjusting_overlay_priority && pt.y >= TOOLBAR_HEIGHT) {
                     if (zDelta > 0) {
-                        if (g_pending_overlay_priority < 99) g_pending_overlay_priority++;
+                        if (g_pending_overlay_priority < 20) g_pending_overlay_priority++;
                     } else {
                         if (g_pending_overlay_priority > 0) g_pending_overlay_priority--;
                     }
@@ -3159,7 +3158,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 } else if (!g_placing_bgalpha && pt.y >= TOOLBAR_HEIGHT) {
                     if (zDelta > 0) {
-                        if (g_overlay_current_prio < 99) g_overlay_current_prio++;
+                        if (g_overlay_current_prio < 20) g_overlay_current_prio++;
                     } else {
                         if (g_overlay_current_prio > 0) g_overlay_current_prio--;
                     }
@@ -3297,7 +3296,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     if (g_curve_submode == CURVE_SUBMODE_PRIORITY) {
                         uint8_t nv = g_var_prio_val;
                         if (zDelta > 0) {
-                            if (nv < 255) nv++;
+                            if (nv < 20) nv++;
                         } else if (nv > 0) {
                             nv--;
                         }
@@ -6929,7 +6928,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     BezierPath *bp = &g_paths[g_active_path_idx];
                     double s_a = g_var_drag_s_start;
                     double s_b = g_var_drag_s_cur;
-                    if (fabs(s_b - s_a) >= 1.0) {
+                    if (fabs(s_b - s_a) >= 0.25) {
                         if (g_curve_submode == CURVE_SUBMODE_PRIORITY) {
                             bezier_path_add_span_from_s_ex(
                                 bp, s_a, s_b,

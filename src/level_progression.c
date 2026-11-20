@@ -2,6 +2,8 @@
 #include <string.h>
 #include <math.h>
 
+extern void format_xml_float(char *out, size_t out_sz, double val);
+
 LevelDifficulty g_level_difficulty = LEVEL_DIFF_MEDIUM;
 
 const char *level_difficulty_to_string(LevelDifficulty diff) {
@@ -282,10 +284,15 @@ void write_zuma_progression_settings_xml(FILE *f, const ZumaLevelProgressionDef 
 
     for (int i = 0; i < prog->step_count; ++i) {
         const ZumaProgressionSetting *s = &prog->steps[i];
-        fprintf(f, "%s<Settings id=\"%s\" speed=\"%.2f\" start=\"%d\" score=\"%d\"",
-                ind, s->id, s->speed, s->start, s->score);
+        char spd_buf[32], sf_buf[32];
+        format_xml_float(spd_buf, sizeof(spd_buf), (double)s->speed);
+        fprintf(f, "%s<Settings id=\"%s\" speed=\"%s\" start=\"%d\" score=\"%d\"",
+                ind, s->id, spd_buf, s->start, s->score);
 
-        if (s->slowfactor > 0.05f) fprintf(f, " slowfactor=\"%.1f\"", s->slowfactor);
+        if (s->slowfactor > 0.0001f) {
+            format_xml_float(sf_buf, sizeof(sf_buf), (double)s->slowfactor);
+            fprintf(f, " slowfactor=\"%s\"", sf_buf);
+        }
         if (s->powerfreq > 0) fprintf(f, " powerfreq=\"%d\"", s->powerfreq);
         if (prog->difficulty == LEVEL_DIFF_DEV_TEST && s->repeat > 0) {
             fprintf(f, " repeat=\"%d\"", s->repeat);

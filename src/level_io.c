@@ -7,6 +7,88 @@
 #include <shobjidl.h>
 #endif
 
+bool is_forbidden_zuma_level_id(const char *name) {
+    if (!name || !name[0]) return true;
+
+    char clean[128];
+    const char *s = name;
+    while (*s && isspace((unsigned char)*s)) s++;
+    strncpy(clean, s, sizeof(clean) - 1);
+    clean[sizeof(clean) - 1] = '\0';
+
+    size_t len = strlen(clean);
+    while (len > 0 && isspace((unsigned char)clean[len - 1])) {
+        clean[--len] = '\0';
+    }
+    if (len == 0) return true;
+
+    char *dot = strrchr(clean, '.');
+    if (dot && dot != clean) {
+        *dot = '\0';
+        len = strlen(clean);
+        while (len > 0 && isspace((unsigned char)clean[len - 1])) {
+            clean[--len] = '\0';
+        }
+    }
+    if (clean[0] == '\0') return true;
+
+    static const char *s_reserved_ids[] = {
+        /* Zuma Deluxe / ZuCompleluxe / ZuPather thumbnail & asset directories */
+        "cached_thumbnails",
+        "perm_thumbnails",
+        "zupather_thumbnails",
+        "cached_thumbnail",
+        "perm_thumbnail",
+        "zupather_thumbnail",
+        "levels",
+        "images",
+        "imagescustomres",
+        "properties",
+        "sounds",
+        "music",
+        "fonts",
+        "canvas",
+        /* Zuma Deluxe / ZuCompleluxe reserved engine keywords & tokens */
+        "random",
+        "none",
+        "sequence",
+        "default",
+        "null",
+        "bak",
+        /* Windows reserved DOS device names */
+        "con", "prn", "aux", "nul",
+        "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
+        "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"
+    };
+
+    int n = (int)(sizeof(s_reserved_ids) / sizeof(s_reserved_ids[0]));
+    for (int i = 0; i < n; ++i) {
+        if (_stricmp(clean, s_reserved_ids[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void format_xml_float(char *out, size_t out_sz, double val) {
+    if (!out || out_sz == 0) return;
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.4f", val);
+    char *dot = strchr(buf, '.');
+    if (dot) {
+        char *end = buf + strlen(buf) - 1;
+        while (end > dot + 1 && *end == '0') {
+            *end-- = '\0';
+        }
+    }
+    if (strcmp(buf, "-0.0") == 0) {
+        strncpy(out, "0.0", out_sz - 1);
+    } else {
+        strncpy(out, buf, out_sz - 1);
+    }
+    out[out_sz - 1] = '\0';
+}
+
 /* Handle Universal Path Import (.dat, .svg, .ai, .eps, .psd, .af) */
 void handle_import_path(HWND hwnd) {
     char file_buf[MAX_PATH] = {0};
@@ -983,7 +1065,8 @@ bool save_canvas_settings_xml(
     }
     fprintf(f, " dispname=\"%s\" gx=\"%d\" gy=\"%d\"", safe_title, g_frog_gx, g_frog_gy);
     if (g_map_has_skullrot) {
-        fprintf(f, " skullrot=\"%.1f\"", g_map_skullrot);
+        int sr = ((int)roundf(fmodf(g_map_skullrot, 360.0f)) % 360 + 360) % 360;
+        fprintf(f, " skullrot=\"%d\"", sr);
     }
     if (g_map_is_space) {
         fprintf(f, " space=\"true\"");
@@ -1001,7 +1084,9 @@ bool save_canvas_settings_xml(
         fprintf(f, " bgcolor=\"%s\"", g_dev_bgcolor);
     }
     if (g_dev_has_huerot) {
-        fprintf(f, " huerot=\"%.1f\"", g_dev_huerot);
+        char huerot_buf[32];
+        format_xml_float(huerot_buf, sizeof(huerot_buf), (double)g_dev_huerot);
+        fprintf(f, " huerot=\"%s\"", huerot_buf);
     }
     fprintf(f, ">\n");
     fprintf(f, "        <!-- Zuma Deluxe Visual Elements (Child tags: BackgroundAlpha -> Sprite/Cutout in (pri, XML order) -> TreasurePoint) -->\n");
@@ -2344,6 +2429,9 @@ bool execute_save_canvas_with_plan(
         tmp[32] = '\0';
         strcpy(safe_name, tmp);
     }
+    if (is_forbidden_zuma_level_id(safe_name)) {
+        return false;
+    }
 
     if (!canvas_title || canvas_title[0] == '\0') canvas_title = safe_name;
     char safe_title[128] = {0};
@@ -3167,6 +3255,8 @@ void handle_set_zuma_folder(HWND hwnd) {
     strncpy(g_zuma_root_dir, candidate_root_dir, sizeof(g_zuma_root_dir) - 1);
     g_has_zuma_dir = true;
     save_zuma_config();
+    reload_all_game_assets();
+    if (g_hwnd_main) InvalidateRect(g_hwnd_main, NULL, TRUE);
 
     /* Show confirmation dialog */
     char success_body[1024];

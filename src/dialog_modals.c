@@ -900,6 +900,7 @@ static void sanitize_canvas_names_from_image(
         *en = '\0';
     }
 
+    bool name_was_reserved = false;
     if (*sn == '\0') {
         strncpy(out_safe_name, "level1", max_name - 1);
         out_safe_name[max_name - 1] = '\0';
@@ -909,6 +910,11 @@ static void sanitize_canvas_names_from_image(
             sn[32] = '\0';
         }
         strncpy(out_safe_name, sn, max_name - 1);
+        out_safe_name[max_name - 1] = '\0';
+    }
+    if (is_forbidden_zuma_level_id(out_safe_name)) {
+        name_was_reserved = true;
+        strncpy(out_safe_name, "untitled_map", max_name - 1);
         out_safe_name[max_name - 1] = '\0';
     }
 
@@ -987,6 +993,9 @@ static void sanitize_canvas_names_from_image(
         if (name_too_long) {
             strncat(out_folder_issues, "  - Exceeded 32-character limit (truncated to 32 characters).\n", max_folder_iss - strlen(out_folder_issues) - 1);
         }
+        if (name_was_reserved) {
+            strncat(out_folder_issues, "  - Matched a reserved Zuma Deluxe / ZuPather system ID (renamed to 'untitled_map').\n", max_folder_iss - strlen(out_folder_issues) - 1);
+        }
         if (out_folder_issues[0] == '\0') {
             strncat(out_folder_issues, "  - Valid.\n", max_folder_iss - strlen(out_folder_issues) - 1);
         }
@@ -1005,8 +1014,23 @@ static void sanitize_canvas_names_from_image(
         }
     }
 
-    bool has_viol = name_starts_with_num || name_has_forbidden || name_too_long || title_has_forbidden || title_too_long;
+    bool has_viol = name_starts_with_num || name_has_forbidden || name_too_long || name_was_reserved || title_has_forbidden || title_too_long;
     if (out_violation_found) *out_violation_found = has_viol;
+}
+
+static void show_reserved_level_id_warning(HWND hwnd, HWND focus_hwnd, const char *bad_name) {
+    char body[768];
+    snprintf(body, sizeof(body),
+        "The name '%s' is a reserved Zuma Deluxe / ZuPather / system identifier and cannot be used as a Canvas or Level ID.\n\n"
+        "Reserved names include:\n"
+        "- Thumbnail caches: cached_thumbnails, perm_thumbnails, zupather_thumbnails (and singular forms)\n"
+        "- Game directories: levels, images, imagescustomres, properties, sounds, music, fonts, canvas\n"
+        "- Engine keywords: random, none, sequence, default, null, bak\n"
+        "- OS device names: con, prn, aux, nul, com1..9, lpt1..9\n\n"
+        "Please choose a unique level name.",
+        (bad_name && bad_name[0]) ? bad_name : "");
+    show_themed_notice_dialog(hwnd, "Reserved ID Prohibited - ZuPather", "Reserved Canvas / Level ID", body, 560, 350);
+    if (focus_hwnd) SetFocus(focus_hwnd);
 }
 
 static LRESULT CALLBACK NewCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -1254,6 +1278,11 @@ static LRESULT CALLBACK NewCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, L
                         "Starting with a number causes Zuma's difficulty parser (atol) to confuse the level with a numerical difficulty index and crash.\n\n"
                         "Please prefix your level name with letters (e.g. 'lvl_' or 'stage_').", 540, 310);
                     SetFocus(g_dlg_data->hwnd_name);
+                    break;
+                }
+
+                if (is_forbidden_zuma_level_id(s_name)) {
+                    show_reserved_level_id_warning(hwnd, g_dlg_data->hwnd_name, s_name);
                     break;
                 }
 
@@ -2728,6 +2757,11 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                         "Starting with a number causes Zuma's difficulty parser (atol) to confuse the level with a numerical difficulty index and crash.\n\n"
                         "Please prefix your level name with letters (e.g. 'lvl_' or 'stage_').", 540, 310);
                     SetFocus(g_save_dlg_data->hwnd_name);
+                    break;
+                }
+
+                if (is_forbidden_zuma_level_id(s_name)) {
+                    show_reserved_level_id_warning(hwnd, g_save_dlg_data->hwnd_name, s_name);
                     break;
                 }
 
@@ -4263,6 +4297,11 @@ static LRESULT CALLBACK RenameCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam
                         "Starting with a number causes Zuma's difficulty parser (atol) to confuse the level with a numerical difficulty index and crash.\n\n"
                         "Please prefix your level name with letters (e.g. 'lvl_' or 'stage_').", 540, 310);
                     SetFocus(g_rename_dlg_data->hwnd_edit);
+                    return 0;
+                }
+
+                if (is_forbidden_zuma_level_id(s_name)) {
+                    show_reserved_level_id_warning(hwnd, g_rename_dlg_data->hwnd_edit, s_name);
                     return 0;
                 }
 
@@ -7214,6 +7253,7 @@ static ManageLevelsDlgData *g_manage_dlg_data = NULL;
 
 static bool is_valid_zuma_level_id(const char *name) {
     if (!name || name[0] == '\0') return false;
+    if (is_forbidden_zuma_level_id(name)) return false;
     size_t len = strlen(name);
     if (len > 32) return false;
     /* Must start with lowercase letter [a-z] (strictly no uppercase, digits, or symbols at start) */
@@ -8217,7 +8257,8 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
     char extra_gfx_attrs[1024] = {0};
     char extra_val[64] = {0};
     if (get_xml_attr_str(gfx_tag, "skullrot", extra_val, sizeof(extra_val)) && extra_val[0]) {
-        snprintf(extra_gfx_attrs + strlen(extra_gfx_attrs), sizeof(extra_gfx_attrs) - strlen(extra_gfx_attrs), " skullrot=\"%s\"", extra_val);
+        int sr = ((int)round(fmod(atof(extra_val), 360.0)) % 360 + 360) % 360;
+        snprintf(extra_gfx_attrs + strlen(extra_gfx_attrs), sizeof(extra_gfx_attrs) - strlen(extra_gfx_attrs), " skullrot=\"%d\"", sr);
     }
     if (get_xml_attr_str(gfx_tag, "space", extra_val, sizeof(extra_val)) && extra_val[0]) {
         snprintf(extra_gfx_attrs + strlen(extra_gfx_attrs), sizeof(extra_gfx_attrs) - strlen(extra_gfx_attrs), " space=\"%s\"", extra_val);
@@ -8235,7 +8276,9 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
         snprintf(extra_gfx_attrs + strlen(extra_gfx_attrs), sizeof(extra_gfx_attrs) - strlen(extra_gfx_attrs), " bgcolor=\"%s\"", extra_val);
     }
     if (get_xml_attr_str(gfx_tag, "huerot", extra_val, sizeof(extra_val)) && extra_val[0]) {
-        snprintf(extra_gfx_attrs + strlen(extra_gfx_attrs), sizeof(extra_gfx_attrs) - strlen(extra_gfx_attrs), " huerot=\"%s\"", extra_val);
+        char hr_buf[32];
+        format_xml_float(hr_buf, sizeof(hr_buf), atof(extra_val));
+        snprintf(extra_gfx_attrs + strlen(extra_gfx_attrs), sizeof(extra_gfx_attrs) - strlen(extra_gfx_attrs), " huerot=\"%s\"", hr_buf);
     }
 
     /* Find the closing </Graphics> */
@@ -9157,16 +9200,19 @@ static void format_progression_settings_string(const ZumaLevelProgressionDef *pr
     char line[512];
     for (int i = 0; i < prog->step_count; ++i) {
         const ZumaProgressionSetting *s = &prog->steps[i];
-        snprintf(line, sizeof(line), "<Settings id=\"%s\" speed=\"%.2f\" start=\"%d\" score=\"%d\"",
-                 s->id, s->speed, s->start, s->score);
+        char spd_buf[32], sf_buf[32];
+        format_xml_float(spd_buf, sizeof(spd_buf), (double)s->speed);
+        snprintf(line, sizeof(line), "<Settings id=\"%s\" speed=\"%s\" start=\"%d\" score=\"%d\"",
+                 s->id, spd_buf, s->start, s->score);
         dyn_append_str(out_buf, line);
 
         if (prog->difficulty == LEVEL_DIFF_DEV_TEST && s->repeat > 0) {
             snprintf(line, sizeof(line), " repeat=\"%d\"", s->repeat);
             dyn_append_str(out_buf, line);
         }
-        if (s->slowfactor > 0.05f) {
-            snprintf(line, sizeof(line), " slowfactor=\"%.1f\"", s->slowfactor);
+        if (s->slowfactor > 0.0001f) {
+            format_xml_float(sf_buf, sizeof(sf_buf), (double)s->slowfactor);
+            snprintf(line, sizeof(line), " slowfactor=\"%s\"", sf_buf);
             dyn_append_str(out_buf, line);
         }
         if (s->powerfreq > 0) {
@@ -9243,6 +9289,246 @@ static bool extract_cleaned_graphics_block(const char *cv_xml, const char *canva
     return (out_gfx->len > 0);
 }
 
+static void delete_dir_level_thumbs(const char *subdir, const char *level_id) {
+    if (!g_has_zuma_dir || g_zuma_levels_dir[0] == '\0' || !subdir || !level_id || !level_id[0]) return;
+    static const char *exts[] = { "jpg", "jpeg", "png", "bmp", "gif" };
+    char path[MAX_PATH];
+    for (int i = 0; i < 5; ++i) {
+        snprintf(path, sizeof(path), "%s\\%s\\%s.%s", g_zuma_levels_dir, subdir, level_id, exts[i]);
+        DeleteFileA(path);
+    }
+}
+
+static void rename_dir_level_thumbs(const char *subdir, const char *old_id, const char *new_id) {
+    if (!g_has_zuma_dir || g_zuma_levels_dir[0] == '\0' || !subdir || !old_id || !new_id) return;
+    static const char *exts[] = { "jpg", "jpeg", "png", "bmp", "gif" };
+    char old_path[MAX_PATH], new_path[MAX_PATH];
+    for (int i = 0; i < 5; ++i) {
+        snprintf(old_path, sizeof(old_path), "%s\\%s\\%s.%s", g_zuma_levels_dir, subdir, old_id, exts[i]);
+        if (GetFileAttributesA(old_path) != INVALID_FILE_ATTRIBUTES) {
+            snprintf(new_path, sizeof(new_path), "%s\\%s\\%s.%s", g_zuma_levels_dir, subdir, new_id, exts[i]);
+            DeleteFileA(new_path);
+            MoveFileA(old_path, new_path);
+        }
+    }
+}
+
+typedef struct {
+    bool has_canvas;
+    int canvas_w, canvas_h;
+    CanvasFitMode fit_mode;
+    CanvasAlignment alignment;
+    bool has_bg_image;
+    CanvasImage canvas_img;
+    int path_count;
+    BezierPath paths[MAX_PATHS];
+    int sprite_count;
+    LevelSprite sprites[MAX_SPRITES];
+    int cutout_count;
+    LevelCutout cutouts[MAX_CUTOUTS];
+    LevelDifficulty level_difficulty;
+    bool map_has_skullrot;
+    float map_skullrot;
+    bool map_is_space;
+    bool dev_has_drawcurve, dev_drawcurve;
+    bool dev_has_drawtunnels, dev_drawtunnels;
+    bool dev_has_curvecolor;
+    char dev_curvecolor[32];
+    bool dev_has_bgcolor;
+    char dev_bgcolor[32];
+    bool dev_has_destroyall, dev_destroyall;
+    bool dev_has_huerot;
+    float dev_huerot;
+    bool dev_has_treasurefreq;
+    int dev_treasurefreq;
+    bool dev_has_partime;
+    int dev_partime;
+} ThumbCanvasSnapshot;
+
+static bool render_exported_map_zupather_thumbnail(
+    const char *canvas_name,
+    const char *src_canvas_dir,
+    const char (*curve_names)[64],
+    int curve_count,
+    const char *thumb_jpg_path
+) {
+    if (!canvas_name || !src_canvas_dir || !thumb_jpg_path) return false;
+
+    /* Fast path if this exact canvas is currently open in the editor */
+    if (g_has_canvas && _stricmp(g_canvas_name, canvas_name) == 0) {
+        return render_zupather_level_thumbnail_to_file(thumb_jpg_path);
+    }
+
+    ThumbCanvasSnapshot *bak = (ThumbCanvasSnapshot*)calloc(1, sizeof(ThumbCanvasSnapshot));
+    if (!bak) return false;
+
+    InterlockedIncrement(&g_bg_canvas_io_busy);
+
+    bak->has_canvas = g_has_canvas;
+    bak->canvas_w = g_canvas_w;
+    bak->canvas_h = g_canvas_h;
+    bak->fit_mode = g_canvas_fit_mode;
+    bak->alignment = g_canvas_alignment;
+    bak->has_bg_image = g_has_bg_image;
+    bak->canvas_img = g_canvas_img;
+    bak->path_count = g_path_count;
+    memcpy(bak->paths, g_paths, sizeof(g_paths));
+    bak->sprite_count = g_sprite_count;
+    memcpy(bak->sprites, g_sprites, sizeof(g_sprites));
+    bak->cutout_count = g_cutout_count;
+    memcpy(bak->cutouts, g_cutouts, sizeof(g_cutouts));
+    bak->level_difficulty = g_level_difficulty;
+    bak->map_has_skullrot = g_map_has_skullrot;
+    bak->map_skullrot = g_map_skullrot;
+    bak->map_is_space = g_map_is_space;
+    bak->dev_has_drawcurve = g_dev_has_drawcurve;
+    bak->dev_drawcurve = g_dev_drawcurve;
+    bak->dev_has_drawtunnels = g_dev_has_drawtunnels;
+    bak->dev_drawtunnels = g_dev_drawtunnels;
+    bak->dev_has_curvecolor = g_dev_has_curvecolor;
+    strncpy(bak->dev_curvecolor, g_dev_curvecolor, sizeof(bak->dev_curvecolor) - 1);
+    bak->dev_has_bgcolor = g_dev_has_bgcolor;
+    strncpy(bak->dev_bgcolor, g_dev_bgcolor, sizeof(bak->dev_bgcolor) - 1);
+    bak->dev_has_destroyall = g_dev_has_destroyall;
+    bak->dev_destroyall = g_dev_destroyall;
+    bak->dev_has_huerot = g_dev_has_huerot;
+    bak->dev_huerot = g_dev_huerot;
+    bak->dev_has_treasurefreq = g_dev_has_treasurefreq;
+    bak->dev_treasurefreq = g_dev_treasurefreq;
+    bak->dev_has_partime = g_dev_has_partime;
+    bak->dev_partime = g_dev_partime;
+
+    g_has_canvas = false;
+    g_has_bg_image = false;
+    memset(&g_canvas_img, 0, sizeof(g_canvas_img));
+    g_path_count = 0;
+    memset(g_paths, 0, sizeof(g_paths));
+    g_sprite_count = 0;
+    memset(g_sprites, 0, sizeof(g_sprites));
+    g_cutout_count = 0;
+    memset(g_cutouts, 0, sizeof(g_cutouts));
+    g_canvas_fit_mode = CANVAS_FIT_ORIGINAL;
+    g_canvas_alignment = CANVAS_ALIGN_TOP_LEFT;
+    reset_map_and_dev_attributes();
+
+    bool ok = false;
+    char tmp_name[128] = {0}, tmp_title[128] = {0}, img_fn[MAX_PATH] = {0};
+    int cw = 0, ch = 0, iw = 0, ih = 0, gx = -1, gy = -1;
+    bool resized = false;
+    LevelCutout loaded_co[MAX_CUTOUTS];
+    int loaded_co_cnt = 0;
+    LevelSprite loaded_sp[MAX_SPRITES];
+    int loaded_sp_cnt = 0;
+
+    load_canvas_settings_xml(
+        src_canvas_dir, tmp_name, sizeof(tmp_name),
+        tmp_title, sizeof(tmp_title), &cw, &ch, img_fn, sizeof(img_fn),
+        &iw, &ih, &resized, &gx, &gy,
+        NULL, NULL, 0,
+        loaded_co, &loaded_co_cnt, MAX_CUTOUTS,
+        loaded_sp, &loaded_sp_cnt, MAX_SPRITES,
+        NULL, NULL, 0
+    );
+
+    if (img_fn[0] == '\0') {
+        find_image_in_folder(src_canvas_dir, canvas_name, img_fn, sizeof(img_fn));
+    }
+    if (img_fn[0] != '\0') {
+        char full_bg[MAX_PATH];
+        snprintf(full_bg, sizeof(full_bg), "%s\\%s", src_canvas_dir, img_fn);
+        if (image_load_from_file(full_bg, &g_canvas_img)) {
+            g_has_bg_image = true;
+            if (cw <= 0) cw = g_canvas_img.width;
+            if (ch <= 0) ch = g_canvas_img.height;
+        }
+    }
+    g_canvas_w = (cw > 0) ? cw : DEFAULT_CANVAS_WIDTH;
+    g_canvas_h = (ch > 0) ? ch : DEFAULT_CANVAS_HEIGHT;
+
+    for (int i = 0; i < loaded_co_cnt && i < MAX_CUTOUTS; ++i) {
+        g_cutouts[i] = loaded_co[i];
+        if (resolve_cutout_image_in_folder(src_canvas_dir, g_cutouts[i].image_name, &g_cutouts[i].img)) {
+            g_cutouts[i].has_img = true;
+        }
+        g_cutout_count++;
+    }
+    for (int i = 0; i < loaded_sp_cnt && i < MAX_SPRITES; ++i) {
+        g_sprites[i] = loaded_sp[i];
+        if (resolve_sprite_image_in_folder(src_canvas_dir, g_sprites[i].image_name, &g_sprites[i].img)) {
+            g_sprites[i].has_img = true;
+        }
+        g_sprite_count++;
+    }
+
+    char zupath_fp[MAX_PATH];
+    snprintf(zupath_fp, sizeof(zupath_fp), "%s\\%s.zupath", src_canvas_dir, canvas_name);
+    BezierPath *loaded_paths = NULL;
+    int loaded_path_cnt = 0;
+    if (bezier_path_load_zupath(&loaded_paths, &loaded_path_cnt, zupath_fp) && loaded_paths) {
+        for (int i = 0; i < loaded_path_cnt && i < MAX_PATHS; ++i) {
+            g_paths[g_path_count++] = loaded_paths[i];
+        }
+        free(loaded_paths);
+    } else {
+        for (int k = 0; k < curve_count && g_path_count < MAX_PATHS; ++k) {
+            char dat_fp[MAX_PATH];
+            snprintf(dat_fp, sizeof(dat_fp), "%s\\%s.dat", src_canvas_dir, curve_names[k]);
+            bezier_path_init(&g_paths[g_path_count], curve_names[k]);
+            if (bezier_path_import_dat_ex(&g_paths[g_path_count], dat_fp, 0.0f, NULL)) {
+                g_path_count++;
+            } else {
+                bezier_path_free(&g_paths[g_path_count]);
+            }
+        }
+    }
+
+    g_has_canvas = true;
+    ok = render_zupather_level_thumbnail_to_file(thumb_jpg_path);
+
+    for (int i = 0; i < g_path_count; ++i) bezier_path_free(&g_paths[i]);
+    for (int i = 0; i < g_sprite_count; ++i) free_sprite(&g_sprites[i]);
+    for (int i = 0; i < g_cutout_count; ++i) free_cutout(&g_cutouts[i]);
+    if (g_has_bg_image) image_free(&g_canvas_img);
+
+    g_has_canvas = bak->has_canvas;
+    g_canvas_w = bak->canvas_w;
+    g_canvas_h = bak->canvas_h;
+    g_canvas_fit_mode = bak->fit_mode;
+    g_canvas_alignment = bak->alignment;
+    g_has_bg_image = bak->has_bg_image;
+    g_canvas_img = bak->canvas_img;
+    g_path_count = bak->path_count;
+    memcpy(g_paths, bak->paths, sizeof(g_paths));
+    g_sprite_count = bak->sprite_count;
+    memcpy(g_sprites, bak->sprites, sizeof(g_sprites));
+    g_cutout_count = bak->cutout_count;
+    memcpy(g_cutouts, bak->cutouts, sizeof(g_cutouts));
+    g_level_difficulty = bak->level_difficulty;
+    g_map_has_skullrot = bak->map_has_skullrot;
+    g_map_skullrot = bak->map_skullrot;
+    g_map_is_space = bak->map_is_space;
+    g_dev_has_drawcurve = bak->dev_has_drawcurve;
+    g_dev_drawcurve = bak->dev_drawcurve;
+    g_dev_has_drawtunnels = bak->dev_has_drawtunnels;
+    g_dev_drawtunnels = bak->dev_drawtunnels;
+    g_dev_has_curvecolor = bak->dev_has_curvecolor;
+    strncpy(g_dev_curvecolor, bak->dev_curvecolor, sizeof(g_dev_curvecolor) - 1);
+    g_dev_has_bgcolor = bak->dev_has_bgcolor;
+    strncpy(g_dev_bgcolor, bak->dev_bgcolor, sizeof(g_dev_bgcolor) - 1);
+    g_dev_has_destroyall = bak->dev_has_destroyall;
+    g_dev_destroyall = bak->dev_destroyall;
+    g_dev_has_huerot = bak->dev_has_huerot;
+    g_dev_huerot = bak->dev_huerot;
+    g_dev_has_treasurefreq = bak->dev_has_treasurefreq;
+    g_dev_treasurefreq = bak->dev_treasurefreq;
+    g_dev_has_partime = bak->dev_has_partime;
+    g_dev_partime = bak->dev_partime;
+
+    InterlockedDecrement(&g_bg_canvas_io_busy);
+    free(bak);
+    return ok;
+}
+
 /* (Original Zuma Deluxe Map Protection is rendered as a floating popup card via show_original_map_protected_popup_at_point) */
 
 /* ========================================================================= */
@@ -9262,16 +9548,17 @@ static bool export_canvas_to_zuma_map(HWND parent_hwnd, const char *canvas_name)
     }
 
     if (!is_valid_zuma_level_id(canvas_name)) {
-        char err_msg[512];
+        char err_msg[768];
         snprintf(err_msg, sizeof(err_msg),
             "Canvas project name '%s' cannot be exported to Zuma Deluxe.\n\n"
             "Zuma Deluxe requires level identifiers to:\n"
             "- Start with a lowercase letter [a-z]\n"
             "- Contain only lowercase letters, digits, underscores, or dashes\n"
-            "- Be 32 characters or fewer\n\n"
+            "- Be 32 characters or fewer\n"
+            "- Not use reserved names (cached_thumbnails, perm_thumbnails, zupather_thumbnails, levels, random, etc.)\n\n"
             "Please rename this canvas project before exporting.",
             canvas_name);
-        show_themed_notice_dialog(parent_hwnd, "Invalid Level ID - ZuPather", "Level ID Incompatible", err_msg, 520, 280);
+        show_themed_notice_dialog(parent_hwnd, "Invalid Level ID - ZuPather", "Level ID Incompatible", err_msg, 540, 310);
         return false;
     }
 
@@ -9948,6 +10235,17 @@ static bool export_canvas_to_zuma_map(HWND parent_hwnd, const char *canvas_name)
         }
     }
 
+    /* 11b. Generate levels/zupather_thumbnails/<canvas_name>.jpg & clear stale cached_thumbnails */
+    char zpt_dir[MAX_PATH];
+    snprintf(zpt_dir, sizeof(zpt_dir), "%s\\zupather_thumbnails", g_zuma_levels_dir);
+    CreateDirectoryA(zpt_dir, NULL);
+
+    char zpt_jpg[MAX_PATH];
+    snprintf(zpt_jpg, sizeof(zpt_jpg), "%s\\%s.jpg", zpt_dir, canvas_name);
+    delete_dir_level_thumbs("zupather_thumbnails", canvas_name);
+    delete_dir_level_thumbs("cached_thumbnails", canvas_name);
+    bool thumb_ok = render_exported_map_zupather_thumbnail(canvas_name, src_canvas_dir, curve_names, curve_count, zpt_jpg);
+
     free(cv_xml);
 
     /* 12. Refresh Zuma Deluxe Map List in Modal and Select Exported Map */
@@ -9974,6 +10272,7 @@ static bool export_canvas_to_zuma_map(HWND parent_hwnd, const char *canvas_name)
         "- Curve Tracks: %d track(s) exported (.dat)%s\n"
         "- Background Image: %s\n"
         "- Overlay Assets: %d file(s) copied\n"
+        "- Thumbnail: %s\n"
         "- XML Backup: levels.xml.bak created\n\n"
         "The map is now ready to play in Zuma Deluxe!",
         canvas_name,
@@ -9982,7 +10281,8 @@ static bool export_canvas_to_zuma_map(HWND parent_hwnd, const char *canvas_name)
         prog_id, level_difficulty_get_display_name(diff),
         curves_exported, (curves_failed > 0) ? " (some failed!)" : "",
         bg_status,
-        overlays_copied);
+        overlays_copied,
+        thumb_ok ? "Generated (zupather_thumbnails/<id>.jpg)" : "Skipped (engine fallback)");
 
     if (g_manage_dlg_data && g_manage_dlg_data->hwnd_dlg) {
         populate_manage_zuma_levels(g_manage_dlg_data->hwnd_dlg);
@@ -10308,6 +10608,10 @@ static void handle_delete_zuma_map(HWND parent_hwnd, const char *level_id) {
     sfop.fFlags = FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
     SHFileOperationA(&sfop);
 
+    /* 2b. Clean up level thumbnails in zupather_thumbnails & cached_thumbnails */
+    delete_dir_level_thumbs("zupather_thumbnails", level_id);
+    delete_dir_level_thumbs("cached_thumbnails", level_id);
+
     /* 3. Refresh Zuma maps list */
     populate_manage_zuma_levels(parent_hwnd);
 
@@ -10494,6 +10798,11 @@ static LRESULT CALLBACK RenameZumaMapModalProc(HWND hwnd, UINT msg, WPARAM wPara
                     return 0;
                 }
 
+                if (is_forbidden_zuma_level_id(s)) {
+                    show_reserved_level_id_warning(hwnd, data->hwnd_edit, s);
+                    return 0;
+                }
+
                 if (!is_valid_zuma_level_id(s)) {
                     show_themed_notice_dialog(hwnd, "Invalid Zuma ID", "Invalid Zuma ID Format",
                         "Map ID must start with a lowercase letter [a-z], maximum 32 characters, and contain only lowercase letters [a-z], digits [0-9], underscores (_), or hyphens (-).", 540, 260);
@@ -10568,8 +10877,10 @@ static LRESULT CALLBACK RenameZumaMapModalProc(HWND hwnd, UINT msg, WPARAM wPara
                     return 0;
                 }
 
-                /* Update levels.xml */
+                /* Update levels.xml & thumbnails */
                 rename_zuma_map_in_xml(data->old_id, s);
+                rename_dir_level_thumbs("zupather_thumbnails", data->old_id, s);
+                rename_dir_level_thumbs("cached_thumbnails", data->old_id, s);
 
                 /* Refresh parent list */
                 HWND parent_dlg = data->hwnd_parent;
@@ -10871,6 +11182,11 @@ static LRESULT CALLBACK RenameCanvasExportModalProc(HWND hwnd, UINT msg, WPARAM 
                     show_themed_notice_dialog(hwnd, "Invalid Name", "Canvas Name Cannot Be Empty",
                         "Please enter a new name for this canvas project.", 460, 240);
                     SetFocus(data->hwnd_edit);
+                    return 0;
+                }
+
+                if (is_forbidden_zuma_level_id(s)) {
+                    show_reserved_level_id_warning(hwnd, data->hwnd_edit, s);
                     return 0;
                 }
 
@@ -13155,9 +13471,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             } else if (cmd == ID_SETTINGS_CHK_USE_ZUMA_ASSETS) {
                 if (data) {
                     g_use_zuma_assets = data->use_zuma_assets;
-                    if (g_use_zuma_assets) {
-                        reload_all_game_assets();
-                    }
+                    reload_all_game_assets();
                     save_zuma_config();
                     if (g_hwnd_main && IsWindow(g_hwnd_main)) {
                         InvalidateRect(g_hwnd_main, NULL, TRUE);
@@ -13166,10 +13480,10 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 }
             } else if (cmd == ID_SETTINGS_BTN_CHANGE_ZUMA) {
                 handle_set_zuma_folder(hwnd);
-                if (data && data->use_zuma_assets) {
-                    g_use_zuma_assets = true;
-                    reload_all_game_assets();
+                if (data) {
+                    g_use_zuma_assets = data->use_zuma_assets;
                 }
+                reload_all_game_assets();
                 if (g_hwnd_main && IsWindow(g_hwnd_main)) {
                     InvalidateRect(g_hwnd_main, NULL, TRUE);
                     UpdateWindow(g_hwnd_main);
@@ -13488,8 +13802,12 @@ static bool extract_json_value(const char *json, const char *key, char *out, siz
     return (out_idx > 0);
 }
 
+#define ZP_PROVIDER_GITHUB 0
+#define ZP_PROVIDER_GITLAB 1
+
 typedef struct {
     HWND parent_hwnd;
+    int  provider;
     bool is_manual;
     bool network_ok;
     bool has_release;
@@ -13669,7 +13987,98 @@ static bool zip_extract_file(const char *zip_path, const char *target_filename, 
 }
 #endif
 
-static void select_best_release_asset(const char *json_buf, char *out_url, size_t url_sz, char *out_name, size_t name_sz) {
+static void score_and_pick_release_url(const char *cand_url, bool is_gitlab,
+                                       int *best_score, char *best_url, size_t best_url_sz,
+                                       char *best_name, size_t best_name_sz) {
+    if (!cand_url || !cand_url[0]) return;
+    if (is_gitlab && strstr(cand_url, "/-/archive/") != NULL) return;
+
+    const char *slash = strrchr(cand_url, '/');
+    const char *file_name = slash ? slash + 1 : cand_url;
+    if (!file_name[0]) return;
+
+    char lower_name[128] = {0};
+    for (size_t i = 0; i < sizeof(lower_name) - 1 && file_name[i]; i++) {
+        lower_name[i] = (char)tolower((unsigned char)file_name[i]);
+    }
+    if (is_gitlab) {
+        if (!strstr(lower_name, ".zip") && !strstr(lower_name, ".dmg") && !strstr(lower_name, ".exe")) {
+            return;
+        }
+    }
+
+    int score = 0;
+#if defined(__APPLE__)
+    /* macOS platform asset matching */
+    if (strstr(lower_name, "macos") || strstr(lower_name, "mac-") || strstr(lower_name, "darwin")) score += 100;
+    if (strstr(lower_name, ".zip") || strstr(lower_name, ".dmg")) score += 50;
+    if (strstr(lower_name, "windows") || strstr(lower_name, "win32") || strstr(lower_name, "win64") || strstr(lower_name, ".exe")) score -= 200;
+#else
+    /* Windows platform asset matching */
+    if (strstr(lower_name, "windows") || strstr(lower_name, "win64") || strstr(lower_name, "win32")) score += 100;
+    if (strstr(lower_name, ".zip")) score += 70;
+    if (strstr(lower_name, ".exe")) score += 50;
+    if (strstr(lower_name, "macos") || strstr(lower_name, "mac-") || strstr(lower_name, "darwin") || strstr(lower_name, "linux")) score -= 200;
+#endif
+    if (is_gitlab && strstr(cand_url, "/packages/generic/") != NULL) {
+        score += 5;
+    }
+    if (score > *best_score) {
+        *best_score = score;
+        strncpy(best_url, cand_url, best_url_sz - 1);
+        best_url[best_url_sz - 1] = '\0';
+        strncpy(best_name, file_name, best_name_sz - 1);
+        best_name[best_name_sz - 1] = '\0';
+    }
+}
+
+static void extract_quoted_url_at(const char *val_ptr, const char *end_ptr, char *out_url, size_t url_sz) {
+    out_url[0] = '\0';
+    while (val_ptr < end_ptr && (*val_ptr == ' ' || *val_ptr == '\t' || *val_ptr == '\r' || *val_ptr == '\n' || *val_ptr == ':')) {
+        val_ptr++;
+    }
+    if (val_ptr < end_ptr && *val_ptr == '\"') {
+        val_ptr++; /* skip opening quote */
+        size_t idx = 0;
+        while (val_ptr < end_ptr && *val_ptr != '\"' && idx + 1 < url_sz) {
+            if (*val_ptr == '\\' && val_ptr + 1 < end_ptr) {
+                val_ptr++;
+            }
+            out_url[idx++] = *val_ptr++;
+        }
+        out_url[idx] = '\0';
+    }
+}
+
+static const char *find_json_array_end(const char *arr_start, const char *limit_end) {
+    const char *q = arr_start;
+    while (q < limit_end && *q != '[') {
+        if (*q == '{' || *q == '\0') return arr_start;
+        q++;
+    }
+    if (q >= limit_end || *q != '[') return arr_start;
+
+    int depth = 0;
+    bool in_str = false;
+    while (q < limit_end) {
+        char c = *q;
+        if (in_str) {
+            if (c == '\\' && q + 1 < limit_end) { q += 2; continue; }
+            if (c == '\"') in_str = false;
+        } else {
+            if (c == '\"') in_str = true;
+            else if (c == '[') depth++;
+            else if (c == ']') {
+                depth--;
+                if (depth == 0) return q + 1;
+            }
+        }
+        q++;
+    }
+    return limit_end;
+}
+
+static void select_best_release_asset(const char *json_buf, int provider, char *out_url, size_t url_sz, char *out_name, size_t name_sz) {
     if (out_url && url_sz > 0) out_url[0] = '\0';
     if (out_name && name_sz > 0) out_name[0] = '\0';
     if (!json_buf) return;
@@ -13677,72 +14086,56 @@ static void select_best_release_asset(const char *json_buf, char *out_url, size_
     const char *assets_ptr = strstr(json_buf, "\"assets\"");
     if (!assets_ptr) return;
 
-    const char *p = assets_ptr;
-    const char *assets_end = p + strlen(p);
+    bool is_gitlab = (provider == ZP_PROVIDER_GITLAB);
+    const char *scan_start = assets_ptr;
+    const char *scan_end = json_buf + strlen(json_buf);
+
+    if (is_gitlab) {
+        const char *links_ptr = strstr(assets_ptr, "\"links\"");
+        if (!links_ptr) return;
+        scan_start = links_ptr + 7;
+        scan_end = find_json_array_end(scan_start, scan_end);
+        if (scan_end <= scan_start) return;
+    }
 
     int best_score = -1;
     char best_url[512] = {0};
     char best_name[128] = {0};
 
-    const char *needle = "\"browser_download_url\"";
-    size_t needle_len = strlen(needle);
-
-    while (p < assets_end) {
-        const char *found_key = strstr(p, needle);
-        if (!found_key || found_key >= assets_end) break;
-
-        const char *val_ptr = found_key + needle_len;
-        while (val_ptr < assets_end && (*val_ptr == ' ' || *val_ptr == '\t' || *val_ptr == '\r' || *val_ptr == '\n' || *val_ptr == ':')) {
-            val_ptr++;
+    if (is_gitlab) {
+        const char *keys[2] = { "\"direct_asset_url\"", "\"url\"" };
+        for (int ki = 0; ki < 2; ki++) {
+            const char *needle = keys[ki];
+            size_t needle_len = strlen(needle);
+            const char *p = scan_start;
+            while (p < scan_end) {
+                const char *found_key = strstr(p, needle);
+                if (!found_key || found_key >= scan_end) break;
+                char cand_url[512] = {0};
+                extract_quoted_url_at(found_key + needle_len, scan_end, cand_url, sizeof(cand_url));
+                score_and_pick_release_url(cand_url, true, &best_score, best_url, sizeof(best_url), best_name, sizeof(best_name));
+                p = found_key + needle_len;
+            }
         }
-
-        if (val_ptr < assets_end && *val_ptr == '\"') {
-            val_ptr++; /* skip opening quote */
+    } else {
+        const char *needle = "\"browser_download_url\"";
+        size_t needle_len = strlen(needle);
+        const char *p = scan_start;
+        while (p < scan_end) {
+            const char *found_key = strstr(p, needle);
+            if (!found_key || found_key >= scan_end) break;
             char cand_url[512] = {0};
-            size_t idx = 0;
-            while (val_ptr < assets_end && *val_ptr != '\"' && idx + 1 < sizeof(cand_url)) {
-                if (*val_ptr == '\\' && val_ptr + 1 < assets_end) {
-                    val_ptr++;
-                }
-                cand_url[idx++] = *val_ptr++;
-            }
-            cand_url[idx] = '\0';
-
-            if (cand_url[0]) {
-                const char *slash = strrchr(cand_url, '/');
-                const char *file_name = slash ? slash + 1 : cand_url;
-
-                char lower_name[128] = {0};
-                for (size_t i = 0; i < sizeof(lower_name) - 1 && file_name[i]; i++) {
-                    lower_name[i] = (char)tolower((unsigned char)file_name[i]);
-                }
-
-                int score = 0;
-#if defined(__APPLE__)
-                /* macOS platform asset matching */
-                if (strstr(lower_name, "macos") || strstr(lower_name, "mac-") || strstr(lower_name, "darwin")) score += 100;
-                if (strstr(lower_name, ".zip") || strstr(lower_name, ".dmg")) score += 50;
-                if (strstr(lower_name, "windows") || strstr(lower_name, "win32") || strstr(lower_name, "win64") || strstr(lower_name, ".exe")) score -= 200;
-#else
-                /* Windows platform asset matching */
-                if (strstr(lower_name, "windows") || strstr(lower_name, "win64") || strstr(lower_name, "win32")) score += 100;
-                if (strstr(lower_name, ".zip")) score += 70;
-                if (strstr(lower_name, ".exe")) score += 50;
-                if (strstr(lower_name, "macos") || strstr(lower_name, "mac-") || strstr(lower_name, "darwin") || strstr(lower_name, "linux")) score -= 200;
-#endif
-                if (score > best_score) {
-                    best_score = score;
-                    strncpy(best_url, cand_url, sizeof(best_url) - 1);
-                    strncpy(best_name, file_name, sizeof(best_name) - 1);
-                }
-            }
+            extract_quoted_url_at(found_key + needle_len, scan_end, cand_url, sizeof(cand_url));
+            score_and_pick_release_url(cand_url, false, &best_score, best_url, sizeof(best_url), best_name, sizeof(best_name));
+            p = found_key + needle_len;
         }
-        p = found_key + needle_len;
     }
 
     if (best_score >= 0 && out_url && out_name) {
         strncpy(out_url, best_url, url_sz - 1);
+        out_url[url_sz - 1] = '\0';
         strncpy(out_name, best_name, name_sz - 1);
+        out_name[name_sz - 1] = '\0';
     }
 }
 
@@ -13957,16 +14350,22 @@ static void update_status_modal_close(void) {
     }
 }
 
-static void download_and_apply_update(HWND parent_hwnd, const char *download_url, const char *asset_name, const char *html_url) {
+static void download_and_apply_update(HWND parent_hwnd, int provider, const char *download_url, const char *asset_name, const char *html_url) {
+    bool is_gitlab = (provider == ZP_PROVIDER_GITLAB) ||
+                     (download_url && strstr(download_url, "gitlab.com") != NULL) ||
+                     (html_url && strstr(html_url, "gitlab.com") != NULL);
+    const char *prov_name = is_gitlab ? "GitLab" : "GitHub";
+    const char *fallback_repo = is_gitlab ? ZUPATHER_GITLAB_REPO_URL : ZUPATHER_GITHUB_REPO_URL;
+
     if (!download_url || !download_url[0]) {
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : fallback_repo, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
 
 #if defined(__APPLE__)
     ShellExecuteA(parent_hwnd, "open",
                   (download_url && download_url[0]) ? download_url :
-                  ((html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL),
+                  ((html_url && html_url[0]) ? html_url : fallback_repo),
                   NULL, NULL, SW_SHOWNORMAL);
     return;
 #else
@@ -14092,9 +14491,12 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     if (!download_ok) {
         update_status_modal_close();
         DeleteFileA(target_dl_path);
-        show_themed_notice_dialog(parent_hwnd, "Update Download Failed", "Download Interrupted",
-                                  "Could not download the update package after 3 attempts.\nPlease check your connection or download directly from GitHub.", 480, 0);
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        char dl_err[256];
+        snprintf(dl_err, sizeof(dl_err),
+                 "Could not download the update package after 3 attempts.\nPlease check your connection or download directly from %s.",
+                 prov_name);
+        show_themed_notice_dialog(parent_hwnd, "Update Download Failed", "Download Interrupted", dl_err, 480, 0);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : fallback_repo, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
 
@@ -14116,7 +14518,7 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
             DeleteFileA(new_path);
             show_themed_notice_dialog(parent_hwnd, "Update Extraction Failed", "Archive Corrupted",
                                       "Could not extract ZuPather.exe from the downloaded archive.\nOpening the release page in your browser...", 480, 0);
-            ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+            ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : fallback_repo, NULL, NULL, SW_SHOWNORMAL);
             return;
         }
     }
@@ -14126,7 +14528,7 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
     FILE *fnew = fopen(new_path, "rb");
     if (!fnew) {
         update_status_modal_close();
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : fallback_repo, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
     fseek(fnew, 0, SEEK_END);
@@ -14141,7 +14543,7 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
         DeleteFileA(new_path);
         show_themed_notice_dialog(parent_hwnd, "Update Verification Failed", "Invalid Binary",
                                   "The downloaded binary appears to be corrupted or invalid.\nOpening release page...", 480, 0);
-        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+        ShellExecuteA(parent_hwnd, "open", (html_url && html_url[0]) ? html_url : fallback_repo, NULL, NULL, SW_SHOWNORMAL);
         return;
     }
 
@@ -14184,27 +14586,40 @@ static void download_and_apply_update(HWND parent_hwnd, const char *download_url
 #endif
 }
 
-static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
-    UpdateCheckResult *res = (UpdateCheckResult*)lpParam;
-    if (!res) return 0;
+static void zp_fetch_release_from_provider(int provider, HWND parent_hwnd, bool is_manual, UpdateCheckResult *out_res) {
+    if (!out_res) return;
+    memset(out_res, 0, sizeof(*out_res));
+    out_res->parent_hwnd = parent_hwnd;
+    out_res->is_manual = is_manual;
+    out_res->provider = provider;
 
-#if defined(__APPLE__)
-    if (!res->is_manual) {
-        usleep(1200 * 1000);
-    }
+    bool is_gitlab = (provider == ZP_PROVIDER_GITLAB);
+    const char *api_url = is_gitlab ? ZUPATHER_GITLAB_API_URL : ZUPATHER_GITHUB_API_URL;
+    const char *prov_name = is_gitlab ? "GitLab Releases" : "GitHub Releases";
+
     char *json_buf = (char*)malloc(65536);
     if (!json_buf) {
-        res->network_ok = false;
-        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-        return 0;
+        out_res->network_ok = false;
+        return;
     }
-    const char *cmd = "curl -sL --retry 3 --retry-delay 1 --connect-timeout 8 -m 20 -A 'ZuPather-Updater/" ZUPATHER_VERSION_STR "' -H 'Accept: application/vnd.github.v3+json' '" ZUPATHER_GITHUB_API_URL "'";
+
+#if defined(__APPLE__)
+    if (is_manual) {
+        char st[96];
+        snprintf(st, sizeof(st), "Connecting to %s...", prov_name);
+        update_status_modal_set_text(st);
+    }
+    char cmd[1024];
+    snprintf(cmd, sizeof(cmd),
+             "curl -sL --retry 2 --retry-delay 1 --connect-timeout 8 -m 15 -A 'ZuPather-Updater/%s' -H 'Accept: %s' '%s'",
+             ZUPATHER_VERSION_STR,
+             is_gitlab ? "application/json" : "application/vnd.github.v3+json",
+             api_url);
     FILE *fp = popen(cmd, "r");
     if (!fp) {
         free(json_buf);
-        res->network_ok = false;
-        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-        return 0;
+        out_res->network_ok = false;
+        return;
     }
     size_t total_read = 0;
     size_t n = 0;
@@ -14215,61 +14630,47 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
     pclose(fp);
     if (total_read == 0) {
         free(json_buf);
-        res->network_ok = false;
-        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-        return 0;
+        out_res->network_ok = false;
+        return;
     }
 #else
-    if (!res->is_manual) {
-        Sleep(1200);
-    }
-
-    char *json_buf = (char*)malloc(65536);
-    if (!json_buf) {
-        res->network_ok = false;
-        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-        return 0;
-    }
-
     bool fetch_success = false;
-    for (int attempt = 1; attempt <= 3; attempt++) {
-        if (res->is_manual) {
+    for (int attempt = 1; attempt <= 2; attempt++) {
+        if (is_manual) {
             if (attempt == 1) {
-                update_status_modal_set_text("Connecting to GitHub Releases...");
+                char st[96];
+                snprintf(st, sizeof(st), "Connecting to %s...", prov_name);
+                update_status_modal_set_text(st);
             } else {
                 char retry_msg[128];
-                snprintf(retry_msg, sizeof(retry_msg), "Connection slow, retrying (Attempt %d of 3)...", attempt);
+                snprintf(retry_msg, sizeof(retry_msg), "Retrying %s (Attempt %d of 2)...", prov_name, attempt);
                 update_status_modal_set_text(retry_msg);
             }
         }
 
-        /* Attempt 1 & 3: DIRECT (bypasses WPAD proxy delays)
+        /* Attempt 1: DIRECT (bypasses WPAD proxy delays)
            Attempt 2: PRECONFIG (uses system proxy if configured) */
         DWORD access_type = (attempt == 2) ? INTERNET_OPEN_TYPE_PRECONFIG : INTERNET_OPEN_TYPE_DIRECT;
         HINTERNET hInternet = InternetOpenA("ZuPather-Updater/" ZUPATHER_VERSION_STR, access_type, NULL, NULL, 0);
         if (!hInternet) {
-            if (attempt < 3) {
-                Sleep(800 * attempt);
-                continue;
-            }
+            if (attempt < 2) { Sleep(600); continue; }
             break;
         }
 
-        DWORD timeout_connect = 10000;
-        DWORD timeout_receive = 12000;
+        DWORD timeout_connect = 8000;
+        DWORD timeout_receive = 10000;
         InternetSetOptionA(hInternet, INTERNET_OPTION_CONNECT_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
         InternetSetOptionA(hInternet, INTERNET_OPTION_SEND_TIMEOUT, &timeout_connect, sizeof(timeout_connect));
         InternetSetOptionA(hInternet, INTERNET_OPTION_RECEIVE_TIMEOUT, &timeout_receive, sizeof(timeout_receive));
 
-        const char *headers = "User-Agent: ZuPather-Updater/" ZUPATHER_VERSION_STR "\r\nAccept: application/vnd.github.v3+json\r\n";
-        HINTERNET hUrl = InternetOpenUrlA(hInternet, ZUPATHER_GITHUB_API_URL, headers, (DWORD)strlen(headers),
+        const char *headers = is_gitlab
+            ? "User-Agent: ZuPather-Updater/" ZUPATHER_VERSION_STR "\r\nAccept: application/json\r\n"
+            : "User-Agent: ZuPather-Updater/" ZUPATHER_VERSION_STR "\r\nAccept: application/vnd.github.v3+json\r\n";
+        HINTERNET hUrl = InternetOpenUrlA(hInternet, api_url, headers, (DWORD)strlen(headers),
                                           INTERNET_FLAG_RELOAD | INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_KEEP_CONNECTION, 0);
         if (!hUrl) {
             InternetCloseHandle(hInternet);
-            if (attempt < 3) {
-                Sleep(800 * attempt);
-                continue;
-            }
+            if (attempt < 2) { Sleep(600); continue; }
             break;
         }
 
@@ -14277,22 +14678,18 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
         DWORD status_len = sizeof(status_code);
         if (HttpQueryInfoA(hUrl, HTTP_QUERY_STATUS_CODE | HTTP_QUERY_FLAG_NUMBER, &status_code, &status_len, NULL)) {
             if (status_code == 404) {
-                /* Valid response: repository has no releases */
-                res->network_ok = true;
-                res->has_release = false;
-                res->update_available = false;
                 InternetCloseHandle(hUrl);
                 InternetCloseHandle(hInternet);
                 free(json_buf);
-                PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-                return 0;
+                /* GitHub returns 404 when repo has 0 releases; GitLab returns 200 [] for 0 releases and 404 if missing/private */
+                out_res->network_ok = !is_gitlab;
+                out_res->has_release = false;
+                out_res->update_available = false;
+                return;
             } else if (status_code != 200) {
                 InternetCloseHandle(hUrl);
                 InternetCloseHandle(hInternet);
-                if (attempt < 3) {
-                    Sleep(800 * attempt);
-                    continue;
-                }
+                if (attempt < 2) { Sleep(600); continue; }
                 break;
             }
         }
@@ -14310,44 +14707,99 @@ static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
             fetch_success = true;
             break;
         }
-
-        if (attempt < 3) {
-            Sleep(800 * attempt);
+        if (attempt < 2) {
+            Sleep(600);
         }
     }
 
     if (!fetch_success) {
         free(json_buf);
-        res->network_ok = false;
-        PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
-        return 0;
+        out_res->network_ok = false;
+        return;
     }
 #endif
 
-    res->network_ok = true;
-    res->has_release = extract_json_value(json_buf, "tag_name", res->latest_tag, sizeof(res->latest_tag), false);
-    if (res->has_release) {
-        extract_json_value(json_buf, "name", res->release_title, sizeof(res->release_title), false);
-        extract_json_value(json_buf, "html_url", res->html_url, sizeof(res->html_url), false);
-        extract_json_value(json_buf, "body", res->release_notes, sizeof(res->release_notes), true);
+    out_res->network_ok = true;
+    out_res->has_release = extract_json_value(json_buf, "tag_name", out_res->latest_tag, sizeof(out_res->latest_tag), false);
+    if (out_res->has_release) {
+        extract_json_value(json_buf, "name", out_res->release_title, sizeof(out_res->release_title), false);
+        if (!extract_json_value(json_buf, "html_url", out_res->html_url, sizeof(out_res->html_url), false)) {
+            const char *links_obj = strstr(json_buf, "\"_links\"");
+            if (!links_obj || !extract_json_value(links_obj, "self", out_res->html_url, sizeof(out_res->html_url), false)) {
+                snprintf(out_res->html_url, sizeof(out_res->html_url), "%s/-/releases/%s",
+                         ZUPATHER_GITLAB_REPO_URL, out_res->latest_tag);
+            }
+        }
+        if (!extract_json_value(json_buf, "body", out_res->release_notes, sizeof(out_res->release_notes), true)) {
+            extract_json_value(json_buf, "description", out_res->release_notes, sizeof(out_res->release_notes), true);
+        }
 
-        select_best_release_asset(json_buf, res->download_url, sizeof(res->download_url), res->asset_name, sizeof(res->asset_name));
+        select_best_release_asset(json_buf, provider, out_res->download_url, sizeof(out_res->download_url),
+                                  out_res->asset_name, sizeof(out_res->asset_name));
 
-        int cmp = compare_semver_tags(ZUPATHER_VERSION_STR, res->latest_tag);
-        res->update_available = (cmp > 0);
+        int cmp = compare_semver_tags(ZUPATHER_VERSION_STR, out_res->latest_tag);
+        out_res->update_available = (cmp > 0);
     } else {
-        res->update_available = false;
+        out_res->update_available = false;
     }
 
     free(json_buf);
+}
 
-    PostMessageA(g_hwnd_main ? g_hwnd_main : res->parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+static DWORD WINAPI UpdateCheckThreadProc(LPVOID lpParam) {
+    UpdateCheckResult *res = (UpdateCheckResult*)lpParam;
+    if (!res) return 0;
+
+    HWND parent_hwnd = res->parent_hwnd;
+    bool is_manual = res->is_manual;
+
+    if (!is_manual) {
+#if defined(__APPLE__)
+        usleep(1200 * 1000);
+#else
+        Sleep(1200);
+#endif
+    }
+
+    UpdateCheckResult *pair = (UpdateCheckResult*)calloc(2, sizeof(UpdateCheckResult));
+    if (!pair) {
+        res->network_ok = false;
+        PostMessageA(g_hwnd_main ? g_hwnd_main : parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
+        return 0;
+    }
+
+    UpdateCheckResult *gh = &pair[0];
+    UpdateCheckResult *gl = &pair[1];
+
+    zp_fetch_release_from_provider(ZP_PROVIDER_GITHUB, parent_hwnd, is_manual, gh);
+
+    /* Dual-provider failover / mirror freshness check:
+       Query GitLab automatically if GitHub failed, has no release, or has no newer update */
+    if (!gh->network_ok || !gh->has_release || !gh->update_available) {
+        zp_fetch_release_from_provider(ZP_PROVIDER_GITLAB, parent_hwnd, is_manual, gl);
+
+        bool pick_gitlab = false;
+        if (gl->update_available && (!gh->update_available || compare_semver_tags(gh->latest_tag, gl->latest_tag) > 0)) {
+            pick_gitlab = true;
+        } else if (!gh->has_release && gl->has_release) {
+            pick_gitlab = true;
+        } else if (!gh->network_ok && gl->network_ok) {
+            pick_gitlab = true;
+        }
+
+        *res = pick_gitlab ? *gl : *gh;
+    } else {
+        *res = *gh;
+    }
+
+    free(pair);
+    PostMessageA(g_hwnd_main ? g_hwnd_main : parent_hwnd, WM_APP_UPDATE_CHECK_DONE, 0, (LPARAM)res);
     return 0;
 }
 
 void trigger_update_check(HWND parent_hwnd, bool is_manual) {
     if (is_manual) {
-        update_status_modal_show(parent_hwnd, "Checking for Updates", "Connecting to GitHub Releases...");
+        update_status_modal_show(parent_hwnd, "Checking for Updates", "Connecting to GitHub / GitLab Releases...");
     }
 
     UpdateCheckResult *res = (UpdateCheckResult*)calloc(1, sizeof(UpdateCheckResult));
@@ -14387,8 +14839,8 @@ void handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 
     if (!res->network_ok) {
         if (res->is_manual) {
-            show_themed_notice_dialog(hwnd, "Update Check Failed", "Unable to Connect to GitHub",
-                                      "Could not connect to GitHub to check for updates.\nPlease check your internet connection and try again.", 460, 0);
+            show_themed_notice_dialog(hwnd, "Update Check Failed", "Unable to Connect to Update Server",
+                                      "Could not connect to GitHub or GitLab to check for updates.\nPlease check your internet connection and try again.", 480, 0);
         }
     } else if (!res->has_release || !res->update_available) {
         if (res->is_manual) {
@@ -14401,7 +14853,7 @@ void handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
     } else {
         /* Update available */
         if (!res->is_manual && g_auto_update_mode == AUTO_UPDATE_SILENT) {
-            download_and_apply_update(hwnd, res->download_url, res->asset_name, res->html_url);
+            download_and_apply_update(hwnd, res->provider, res->download_url, res->asset_name, res->html_url);
         } else {
             char clean_title[128] = {0};
             const char *raw_title = (res->release_title[0]) ? res->release_title : res->latest_tag;
@@ -14418,12 +14870,14 @@ void handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
                 clean_title[96] = '\0';
             }
 
+            const char *src_name = (res->provider == ZP_PROVIDER_GITLAB) ? "GitLab Releases" : "GitHub Releases";
             char prompt_text[1024];
             snprintf(prompt_text, sizeof(prompt_text),
                      "A new version of ZuPather is available!\n\n"
                      "  - Current Version: %s\n"
                      "  - Latest Version:  %s\n"
-                     "  - Release Title:   %s\n\n"
+                     "  - Release Title:   %s\n"
+                     "  - Source:          %s\n\n"
 #if defined(__APPLE__)
                      "Would you like to open the browser to download the latest macOS .zip package?",
 #else
@@ -14431,13 +14885,14 @@ void handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
 #endif
                      ZUPATHER_VERSION_STR,
                      res->latest_tag,
-                     clean_title);
+                     clean_title,
+                     src_name);
 
             bool proceed = show_themed_confirm_dialog(hwnd, "Software Update Available",
                                                       "A New Version of ZuPather is Available",
                                                       prompt_text, false);
             if (proceed) {
-                download_and_apply_update(hwnd, res->download_url, res->asset_name, res->html_url);
+                download_and_apply_update(hwnd, res->provider, res->download_url, res->asset_name, res->html_url);
             }
         }
     }
@@ -14455,6 +14910,7 @@ typedef struct {
     HWND hwnd_btn_check;
     HWND hwnd_btn_kofi;
     HWND hwnd_btn_github;
+    HWND hwnd_btn_gitlab;
     HWND hwnd_btn_close;
     bool is_done;
 } AboutModalData;
@@ -14474,7 +14930,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             HINSTANCE hinst = GetModuleHandle(NULL);
 
             ZupatherClayAboutLayout clay;
-            zupather_clay_layout_about(520, 0, &clay);
+            zupather_clay_layout_about(580, 0, &clay);
 
             data->hwnd_btn_check = CreateWindowA(
                 "BUTTON", "Check for Updates", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
@@ -14496,6 +14952,13 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 clay.rc_btn_github.right - clay.rc_btn_github.left,
                 clay.rc_btn_github.bottom - clay.rc_btn_github.top,
                 hwnd, (HMENU)ID_ABOUT_BTN_GITHUB, hinst, NULL
+            );
+            data->hwnd_btn_gitlab = CreateWindowA(
+                "BUTTON", "GitLab", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
+                clay.rc_btn_gitlab.left, clay.rc_btn_gitlab.top,
+                clay.rc_btn_gitlab.right - clay.rc_btn_gitlab.left,
+                clay.rc_btn_gitlab.bottom - clay.rc_btn_gitlab.top,
+                hwnd, (HMENU)ID_ABOUT_BTN_GITLAB, hinst, NULL
             );
             data->hwnd_btn_close = CreateWindowA(
                 "BUTTON", "Close", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
@@ -14643,7 +15106,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                         text_col = RGB(255, 255, 255); /* Crisp white text on dark navy blue */
                         border_col = th->text_accent_blue;
                     }
-                } else if (cid == ID_ABOUT_BTN_GITHUB) {
+                } else if (cid == ID_ABOUT_BTN_GITHUB || cid == ID_ABOUT_BTN_GITLAB) {
                     /* Standard framed button */
                     bg_col = is_pressed ? th->btn_bg_pressed : th->btn_bg;
                     text_col = th->btn_text;
@@ -14702,6 +15165,9 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
             } else if (cmd == ID_ABOUT_BTN_GITHUB) {
                 ShellExecuteA(hwnd, "open", ZUPATHER_GITHUB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
                 return 0;
+            } else if (cmd == ID_ABOUT_BTN_GITLAB) {
+                ShellExecuteA(hwnd, "open", ZUPATHER_GITLAB_REPO_URL, NULL, NULL, SW_SHOWNORMAL);
+                return 0;
             } else if (cmd == ID_ABOUT_BTN_CLOSE || cmd == IDCANCEL || cmd == IDOK) {
                 if (data) data->is_done = true;
                 DestroyWindow(hwnd);
@@ -14743,7 +15209,7 @@ void show_about_dialog(HWND parent_hwnd) {
     }
 
     ZupatherClayAboutLayout clay_calc;
-    zupather_clay_layout_about(520, 0, &clay_calc);
+    zupather_clay_layout_about(580, 0, &clay_calc);
     int dlg_w = clay_calc.dialog_width;
     int dlg_h = clay_calc.dialog_height;
 

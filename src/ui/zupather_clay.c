@@ -1044,7 +1044,7 @@ bool zupather_clay_layout_about(
     ZupatherClayAboutLayout *out_layout
 ) {
     if (!out_layout) return false;
-    if (width <= 0) width = 520;
+    if (width <= 0) width = 580;
 
     if (!s_clay_initialized) zupather_clay_init();
 
@@ -1133,7 +1133,7 @@ bool zupather_clay_layout_about(
             #undef DECLARE_ABOUT_ROW
         }
 
-        /* Bottom Action Buttons: Check for Updates + Coffee + GitHub + Close */
+        /* Bottom Action Buttons: Check for Updates + Coffee + GitHub + GitLab + Close */
         CLAY(CLAY_ID("AboutBottomButtons"), {
             .layout = {
                 .layoutDirection = CLAY_LEFT_TO_RIGHT,
@@ -1143,19 +1143,22 @@ bool zupather_clay_layout_about(
             }
         }) {
             CLAY(CLAY_ID("AboutBtnCheckUpdates"), {
-                .layout = { .sizing = { CLAY_SIZING_FIXED(136), CLAY_SIZING_FIXED(30) } }
+                .layout = { .sizing = { CLAY_SIZING_FIXED(134), CLAY_SIZING_FIXED(30) } }
             }) {}
             CLAY(CLAY_ID("AboutBtnBuyCoffee"), {
-                .layout = { .sizing = { CLAY_SIZING_FIXED(136), CLAY_SIZING_FIXED(30) } }
+                .layout = { .sizing = { CLAY_SIZING_FIXED(134), CLAY_SIZING_FIXED(30) } }
             }) {}
             CLAY(CLAY_ID("AboutBtnSpacer"), {
                 .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(30) } }
             }) {}
             CLAY(CLAY_ID("AboutBtnGitHub"), {
-                .layout = { .sizing = { CLAY_SIZING_FIXED(91), CLAY_SIZING_FIXED(30) } }
+                .layout = { .sizing = { CLAY_SIZING_FIXED(72), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("AboutBtnGitLab"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(72), CLAY_SIZING_FIXED(30) } }
             }) {}
             CLAY(CLAY_ID("AboutBtnClose"), {
-                .layout = { .sizing = { CLAY_SIZING_FIXED(91), CLAY_SIZING_FIXED(30) } }
+                .layout = { .sizing = { CLAY_SIZING_FIXED(72), CLAY_SIZING_FIXED(30) } }
             }) {}
         }
     }
@@ -1190,6 +1193,7 @@ bool zupather_clay_layout_about(
     out_layout->rc_btn_check_updates = GET_AB_RECT("AboutBtnCheckUpdates");
     out_layout->rc_btn_buy_coffee = GET_AB_RECT("AboutBtnBuyCoffee");
     out_layout->rc_btn_github = GET_AB_RECT("AboutBtnGitHub");
+    out_layout->rc_btn_gitlab = GET_AB_RECT("AboutBtnGitLab");
     out_layout->rc_btn_close = GET_AB_RECT("AboutBtnClose");
 
     out_layout->dialog_width = width;

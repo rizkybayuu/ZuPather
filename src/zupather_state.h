@@ -295,6 +295,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_ABOUT_BTN_BUY_COFFEE         5832
 #define ID_ABOUT_BTN_GITHUB             5833
 #define ID_ABOUT_BTN_CLOSE              5834
+#define ID_ABOUT_BTN_GITLAB             5835
 
 /* Rename Canvas Modal Control IDs */
 #define ID_RENAME_EDIT_NAME       550
@@ -326,9 +327,11 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 
 #define RIGHT_PANEL_WIDTH         254
 #define TOOLBAR_NEEDED_WIDTH      620
-#define ZUPATHER_VERSION_STR      "v0.5.1"
+#define ZUPATHER_VERSION_STR      "v0.5.2"
 #define ZUPATHER_GITHUB_REPO_URL  "https://github.com/rizkybayuu/ZuPather"
 #define ZUPATHER_GITHUB_API_URL   "https://api.github.com/repos/rizkybayuu/ZuPather/releases/latest"
+#define ZUPATHER_GITLAB_REPO_URL  "https://gitlab.com/rizkybayuu/ZuPather"
+#define ZUPATHER_GITLAB_API_URL   "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuPather/releases?per_page=1"
 #define ZUPATHER_KOFI_URL         "https://ko-fi.com/rizkybayuu_/tip"
 
 /* Auto-Update Mode */
@@ -850,12 +853,19 @@ extern bool g_is_dragging_prev_info_bg;
 extern int  g_drag_prev_info_bg_mouse_start_y;
 extern int  g_drag_prev_info_bg_scroll_start;
 
-#define LEVEL_PREVIEW_BALL_COLORS 11
-extern CanvasImage g_ball_imgs[LEVEL_PREVIEW_BALL_COLORS];
-extern bool        g_has_ball_imgs[LEVEL_PREVIEW_BALL_COLORS];
-extern int         g_ball_rows[LEVEL_PREVIEW_BALL_COLORS];
+#define DEFAULT_PREVIEW_BALL_COLORS 6
+#define MAX_PREVIEW_BALL_COLORS     256
+#define LEVEL_PREVIEW_BALL_COLORS   g_preview_ball_color_count
+extern int         g_preview_ball_color_count;
+extern CanvasImage g_ball_imgs[MAX_PREVIEW_BALL_COLORS];
+extern bool        g_has_ball_imgs[MAX_PREVIEW_BALL_COLORS];
+extern int         g_ball_rows[MAX_PREVIEW_BALL_COLORS];
 extern CanvasImage g_skull_img;
 extern bool        g_has_skull_img;
+
+bool is_forbidden_zuma_level_id(const char *name);
+void format_xml_float(char *out, size_t out_sz, double val);
+bool render_zupather_level_thumbnail_to_file(const char *dest_jpg_path);
 
 extern CanvasHandleType g_hovered_canvas_handle;
 extern CanvasHandleType g_drag_canvas_handle;

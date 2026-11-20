@@ -1,6 +1,6 @@
-# ZuPather (v0.5.1)
+# ZuPather (v0.5.2)
 
-> **Version:** 0.5.1 (Cross-Platform Windows & macOS Native Release, Cocoa/CoreGraphics Subsystem)  
+> **Version:** 0.5.2 (Cross-Platform Windows & macOS Native Release, Cocoa/CoreGraphics Subsystem)  
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 & *ZuCompleluxe* Multi-Curve Framework  
 > **Project Scope:** High-Precision Vector Path Editor, Asset Composer & Direct-to-Engine Exporter  
 > **Core Language:** Pure C (C99 / Win32 GDI & macOS Cocoa/CoreGraphics)  
@@ -38,7 +38,10 @@ In the *Zuma Deluxe* engine, rolling balls must traverse paths at a strictly uni
 - Direct mathematical and visual parity with **Affinity** and *ZuCompleluxe v0.6+*: Normal, Darken, Multiply, Color Burn, Linear Burn, Darker Color, Lighten, Screen, Color Dodge, Add, Lighter Color, Overlay, Soft Light, Hard Light, Vivid Light, Linear Light, Pin Light, Hard Mix, Difference, Exclusion, Subtract, Divide, Hue, Saturation, Color, Luminosity, Average, Negation, Reflect, Glow, Contrast Negate, and Erase.
 
 ### 5. Safe Engine Synchronizer & Core Game File Protection
-- **Levels.xml Synchronization**: Automatically parses, generates, and injects `<Graphics>` declarations, track counts, and progression assignments directly into Zuma's `levels.xml`.
+- **Levels.xml Synchronization**: Automatically parses, generates, and injects `<Graphics>` declarations, track counts, and progression assignments directly into Zuma's `levels.xml` with high-precision (`0.001` clamp, `%.4f` trimmed XML floats).
+- **Strict Reserved Engine & Directory ID Protection**: Blocks reserved Zuma engine/directory names (`cached_thumbnails`, `perm_thumbnails`, `zupather_thumbnails`, `levels`, `images`, `imagescustomres`, `properties`, `sounds`, `music`, `fonts`, `canvas`, `bak`, `random`, `none`, `sequence`, `default`, `null`, and Windows DOS device names) when creating, saving, exporting, or renaming levels.
+- **Automated `levels/zupather_thumbnails/<id>.jpg` (`320x240`) Export & Sync**: Exporting a canvas to Zuma maps renders a `320x240` `4:3` cropped composite JPEG thumbnail (background color/image, `<Sprite>` layers `0..9` sorted by `(pri, xml_order)`, and rotated merged skulls) into `levels/zupather_thumbnails/<id>.jpg`, clears stale `cached_thumbnails/<id>.*`, and synchronizes thumbnails on map rename/delete.
+- **Adaptive Rolling Ball Preview Palette (`6..256` Colors) & Live Folder Refresh**: Defaults to the 6 vanilla spheres and automatically adapts to all `baBall*` sprites discovered in the linked Zuma Deluxe folder (`resources.xml`, `resources_extra.xml`, `imagescustomres/`, `images/`, up to `256` colors), refreshing immediately when switching or toggling the linked folder.
 - **Automatic Safety Backups**: Every write or export operation to the game directory automatically generates a timestamped `levels.xml.bak` fallback.
 - **Vanilla Level Integrity Protection**: Official original Zuma Deluxe levels registered in `StageProgression` are strictly locked and protected against inadvertent renaming, deletion, or overwriting.
 

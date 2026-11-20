@@ -2297,29 +2297,22 @@ static bool sample_path_point_and_tangent(const BezierPath *bp, double s, float 
     return true;
 }
 
-/* Render Level Preview Simulation: Animated 11-ball colored trains & merged skulls */
-static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th) {
-    (void)th;
-    if (!g_has_canvas) return;
+typedef struct {
+    float x;
+    float y;
+    float angle;
+    int prio;
+} MergedPreviewSkull;
 
-    load_level_preview_assets();
-    load_default_cutout_sprite();
-    load_default_sprite_sprite();
-
-    /* 1. Calculate & Merge Skulls at Endpoints of each curve (Zuma 20px merge threshold: dx*dx + dy*dy < 400.0f) */
-    typedef struct {
-        float x;
-        float y;
-        float angle;
-        int prio;
-    } MergedSkull;
-
-    MergedSkull skulls[MAX_PATHS];
+/* Calculate & Merge Skulls at Endpoints of each curve (Zuma 20px merge threshold: dx*dx + dy*dy < 400.0f) */
+static int collect_merged_preview_skulls(MergedPreviewSkull *skulls, int max_skulls) {
+    if (!skulls || max_skulls <= 0) return 0;
     int skull_count = 0;
 
     for (int p = 0; p < g_path_count; ++p) {
-        const BezierPath *bp = &g_paths[p];
+        BezierPath *bp = &g_paths[p];
         if (bp->node_count < 1) continue;
+        if (bp->node_count >= 2 && bp->cache.is_dirty) path_cache_update(bp);
 
         float end_x = 0.0f, end_y = 0.0f, end_angle = 0.0f;
         uint8_t end_tun = 0, end_prio = 0;
@@ -2347,7 +2340,6 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
         }
 
         int sprio = (int)end_prio;
-        /* Check Zuma 20px merging threshold (dx*dx + dy*dy < 400.0f) */
         bool merged = false;
         for (int s = 0; s < skull_count; ++s) {
             float dx = skulls[s].x - end_x;
@@ -2361,7 +2353,7 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
             }
         }
 
-        if (!merged && skull_count < MAX_PATHS) {
+        if (!merged && skull_count < max_skulls) {
             skulls[skull_count].x = end_x;
             skulls[skull_count].y = end_y;
             skulls[skull_count].angle = skull_angle;
@@ -2369,6 +2361,47 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
             skull_count++;
         }
     }
+
+    return skull_count;
+}
+
+static void draw_sprites_at_priority(HDC mem_dc, const RECT *rc_canvas, int p, float zoom) {
+    int sp_idx_list[MAX_SPRITES];
+    int sp_match_cnt = 0;
+    for (int i = 0; i < g_sprite_count; ++i) {
+        if (overlay_effective_pri(g_sprites[i].pri) == p) {
+            sp_idx_list[sp_match_cnt++] = i;
+        }
+    }
+    for (int a = 0; a < sp_match_cnt - 1; ++a) {
+        for (int b = a + 1; b < sp_match_cnt; ++b) {
+            if (g_sprites[sp_idx_list[a]].xml_order > g_sprites[sp_idx_list[b]].xml_order ||
+                (g_sprites[sp_idx_list[a]].xml_order == g_sprites[sp_idx_list[b]].xml_order &&
+                 sp_idx_list[a] > sp_idx_list[b])) {
+                int tmp = sp_idx_list[a];
+                sp_idx_list[a] = sp_idx_list[b];
+                sp_idx_list[b] = tmp;
+            }
+        }
+    }
+    for (int k = 0; k < sp_match_cnt; ++k) {
+        LevelSprite *sp = &g_sprites[sp_idx_list[k]];
+        draw_sprite_masked(mem_dc, rc_canvas, sp, p, zoom);
+    }
+}
+
+/* Render Level Preview Simulation: Adaptive-color rolling ball trains & merged skulls */
+static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th) {
+    (void)th;
+    if (!g_has_canvas) return;
+
+    load_level_preview_assets();
+    load_default_cutout_sprite();
+    load_default_sprite_sprite();
+
+    /* 1. Calculate & Merge Skulls at Endpoints */
+    MergedPreviewSkull skulls[MAX_PATHS];
+    int skull_count = collect_merged_preview_skulls(skulls, MAX_PATHS);
 
     /* 2. Collect Simulation Balls across all Curves */
     typedef struct {
@@ -2381,7 +2414,7 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
         double dist;
     } SimBall;
 
-    static SimBall s_sim_balls[2048];
+    static SimBall s_sim_balls[8192];
     int sim_ball_count = 0;
 
     int min_pri = 0;
@@ -2404,9 +2437,10 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
         if (p > max_pri) max_pri = p;
     }
 
+    int color_count = (g_preview_ball_color_count > 0) ? g_preview_ball_color_count : DEFAULT_PREVIEW_BALL_COLORS;
     const double ball_wp_spacing = 32.0; /* 32 waypoints per ball in Zuma Deluxe */
     const double wave_wp_gap = 256.0;
-    const double wave_wp_period = (double)LEVEL_PREVIEW_BALL_COLORS * ball_wp_spacing + wave_wp_gap;
+    const double wave_wp_period = (double)color_count * ball_wp_spacing + wave_wp_gap;
 
     for (int p = 0; p < g_path_count; ++p) {
         BezierPath *bp = &g_paths[p];
@@ -2427,7 +2461,7 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
         for (int k = k_min; k <= k_max; ++k) {
             double leader_w = max_sim_wp - (double)k * wave_wp_period;
 
-            for (int b = 0; b < LEVEL_PREVIEW_BALL_COLORS; ++b) {
+            for (int b = 0; b < color_count; ++b) {
                 double ball_w = leader_w - (double)b * ball_wp_spacing;
                 if (ball_w >= 0.0 && ball_w <= max_wp) {
                     int i0 = (int)floor(ball_w);
@@ -2450,7 +2484,7 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
                     float bx, by, b_angle;
                     uint8_t tun = 0, prio = 0;
                     if (sample_path_point_and_tangent(bp, ball_s, &bx, &by, &b_angle, &tun, &prio)) {
-                        if (sim_ball_count < 2048) {
+                        if (sim_ball_count < 8192) {
                             int bprio = (int)prio;
                             if (bprio < min_pri) min_pri = bprio;
                             if (bprio > max_pri) max_pri = bprio;
@@ -2490,28 +2524,7 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
         }
 
         /* A. Sprites dengan prioritas p (diurutkan sesuai xml_order; hanya di-mask Cutout yang lebih tinggi Z-nya) */
-        int sp_idx_list[MAX_SPRITES];
-        int sp_match_cnt = 0;
-        for (int i = 0; i < g_sprite_count; ++i) {
-            if (overlay_effective_pri(g_sprites[i].pri) == p) {
-                sp_idx_list[sp_match_cnt++] = i;
-            }
-        }
-        for (int a = 0; a < sp_match_cnt - 1; ++a) {
-            for (int b = a + 1; b < sp_match_cnt; ++b) {
-                if (g_sprites[sp_idx_list[a]].xml_order > g_sprites[sp_idx_list[b]].xml_order ||
-                    (g_sprites[sp_idx_list[a]].xml_order == g_sprites[sp_idx_list[b]].xml_order &&
-                     sp_idx_list[a] > sp_idx_list[b])) {
-                    int tmp = sp_idx_list[a];
-                    sp_idx_list[a] = sp_idx_list[b];
-                    sp_idx_list[b] = tmp;
-                }
-            }
-        }
-        for (int k = 0; k < sp_match_cnt; ++k) {
-            LevelSprite *sp = &g_sprites[sp_idx_list[k]];
-            draw_sprite_masked(mem_dc, rc_canvas, sp, p, g_zoom);
-        }
+        draw_sprites_at_priority(mem_dc, rc_canvas, p, g_zoom);
 
         /* B. Skulls di ujung kurva dengan prioritas p (Di atas sprite, di bawah bola) */
         if (g_has_skull_img) {
@@ -2531,7 +2544,7 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
             if (s_sim_balls[i].prio != p) continue;
 
             int b = s_sim_balls[i].color_idx;
-            if (b >= 0 && b < LEVEL_PREVIEW_BALL_COLORS && g_has_ball_imgs[b]) {
+            if (b >= 0 && b < color_count && g_has_ball_imgs[b]) {
                 float scx = (float)rc_canvas->left + s_sim_balls[i].x * g_zoom;
                 float scy = (float)rc_canvas->top + s_sim_balls[i].y * g_zoom;
 
@@ -2558,6 +2571,213 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
         render_placed_frog(mem_dc, rc_canvas, th);
         frog_and_coins_drawn = true;
     }
+}
+
+static COLORREF parse_hex_colorref(const char *s, COLORREF fallback) {
+    if (!s || !s[0]) return fallback;
+    const char *p = s;
+    if (p[0] == '#') p++;
+    else if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) p += 2;
+    if (!isxdigit((unsigned char)*p)) return fallback;
+    unsigned long rgb = strtoul(p, NULL, 16);
+    BYTE r = (BYTE)((rgb >> 16) & 0xFF);
+    BYTE g = (BYTE)((rgb >> 8) & 0xFF);
+    BYTE b = (BYTE)(rgb & 0xFF);
+    return RGB(r, g, b);
+}
+
+bool render_zupather_level_thumbnail_to_file(const char *dest_jpg_path) {
+    if (!dest_jpg_path || !dest_jpg_path[0] || !g_has_canvas) return false;
+
+    load_level_preview_assets();
+    load_default_cutout_sprite();
+    load_default_sprite_sprite();
+
+    int cw = (g_canvas_w > 0) ? g_canvas_w : 640;
+    int ch = (g_canvas_h > 0) ? g_canvas_h : 480;
+    RECT rc_canvas = { 0, 0, cw, ch };
+
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = cw;
+    bmi.bmiHeader.biHeight = -ch; /* Top-down */
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC mem_dc = CreateCompatibleDC(NULL);
+    if (!mem_dc) return false;
+
+    uint32_t *bits = NULL;
+    HBITMAP hbm = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, (void**)&bits, NULL, 0);
+    if (!hbm || !bits) {
+        if (hbm) DeleteObject(hbm);
+        DeleteDC(mem_dc);
+        return false;
+    }
+    HBITMAP old_bm = (HBITMAP)SelectObject(mem_dc, hbm);
+
+    /* Base background fill (opaque black or dev bgcolor) */
+    COLORREF bg_col = (g_dev_has_bgcolor && g_dev_bgcolor[0])
+                      ? parse_hex_colorref(g_dev_bgcolor, RGB(0, 0, 0))
+                      : RGB(0, 0, 0);
+    HBRUSH bg_brush = CreateSolidBrush(bg_col);
+    FillRect(mem_dc, &rc_canvas, bg_brush);
+    DeleteObject(bg_brush);
+
+    if (g_has_bg_image && g_canvas_img.hbm && g_canvas_img.hdc_mem) {
+        int place_x = 0, place_y = 0, place_w = g_canvas_img.width, place_h = g_canvas_img.height;
+        get_canvas_image_dest_rect(
+            cw, ch,
+            g_canvas_img.width, g_canvas_img.height,
+            g_canvas_fit_mode, g_canvas_alignment,
+            &place_x, &place_y, &place_w, &place_h
+        );
+        BLENDFUNCTION bf_100 = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+        GdiAlphaBlend(mem_dc, place_x, place_y, place_w, place_h,
+                      g_canvas_img.hdc_mem, 0, 0, g_canvas_img.width, g_canvas_img.height, bf_100);
+    }
+
+    MergedPreviewSkull skulls[MAX_PATHS];
+    int skull_count = collect_merged_preview_skulls(skulls, MAX_PATHS);
+
+    int max_p = 9;
+    for (int s = 0; s < skull_count; ++s) {
+        if (skulls[s].prio > max_p) max_p = skulls[s].prio;
+    }
+
+    for (int p = 0; p <= max_p; ++p) {
+        if (p <= 9) {
+            draw_sprites_at_priority(mem_dc, &rc_canvas, p, 1.0f);
+        }
+        if (g_has_skull_img) {
+            for (int s = 0; s < skull_count; ++s) {
+                if (skulls[s].prio != p) continue;
+                draw_rotated_image_fast(mem_dc, &g_skull_img,
+                                        skulls[s].x, skulls[s].y,
+                                        skulls[s].angle, 1.0f, 255,
+                                        skulls[s].x, skulls[s].y,
+                                        skulls[s].prio, true);
+            }
+        }
+    }
+
+#if defined(_WIN32) && !defined(__APPLE__)
+    GdiFlush();
+#endif
+
+    /* Ensure all pixels have opaque 0xFF alpha before 4:3 crop/downsample + JPEG encode */
+    size_t total_px = (size_t)cw * (size_t)ch;
+    for (size_t i = 0; i < total_px; ++i) {
+        bits[i] |= 0xFF000000U;
+    }
+
+    /* 4:3 aspect-fill center crop */
+    int crop_x = 0, crop_y = 0, crop_w = cw, crop_h = ch;
+    if (cw * 3 > ch * 4) {
+        crop_h = ch;
+        crop_w = (ch * 4 + 1) / 3;
+        if (crop_w > cw) crop_w = cw;
+        crop_x = (cw - crop_w) / 2;
+    } else if (cw * 3 < ch * 4) {
+        crop_w = cw;
+        crop_h = (cw * 3 + 2) / 4;
+        if (crop_h > ch) crop_h = ch;
+        crop_y = (ch - crop_h) / 2;
+    }
+
+    const int out_w = 320;
+    const int out_h = 240;
+    uint32_t *thumb_bits = (uint32_t*)malloc((size_t)out_w * (size_t)out_h * sizeof(uint32_t));
+    bool ok = false;
+
+    if (thumb_bits) {
+        for (int ty = 0; ty < out_h; ++ty) {
+            double sy0_f = (double)crop_y + ((double)ty * (double)crop_h) / (double)out_h;
+            double sy1_f = (double)crop_y + ((double)(ty + 1) * (double)crop_h) / (double)out_h;
+            int iy0 = (int)floor(sy0_f);
+            int iy1 = (int)ceil(sy1_f);
+            if (iy0 < 0) iy0 = 0;
+            if (iy1 <= iy0) iy1 = iy0 + 1;
+            if (iy1 > ch) iy1 = ch;
+            if (iy0 >= ch) iy0 = ch - 1;
+
+            for (int tx = 0; tx < out_w; ++tx) {
+                if (crop_w < out_w || crop_h < out_h) {
+                    double sx_f = (double)crop_x + (((double)tx + 0.5) * (double)crop_w) / (double)out_w - 0.5;
+                    double sy_f = (double)crop_y + (((double)ty + 0.5) * (double)crop_h) / (double)out_h - 0.5;
+                    int ix = (int)floor(sx_f);
+                    int iy = (int)floor(sy_f);
+                    double fx = sx_f - (double)ix;
+                    double fy = sy_f - (double)iy;
+                    if (ix < 0) { ix = 0; fx = 0.0; }
+                    if (iy < 0) { iy = 0; fy = 0.0; }
+                    int ix_n = (ix + 1 < cw) ? (ix + 1) : ix;
+                    int iy_n = (iy + 1 < ch) ? (iy + 1) : iy;
+
+                    uint32_t p00 = bits[(size_t)iy * cw + ix];
+                    uint32_t p10 = bits[(size_t)iy * cw + ix_n];
+                    uint32_t p01 = bits[(size_t)iy_n * cw + ix];
+                    uint32_t p11 = bits[(size_t)iy_n * cw + ix_n];
+
+                    double w00 = (1.0 - fx) * (1.0 - fy);
+                    double w10 = fx * (1.0 - fy);
+                    double w01 = (1.0 - fx) * fy;
+                    double w11 = fx * fy;
+
+                    uint32_t r = (uint32_t)round(((p00 >> 16) & 0xFF) * w00 + ((p10 >> 16) & 0xFF) * w10 + ((p01 >> 16) & 0xFF) * w01 + ((p11 >> 16) & 0xFF) * w11);
+                    uint32_t g = (uint32_t)round(((p00 >> 8) & 0xFF) * w00 + ((p10 >> 8) & 0xFF) * w10 + ((p01 >> 8) & 0xFF) * w01 + ((p11 >> 8) & 0xFF) * w11);
+                    uint32_t b = (uint32_t)round((p00 & 0xFF) * w00 + (p10 & 0xFF) * w10 + (p01 & 0xFF) * w01 + (p11 & 0xFF) * w11);
+                    if (r > 255) r = 255;
+                    if (g > 255) g = 255;
+                    if (b > 255) b = 255;
+                    thumb_bits[(size_t)ty * out_w + tx] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                } else {
+                    double sx0_f = (double)crop_x + ((double)tx * (double)crop_w) / (double)out_w;
+                    double sx1_f = (double)crop_x + ((double)(tx + 1) * (double)crop_w) / (double)out_w;
+                    int ix0 = (int)floor(sx0_f);
+                    int ix1 = (int)ceil(sx1_f);
+                    if (ix0 < 0) ix0 = 0;
+                    if (ix1 <= ix0) ix1 = ix0 + 1;
+                    if (ix1 > cw) ix1 = cw;
+                    if (ix0 >= cw) ix0 = cw - 1;
+
+                    uint64_t sum_r = 0, sum_g = 0, sum_b = 0, cnt = 0;
+                    for (int sy = iy0; sy < iy1; ++sy) {
+                        const uint32_t *row = bits + (size_t)sy * cw;
+                        for (int sx = ix0; sx < ix1; ++sx) {
+                            uint32_t px = row[sx];
+                            sum_r += (px >> 16) & 0xFF;
+                            sum_g += (px >> 8) & 0xFF;
+                            sum_b += px & 0xFF;
+                            cnt++;
+                        }
+                    }
+                    uint32_t r = (uint32_t)((sum_r + cnt / 2) / cnt);
+                    uint32_t g = (uint32_t)((sum_g + cnt / 2) / cnt);
+                    uint32_t b = (uint32_t)((sum_b + cnt / 2) / cnt);
+                    thumb_bits[(size_t)ty * out_w + tx] = 0xFF000000U | (r << 16) | (g << 8) | b;
+                }
+            }
+        }
+
+        CanvasImage thumb_img;
+        memset(&thumb_img, 0, sizeof(thumb_img));
+        thumb_img.width = out_w;
+        thumb_img.height = out_h;
+        thumb_img.orig_width = out_w;
+        thumb_img.orig_height = out_h;
+        thumb_img.bits = thumb_bits;
+        thumb_img.first_frame_bits = thumb_bits;
+        ok = image_export_to_file_ex(&thumb_img, dest_jpg_path, IMG_EXPORT_JPG, false, out_w, out_h, 1);
+        free(thumb_bits);
+    }
+
+    SelectObject(mem_dc, old_bm);
+    DeleteObject(hbm);
+    DeleteDC(mem_dc);
+    return ok;
 }
 
 /* Render Bezier Paths, Anchors, Handles, and Marquee Box */

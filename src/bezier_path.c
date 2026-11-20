@@ -849,16 +849,16 @@ bool bezier_path_add_span_from_s_ex(
         double s_a = path->cache.node_s[idx_a];
         double s_b = (k + 1 < path->node_count) ? path->cache.node_s[idx_b] : path->cache.total_length;
         double seg_len = s_b - s_a;
-        if (seg_len < 1.0) continue;
+        if (seg_len < 0.05) continue;
 
         double clip_c = fmax(s_start, s_a);
         double clip_d = fmin(s_end, s_b);
-        if (clip_d - clip_c < 1.0) continue;
+        if (clip_d - clip_c < 0.05) continue;
 
         double off_c = clip_c - s_a;
         double off_d = s_b - clip_d;
-        if (off_c <= 1.0) off_c = 0.0;
-        if (off_d <= 1.0) off_d = 0.0;
+        if (off_c <= 0.1) off_c = 0.0;
+        if (off_d <= 0.1) off_d = 0.0;
 
         if (add_single_segment_span(
                 path,
@@ -1277,7 +1277,7 @@ double project_s_window(
     }
 
     if (out_dist_sq) *out_dist_sq = best_d2;
-    return round(best_s);
+    return best_s;
 }
 
 /* Update PathCache polyline, cumulative chord S, and node_s[] at 0.05 px tolerance */
@@ -1694,10 +1694,11 @@ ResampledPathPoint* bezier_path_resample(
         double local_step = step_size * ((double)spacing / 32.0);
         if (local_step < 0.015625) local_step = 0.015625; /* 0.5 px / 32 = 0.015625 px min step */
         double next_target_s = cur_target_s + local_step;
-        /* Snap ONLY to clamp span boundaries to avoid overshooting portal gates or cutting loose steps */
+        /* Snap to all active span boundaries (clamp, prio, tunnel) so attributes do not drift across waypoints */
         if (c->baked_spans) {
             for (int k = 0; k < c->baked_span_count; ++k) {
-                if (c->baked_spans[k].active && c->baked_spans[k].has_clamp) {
+                if (c->baked_spans[k].active &&
+                    (c->baked_spans[k].has_clamp || c->baked_spans[k].has_prio || c->baked_spans[k].has_tunnel)) {
                     double sc = c->baked_spans[k].s_c;
                     if (sc > cur_target_s + 1e-4 && sc < next_target_s) {
                         next_target_s = sc;
@@ -3328,9 +3329,9 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                             /* Stationary Ball Trap (0.0 px spacing) */
                             pt_cl[i] = -1.0f;
                         } else if (version == 1 || zpv1_loaded) {
-                            if (step > 1.04 || step < 0.96) {
+                            if (step > 1.005 || step < 0.995) {
                                 float cl = pixel_spacing_to_clamp((float)(step * 32.0));
-                                pt_cl[i] = roundf(cl * 20.0f) / 20.0f;
+                                pt_cl[i] = roundf(cl * 1000.0f) / 1000.0f;
                             }
                         } else {
                             uint32_t w0 = (i >= 3) ? (i - 2) : 1;
@@ -3345,9 +3346,9 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                                 }
                             }
                             double avg_step = (cnt_s > 0) ? (sum_s / (double)cnt_s) : step;
-                            if (avg_step > 1.08 || avg_step < 0.92) {
+                            if (avg_step > 1.01 || avg_step < 0.99) {
                                 float cl = pixel_spacing_to_clamp((float)(avg_step * 32.0));
-                                pt_cl[i] = roundf(cl * 20.0f) / 20.0f;
+                                pt_cl[i] = roundf(cl * 1000.0f) / 1000.0f;
                             }
                         }
                     }
@@ -3361,21 +3362,21 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                         float cl = (i < pt_count && !jumped) ? pt_cl[i] : 0.0f;
                         bool same_run = false;
                         if (!jumped) {
-                            if (fabsf(cur_cl) <= 0.001f && fabsf(cl) <= 0.001f) {
+                            if (fabsf(cur_cl) <= 0.0005f && fabsf(cl) <= 0.0005f) {
                                 same_run = true;
-                            } else if (fabsf(cur_cl) > 0.001f && fabsf(cl) > 0.001f &&
-                                       (cur_cl * cl > 0.0f) && fabsf(cl - cur_cl) <= 0.08f) {
+                            } else if (fabsf(cur_cl) > 0.0005f && fabsf(cl) > 0.0005f &&
+                                       (cur_cl * cl > 0.0f) && fabsf(cl - cur_cl) <= 0.01f) {
                                 same_run = true;
                             }
                         }
 
                         if (!same_run) {
-                            if (fabsf(cur_cl) > 0.001f && accum_cnt >= 3) {
-                                float final_cl = roundf((float)(accum_cl / (double)accum_cnt) * 20.0f) / 20.0f;
+                            if (fabsf(cur_cl) > 0.0005f && accum_cnt >= 3) {
+                                float final_cl = roundf((float)(accum_cl / (double)accum_cnt) * 1000.0f) / 1000.0f;
                                 uint32_t end_idx = i - 1;
                                 double s_start = bez_pt_s[c_start];
                                 double s_end   = bez_pt_s[end_idx];
-                                if (s_end > s_start + 1.5 && fabsf(final_cl) >= 0.05f) {
+                                if (s_end > s_start + 0.5 && fabsf(final_cl) >= 0.005f) {
                                     bezier_path_add_span_from_s_ex(path, s_start, s_end, false, 0, false, 0, true, final_cl);
                                 }
                             }

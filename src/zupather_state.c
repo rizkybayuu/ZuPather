@@ -463,12 +463,13 @@ bool g_is_dragging_prev_info_bg            = false;
 int  g_drag_prev_info_bg_mouse_start_y     = 0;
 int  g_drag_prev_info_bg_scroll_start      = 0;
 
-/* Level Preview Assets (11 Balls & Skull) */
-CanvasImage g_ball_imgs[LEVEL_PREVIEW_BALL_COLORS];
-bool        g_has_ball_imgs[LEVEL_PREVIEW_BALL_COLORS] = { false };
-int         g_ball_rows[LEVEL_PREVIEW_BALL_COLORS]     = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+/* Level Preview Assets (Adaptive Rolling Balls & Skull; 6 default, up to 256 from Zuma folder) */
+int         g_preview_ball_color_count                = DEFAULT_PREVIEW_BALL_COLORS;
+CanvasImage g_ball_imgs[MAX_PREVIEW_BALL_COLORS];
+bool        g_has_ball_imgs[MAX_PREVIEW_BALL_COLORS]  = { false };
+int         g_ball_rows[MAX_PREVIEW_BALL_COLORS]      = { 1 };
 CanvasImage g_skull_img;
-bool        g_has_skull_img                        = false;
+bool        g_has_skull_img                           = false;
 HWND        g_edit_preview_title                   = NULL;
 
 /* Map / Graphics Attributes */
@@ -1067,13 +1068,12 @@ void apply_control_dark_mode(HWND hwnd_ctrl, bool is_dark) {
 }
 #endif
 
-bool get_zuma_images_dir(char *out_dir, size_t max_len) {
-    if (!out_dir || max_len == 0) return false;
+static bool get_zuma_sub_dir(const char *subdir_name, char *out_dir, size_t max_len) {
+    if (!subdir_name || !out_dir || max_len == 0) return false;
     char candidate[MAX_PATH];
 
-    /* 1. Try g_zuma_root_dir\images */
     if (g_zuma_root_dir[0] != '\0') {
-        snprintf(candidate, sizeof(candidate), "%s\\images", g_zuma_root_dir);
+        snprintf(candidate, sizeof(candidate), "%s\\%s", g_zuma_root_dir, subdir_name);
         if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
             strncpy(out_dir, candidate, max_len - 1);
             out_dir[max_len - 1] = '\0';
@@ -1081,17 +1081,15 @@ bool get_zuma_images_dir(char *out_dir, size_t max_len) {
         }
     }
 
-    /* 2. Try g_zuma_levels_dir\..\images */
     if (g_zuma_levels_dir[0] != '\0') {
-        snprintf(candidate, sizeof(candidate), "%s\\..\\images", g_zuma_levels_dir);
+        snprintf(candidate, sizeof(candidate), "%s\\..\\%s", g_zuma_levels_dir, subdir_name);
         if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
             strncpy(out_dir, candidate, max_len - 1);
             out_dir[max_len - 1] = '\0';
             return true;
         }
 
-        /* 3. Try g_zuma_levels_dir\images */
-        snprintf(candidate, sizeof(candidate), "%s\\images", g_zuma_levels_dir);
+        snprintf(candidate, sizeof(candidate), "%s\\%s", g_zuma_levels_dir, subdir_name);
         if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
             strncpy(out_dir, candidate, max_len - 1);
             out_dir[max_len - 1] = '\0';
@@ -1102,36 +1100,12 @@ bool get_zuma_images_dir(char *out_dir, size_t max_len) {
     return false;
 }
 
+bool get_zuma_images_dir(char *out_dir, size_t max_len) {
+    return get_zuma_sub_dir("images", out_dir, max_len);
+}
+
 bool get_zuma_properties_dir(char *out_dir, size_t max_len) {
-    if (!out_dir || max_len == 0) return false;
-    char candidate[MAX_PATH];
-
-    if (g_zuma_root_dir[0] != '\0') {
-        snprintf(candidate, sizeof(candidate), "%s\\properties", g_zuma_root_dir);
-        if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
-            strncpy(out_dir, candidate, max_len - 1);
-            out_dir[max_len - 1] = '\0';
-            return true;
-        }
-    }
-
-    if (g_zuma_levels_dir[0] != '\0') {
-        snprintf(candidate, sizeof(candidate), "%s\\..\\properties", g_zuma_levels_dir);
-        if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
-            strncpy(out_dir, candidate, max_len - 1);
-            out_dir[max_len - 1] = '\0';
-            return true;
-        }
-
-        snprintf(candidate, sizeof(candidate), "%s\\properties", g_zuma_levels_dir);
-        if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
-            strncpy(out_dir, candidate, max_len - 1);
-            out_dir[max_len - 1] = '\0';
-            return true;
-        }
-    }
-
-    return false;
+    return get_zuma_sub_dir("properties", out_dir, max_len);
 }
 
 bool load_zuma_game_image_with_alpha(const char *images_dir, const char *base_name, const char *alpha_name, CanvasImage *out_img) {
@@ -1171,12 +1145,22 @@ bool load_zuma_game_image_with_alpha(const char *images_dir, const char *base_na
 
     char alpha_path[MAX_PATH] = {0};
     bool alpha_found = false;
+    bool used_shared_alpha = false;
 
-    if (alpha_name && alpha_name[0]) {
+    for (int e = 0; e < 5; ++e) {
+        snprintf(alpha_path, sizeof(alpha_path), "%s\\_%s.%s", images_dir, base_name, exts[e]);
+        if (GetFileAttributesA(alpha_path) != INVALID_FILE_ATTRIBUTES) {
+            alpha_found = true;
+            break;
+        }
+    }
+
+    if (!alpha_found && alpha_name && alpha_name[0]) {
         for (int e = 0; e < 5; ++e) {
             snprintf(alpha_path, sizeof(alpha_path), "%s\\%s.%s", images_dir, alpha_name, exts[e]);
             if (GetFileAttributesA(alpha_path) != INVALID_FILE_ATTRIBUTES) {
                 alpha_found = true;
+                used_shared_alpha = true;
                 break;
             }
         }
@@ -1189,18 +1173,9 @@ bool load_zuma_game_image_with_alpha(const char *images_dir, const char *base_na
                 snprintf(alpha_path, sizeof(alpha_path), "%s\\%s.%s", images_dir, lower_alpha, exts[e]);
                 if (GetFileAttributesA(alpha_path) != INVALID_FILE_ATTRIBUTES) {
                     alpha_found = true;
+                    used_shared_alpha = true;
                     break;
                 }
-            }
-        }
-    }
-
-    if (!alpha_found) {
-        for (int e = 0; e < 5; ++e) {
-            snprintf(alpha_path, sizeof(alpha_path), "%s\\_%s.%s", images_dir, base_name, exts[e]);
-            if (GetFileAttributesA(alpha_path) != INVALID_FILE_ATTRIBUTES) {
-                alpha_found = true;
-                break;
             }
         }
     }
@@ -1213,6 +1188,10 @@ bool load_zuma_game_image_with_alpha(const char *images_dir, const char *base_na
             int bh = out_img->height;
             int mw = mask_img.width;
             int mh = mask_img.height;
+            if (used_shared_alpha && alpha_name && _stricmp(alpha_name, "_ballalpha") == 0 && bw != mw) {
+                image_free(&mask_img);
+                return true;
+            }
             if (bw > 0 && bh > 0 && mw > 0 && mh > 0 && out_img->bits && mask_img.bits) {
                 uint32_t *dst_bits = (uint32_t*)out_img->bits;
                 const uint32_t *src_mask = (const uint32_t*)mask_img.bits;
@@ -1262,7 +1241,144 @@ bool load_zuma_game_image_with_alpha(const char *images_dir, const char *base_na
     return true;
 }
 
-static void parse_ball_rows_from_xml(const char *xml_path, const char **ball_names, int count, int *out_rows) {
+typedef struct {
+    char stem[96];
+    char custom_dir[MAX_PATH];
+    int  rows;
+} PreviewBallCandidate;
+
+static bool ends_with_ci(const char *s, const char *suffix) {
+    size_t sl = strlen(s);
+    size_t sufl = strlen(suffix);
+    if (sl < sufl) return false;
+    return _stricmp(s + (sl - sufl), suffix) == 0;
+}
+
+static bool is_ball_image_stem(const char *stem) {
+    if (!stem || strlen(stem) < 7) return false;
+    if (_strnicmp(stem, "baBall", 6) != 0) return false;
+    if (_stricmp(stem, "baBallShadow") == 0) return false;
+    if (ends_with_ci(stem, "_alpha") || ends_with_ci(stem, "ballalpha") ||
+        ends_with_ci(stem, "_mask") || ends_with_ci(stem, "_shadow")) {
+        return false;
+    }
+    return true;
+}
+
+static void normalize_ball_stem_and_subdir(const char *raw_path, char *out_stem, size_t stem_sz, char *out_subdir, size_t sub_sz) {
+    if (out_stem && stem_sz > 0) out_stem[0] = '\0';
+    if (out_subdir && sub_sz > 0) out_subdir[0] = '\0';
+    if (!raw_path || !raw_path[0]) return;
+
+    const char *p1 = strrchr(raw_path, '\\');
+    const char *p2 = strrchr(raw_path, '/');
+    const char *slash = (p1 && p2) ? ((p1 > p2) ? p1 : p2) : (p1 ? p1 : p2);
+    const char *fname = slash ? (slash + 1) : raw_path;
+
+    if (slash && out_subdir && sub_sz > 0) {
+        size_t dlen = (size_t)(slash - raw_path);
+        if (dlen >= sub_sz) dlen = sub_sz - 1;
+        memcpy(out_subdir, raw_path, dlen);
+        out_subdir[dlen] = '\0';
+        for (size_t i = 0; i < dlen; ++i) {
+            if (out_subdir[i] == '/') out_subdir[i] = '\\';
+        }
+    }
+
+    if (out_stem && stem_sz > 0) {
+        strncpy(out_stem, fname, stem_sz - 1);
+        out_stem[stem_sz - 1] = '\0';
+        char *dot = strrchr(out_stem, '.');
+        if (dot && (
+            _stricmp(dot, ".gif") == 0 || _stricmp(dot, ".png") == 0 ||
+            _stricmp(dot, ".jpg") == 0 || _stricmp(dot, ".jpeg") == 0 ||
+            _stricmp(dot, ".bmp") == 0)) {
+            *dot = '\0';
+        }
+    }
+}
+
+static void add_ball_candidate(PreviewBallCandidate *cands, int *cand_count, const char *stem, const char *custom_dir, int rows) {
+    if (!cands || !cand_count || !is_ball_image_stem(stem)) return;
+    for (int i = 0; i < *cand_count; ++i) {
+        if (_stricmp(cands[i].stem, stem) == 0) {
+            if (rows > 0) cands[i].rows = rows;
+            if (cands[i].custom_dir[0] == '\0' && custom_dir && custom_dir[0]) {
+                strncpy(cands[i].custom_dir, custom_dir, MAX_PATH - 1);
+                cands[i].custom_dir[MAX_PATH - 1] = '\0';
+            }
+            return;
+        }
+    }
+    if (*cand_count >= MAX_PREVIEW_BALL_COLORS) return;
+    PreviewBallCandidate *c = &cands[*cand_count];
+    memset(c, 0, sizeof(*c));
+    strncpy(c->stem, stem, sizeof(c->stem) - 1);
+    if (custom_dir && custom_dir[0]) {
+        strncpy(c->custom_dir, custom_dir, sizeof(c->custom_dir) - 1);
+    }
+    c->rows = (rows > 0) ? rows : 1;
+    (*cand_count)++;
+}
+
+static bool extract_xml_tag_attr(const char *tag_start, const char *tag_end, const char *attr_name, char *out, size_t out_sz) {
+    if (!tag_start || !tag_end || !attr_name || !out || out_sz == 0) return false;
+    out[0] = '\0';
+    size_t alen = strlen(attr_name);
+    const char *p = tag_start;
+    while (p < tag_end) {
+        while (p < tag_end && isspace((unsigned char)*p)) p++;
+        if (p >= tag_end) break;
+        const char *name_s = p;
+        while (p < tag_end && !isspace((unsigned char)*p) && *p != '=' && *p != '>' && *p != '/') p++;
+        size_t nlen = (size_t)(p - name_s);
+        while (p < tag_end && isspace((unsigned char)*p)) p++;
+        if (p < tag_end && *p == '=') {
+            p++;
+            while (p < tag_end && isspace((unsigned char)*p)) p++;
+            char q = 0;
+            const char *val_s = p;
+            const char *val_e = p;
+            if (p < tag_end && (*p == '\"' || *p == '\'')) {
+                q = *p++;
+                val_s = p;
+                while (p < tag_end && *p != q) p++;
+                val_e = p;
+                if (p < tag_end && *p == q) p++;
+            } else {
+                while (p < tag_end && !isspace((unsigned char)*p) && *p != '>' && *p != '/') p++;
+                val_e = p;
+            }
+            if (nlen == alen && _strnicmp(name_s, attr_name, alen) == 0) {
+                size_t vlen = (size_t)(val_e - val_s);
+                if (vlen >= out_sz) vlen = out_sz - 1;
+                memcpy(out, val_s, vlen);
+                out[vlen] = '\0';
+                return true;
+            }
+        } else if (p < tag_end) {
+            p++;
+        }
+    }
+    return false;
+}
+
+static void resolve_zuma_rel_dir(const char *rel_dir, char *out_dir, size_t out_sz) {
+    if (!out_dir || out_sz == 0) return;
+    out_dir[0] = '\0';
+    if (!rel_dir || !rel_dir[0]) return;
+    char clean_rel[MAX_PATH];
+    strncpy(clean_rel, rel_dir, sizeof(clean_rel) - 1);
+    clean_rel[sizeof(clean_rel) - 1] = '\0';
+    size_t clen = strlen(clean_rel);
+    while (clen > 0 && (clean_rel[clen - 1] == '\\' || clean_rel[clen - 1] == '/')) {
+        clean_rel[--clen] = '\0';
+    }
+    if (clean_rel[0] == '\0') return;
+    if (get_zuma_sub_dir(clean_rel, out_dir, out_sz)) return;
+}
+
+static void parse_ball_candidates_from_xml(const char *xml_path, PreviewBallCandidate *cands, int *cand_count) {
     FILE *f = fopen(xml_path, "rb");
     if (!f) return;
     fseek(f, 0, SEEK_END);
@@ -1270,39 +1386,130 @@ static void parse_ball_rows_from_xml(const char *xml_path, const char **ball_nam
     fseek(f, 0, SEEK_SET);
     if (sz <= 0 || sz > 10 * 1024 * 1024) { fclose(f); return; }
 
-    char *buf = (char*)malloc(sz + 1);
+    char *buf = (char*)malloc((size_t)sz + 1);
     if (!buf) { fclose(f); return; }
-    fread(buf, 1, sz, f);
-    buf[sz] = '\0';
+    size_t rd = fread(buf, 1, (size_t)sz, f);
+    buf[rd] = '\0';
     fclose(f);
 
-    for (int i = 0; i < count; ++i) {
-        char pattern[128];
-        snprintf(pattern, sizeof(pattern), "path=\"%s\"", ball_names[i]);
-        char *pos = strstr(buf, pattern);
-        if (!pos) {
-            char lower_p[128];
-            snprintf(lower_p, sizeof(lower_p), "path=\"%s\"", ball_names[i]);
-            for (char *c = lower_p + 6; *c && *c != '\"'; ++c) *c = (char)tolower((unsigned char)*c);
-            pos = strstr(buf, lower_p);
+    char cur_def_path[MAX_PATH] = {0};
+    const char *p = buf;
+    while (*p) {
+        const char *lt = strchr(p, '<');
+        if (!lt) break;
+        if (strncmp(lt, "<!--", 4) == 0) {
+            const char *ce = strstr(lt + 4, "-->");
+            p = ce ? (ce + 3) : (lt + 4);
+            continue;
         }
+        const char *gt = strchr(lt + 1, '>');
+        if (!gt) break;
 
-        if (pos) {
-            char *tag_end = strchr(pos, '>');
-            if (tag_end) {
-                char *r_pos = strstr(pos, "rows=");
-                if (r_pos && r_pos < tag_end) {
-                    r_pos += 5;
-                    while (*r_pos == '\"' || *r_pos == ' ' || *r_pos == '\'') r_pos++;
-                    int rows = atoi(r_pos);
-                    if (rows > 0) {
-                        out_rows[i] = rows;
+        if (_strnicmp(lt, "<SetDefaults", 12) == 0 && (isspace((unsigned char)lt[12]) || lt[12] == '/' || lt[12] == '>')) {
+            char dpath[MAX_PATH];
+            if (extract_xml_tag_attr(lt + 12, gt, "path", dpath, sizeof(dpath))) {
+                resolve_zuma_rel_dir(dpath, cur_def_path, sizeof(cur_def_path));
+            }
+        } else if (_strnicmp(lt, "<Image", 6) == 0 && (isspace((unsigned char)lt[6]) || lt[6] == '/' || lt[6] == '>')) {
+            char raw_path[MAX_PATH];
+            if (extract_xml_tag_attr(lt + 6, gt, "path", raw_path, sizeof(raw_path))) {
+                char stem[96], rel_sub[MAX_PATH], dir_buf[MAX_PATH];
+                normalize_ball_stem_and_subdir(raw_path, stem, sizeof(stem), rel_sub, sizeof(rel_sub));
+                if (is_ball_image_stem(stem)) {
+                    dir_buf[0] = '\0';
+                    if (rel_sub[0]) {
+                        resolve_zuma_rel_dir(rel_sub, dir_buf, sizeof(dir_buf));
+                    } else if (cur_def_path[0]) {
+                        strncpy(dir_buf, cur_def_path, sizeof(dir_buf) - 1);
+                        dir_buf[sizeof(dir_buf) - 1] = '\0';
                     }
+                    int rows = 1;
+                    char rows_str[32];
+                    if (extract_xml_tag_attr(lt + 6, gt, "rows", rows_str, sizeof(rows_str))) {
+                        int rv = atoi(rows_str);
+                        if (rv > 0) rows = rv;
+                    }
+                    add_ball_candidate(cands, cand_count, stem, dir_buf, rows);
                 }
             }
         }
+        p = gt + 1;
     }
+
     free(buf);
+}
+
+static int canonical_ball_rank(const char *stem) {
+    static const char *s_canon[DEFAULT_PREVIEW_BALL_COLORS] = {
+        "baBallBlue", "baBallYellow", "baBallRed", "baBallGreen", "baBallPurple", "baBallWhite"
+    };
+    for (int i = 0; i < DEFAULT_PREVIEW_BALL_COLORS; ++i) {
+        if (_stricmp(stem, s_canon[i]) == 0) return i;
+    }
+    return DEFAULT_PREVIEW_BALL_COLORS;
+}
+
+static int compare_natural_ci(const char *a, const char *b) {
+    while (*a && *b) {
+        if (isdigit((unsigned char)*a) && isdigit((unsigned char)*b)) {
+            unsigned long na = 0, nb = 0;
+            const char *sa = a, *sb = b;
+            while (isdigit((unsigned char)*a)) { na = na * 10 + (unsigned long)(*a - '0'); a++; }
+            while (isdigit((unsigned char)*b)) { nb = nb * 10 + (unsigned long)(*b - '0'); b++; }
+            if (na != nb) return (na < nb) ? -1 : 1;
+            if ((a - sa) != (b - sb)) return ((a - sa) < (b - sb)) ? -1 : 1;
+        } else {
+            int ca = tolower((unsigned char)*a);
+            int cb = tolower((unsigned char)*b);
+            if (ca != cb) return (ca < cb) ? -1 : 1;
+            a++; b++;
+        }
+    }
+    if (*a == *b) return 0;
+    return (*a == '\0') ? -1 : 1;
+}
+
+static int compare_ball_candidates_qsort(const void *pa, const void *pb) {
+    const PreviewBallCandidate *a = (const PreviewBallCandidate *)pa;
+    const PreviewBallCandidate *b = (const PreviewBallCandidate *)pb;
+    int ra = canonical_ball_rank(a->stem);
+    int rb = canonical_ball_rank(b->stem);
+    if (ra != rb) return (ra < rb) ? -1 : 1;
+    return compare_natural_ci(a->stem, b->stem);
+}
+
+static void scan_ball_dir_candidates(const char *dir_path, PreviewBallCandidate *extra, int *extra_count,
+                                     const PreviewBallCandidate *existing, int existing_count) {
+    if (!dir_path || !dir_path[0] || !extra || !extra_count) return;
+    char pattern[MAX_PATH];
+    snprintf(pattern, sizeof(pattern), "%s\\baBall*.*", dir_path);
+
+    WIN32_FIND_DATAA fd;
+    HANDLE hFind = FindFirstFileA(pattern, &fd);
+    if (hFind == INVALID_HANDLE_VALUE) return;
+
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        const char *dot = strrchr(fd.cFileName, '.');
+        if (!dot) continue;
+        if (_stricmp(dot, ".gif") != 0 && _stricmp(dot, ".png") != 0 &&
+            _stricmp(dot, ".jpg") != 0 && _stricmp(dot, ".jpeg") != 0 &&
+            _stricmp(dot, ".bmp") != 0) {
+            continue;
+        }
+        char stem[96];
+        normalize_ball_stem_and_subdir(fd.cFileName, stem, sizeof(stem), NULL, 0);
+        if (!is_ball_image_stem(stem)) continue;
+
+        bool known = false;
+        for (int i = 0; i < existing_count; ++i) {
+            if (_stricmp(existing[i].stem, stem) == 0) { known = true; break; }
+        }
+        if (known) continue;
+
+        add_ball_candidate(extra, extra_count, stem, dir_path, 1);
+    } while (FindNextFileA(hFind, &fd));
+    FindClose(hFind);
 }
 
 void reload_all_game_assets(void) {
@@ -1318,13 +1525,14 @@ void reload_all_game_assets(void) {
         image_free(&g_skull_img);
         g_has_skull_img = false;
     }
-    for (int i = 0; i < LEVEL_PREVIEW_BALL_COLORS; ++i) {
+    for (int i = 0; i < MAX_PREVIEW_BALL_COLORS; ++i) {
         if (g_has_ball_imgs[i]) {
             image_free(&g_ball_imgs[i]);
             g_has_ball_imgs[i] = false;
         }
         g_ball_rows[i] = 1;
     }
+    g_preview_ball_color_count = DEFAULT_PREVIEW_BALL_COLORS;
 
     load_frog_sprite();
     load_coin_sprite();
@@ -1523,7 +1731,8 @@ void free_pending_sprite(void) {
 }
 
 int overlay_effective_pri(int raw_pri) {
-    return (raw_pri >= 0 && raw_pri <= 99) ? raw_pri : 1;
+    if (raw_pri < 0) return 1;
+    return (raw_pri > 20) ? 20 : raw_pri;
 }
 
 int overlay_next_xml_order(void) {
@@ -1989,7 +2198,150 @@ void load_default_bgalpha_sprite(void) {
     }
 }
 
+static bool try_load_zuma_skull(const char *images_dir) {
+    if (!images_dir || !images_dir[0] || g_has_skull_img) return g_has_skull_img;
+
+    if (load_zuma_game_image_with_alpha(images_dir, "SKULL", "_SKULL", &g_skull_img) ||
+        load_zuma_game_image_with_alpha(images_dir, "skull", "_skull", &g_skull_img)) {
+        g_has_skull_img = true;
+        return true;
+    }
+
+    bool has_hole = load_zuma_game_image_with_alpha(images_dir, "Hole", "_Hole", &g_skull_img) ||
+                    load_zuma_game_image_with_alpha(images_dir, "hole", "_hole", &g_skull_img);
+    CanvasImage pitcover_img;
+    memset(&pitcover_img, 0, sizeof(CanvasImage));
+    bool has_cover = load_zuma_game_image_with_alpha(images_dir, "pitcover", "_pitcover", &pitcover_img) ||
+                     load_zuma_game_image_with_alpha(images_dir, "PitCover", "_PitCover", &pitcover_img);
+
+    if (has_hole && has_cover) {
+        int w = g_skull_img.width;
+        int h = g_skull_img.height;
+        int pw = pitcover_img.width;
+        int ph = (pitcover_img.height > pitcover_img.width && pitcover_img.width > 0) ? pitcover_img.width : pitcover_img.height;
+        if (w > 0 && h > 0 && pw > 0 && ph > 0 && g_skull_img.bits && pitcover_img.bits) {
+            uint32_t *hole_bits = (uint32_t*)g_skull_img.bits;
+            const uint32_t *pit_bits = (const uint32_t*)pitcover_img.bits;
+            int min_w = (w < pw) ? w : pw;
+            int min_h = (h < ph) ? h : ph;
+            for (int y = 0; y < min_h; ++y) {
+                for (int x = 0; x < min_w; ++x) {
+                    uint32_t p_px = pit_bits[y * pw + x];
+                    uint8_t pa = (uint8_t)(p_px >> 24);
+                    if (pa == 0) continue;
+                    uint32_t h_px = hole_bits[y * w + x];
+                    if (pa == 255) {
+                        hole_bits[y * w + x] = p_px;
+                    } else {
+                        uint8_t inv_a = 255 - pa;
+                        uint8_t pb = (uint8_t)(p_px & 0xFF);
+                        uint8_t pg = (uint8_t)((p_px >> 8) & 0xFF);
+                        uint8_t pr = (uint8_t)((p_px >> 16) & 0xFF);
+                        uint8_t hb = (uint8_t)(h_px & 0xFF);
+                        uint8_t hg = (uint8_t)((h_px >> 8) & 0xFF);
+                        uint8_t hr = (uint8_t)((h_px >> 16) & 0xFF);
+                        uint8_t ha = (uint8_t)(h_px >> 24);
+                        uint8_t out_b = (uint8_t)(pb + ((hb * inv_a + 127) / 255));
+                        uint8_t out_g = (uint8_t)(pg + ((hg * inv_a + 127) / 255));
+                        uint8_t out_r = (uint8_t)(pr + ((hr * inv_a + 127) / 255));
+                        uint8_t out_a = (uint8_t)(pa + ((ha * inv_a + 127) / 255));
+                        hole_bits[y * w + x] = ((uint32_t)out_a << 24) | ((uint32_t)out_r << 16) | ((uint32_t)out_g << 8) | out_b;
+                    }
+                }
+            }
+            if (g_skull_img.orig_bits) memcpy(g_skull_img.orig_bits, g_skull_img.bits, (size_t)w * h * 4);
+            if (g_skull_img.first_frame_bits) memcpy(g_skull_img.first_frame_bits, g_skull_img.bits, (size_t)w * h * 4);
+        }
+        image_free(&pitcover_img);
+        g_has_skull_img = true;
+        return true;
+    } else if (has_cover) {
+        int pw = pitcover_img.width;
+        int ph = (pitcover_img.height > pitcover_img.width && pitcover_img.width > 0) ? pitcover_img.width : pitcover_img.height;
+        BITMAPINFO bmi;
+        memset(&bmi, 0, sizeof(bmi));
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = pw;
+        bmi.bmiHeader.biHeight = -ph;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void *nbits = NULL;
+        HDC sdc = GetDC(NULL);
+        HDC mdc = CreateCompatibleDC(sdc);
+        HBITMAP nhbm = CreateDIBSection(mdc, &bmi, DIB_RGB_COLORS, &nbits, NULL, 0);
+        SelectObject(mdc, nhbm);
+        ReleaseDC(NULL, sdc);
+        if (nhbm && nbits) {
+            memcpy(nbits, pitcover_img.bits, (size_t)pw * ph * 4);
+            g_skull_img = pitcover_img;
+            g_skull_img.hbm = nhbm;
+            g_skull_img.hdc_mem = mdc;
+            g_skull_img.bits = nbits;
+            g_skull_img.width = pw;
+            g_skull_img.height = ph;
+            g_skull_img.orig_width = pw;
+            g_skull_img.orig_height = ph;
+            g_skull_img.orig_bits = malloc((size_t)pw * ph * 4);
+            if (g_skull_img.orig_bits) memcpy(g_skull_img.orig_bits, nbits, (size_t)pw * ph * 4);
+            g_skull_img.first_frame_bits = malloc((size_t)pw * ph * 4);
+            if (g_skull_img.first_frame_bits) memcpy(g_skull_img.first_frame_bits, nbits, (size_t)pw * ph * 4);
+            if (pitcover_img.hbm) DeleteObject(pitcover_img.hbm);
+            if (pitcover_img.hdc_mem) DeleteDC(pitcover_img.hdc_mem);
+            if (pitcover_img.orig_bits) free(pitcover_img.orig_bits);
+            if (pitcover_img.first_frame_bits) free(pitcover_img.first_frame_bits);
+            g_has_skull_img = true;
+        } else {
+            if (mdc) DeleteDC(mdc);
+            if (nhbm) DeleteObject(nhbm);
+            g_skull_img = pitcover_img;
+            g_has_skull_img = true;
+        }
+        return true;
+    } else if (has_hole) {
+        g_has_skull_img = true;
+        return true;
+    }
+
+    return false;
+}
+
+static bool try_load_zuma_ball_in_dir(const char *dir, const char *stem, CanvasImage *out_img) {
+    if (!dir || !dir[0] || !stem || !stem[0] || !out_img) return false;
+    return load_zuma_game_image_with_alpha(dir, stem, "_ballalpha", out_img);
+}
+
 void load_level_preview_assets(void) {
+    static bool s_prev_loaded = false;
+    static bool s_prev_use_zuma = false;
+    static char s_prev_root[MAX_PATH] = {0};
+    static char s_prev_levels[MAX_PATH] = {0};
+
+    if (s_prev_loaded && (
+        s_prev_use_zuma != g_use_zuma_assets ||
+        _stricmp(s_prev_root, g_zuma_root_dir) != 0 ||
+        _stricmp(s_prev_levels, g_zuma_levels_dir) != 0)) {
+        for (int i = 0; i < MAX_PREVIEW_BALL_COLORS; ++i) {
+            if (g_has_ball_imgs[i]) {
+                image_free(&g_ball_imgs[i]);
+                g_has_ball_imgs[i] = false;
+            }
+            g_ball_rows[i] = 1;
+        }
+        if (g_has_skull_img) {
+            image_free(&g_skull_img);
+            g_has_skull_img = false;
+        }
+        g_preview_ball_color_count = DEFAULT_PREVIEW_BALL_COLORS;
+    }
+
+    s_prev_loaded = true;
+    s_prev_use_zuma = g_use_zuma_assets;
+    strncpy(s_prev_root, g_zuma_root_dir, sizeof(s_prev_root) - 1);
+    s_prev_root[sizeof(s_prev_root) - 1] = '\0';
+    strncpy(s_prev_levels, g_zuma_levels_dir, sizeof(s_prev_levels) - 1);
+    s_prev_levels[sizeof(s_prev_levels) - 1] = '\0';
+
     char exe_dir[MAX_PATH] = {0};
     GetModuleFileNameA(NULL, exe_dir, MAX_PATH);
     char *p1 = strrchr(exe_dir, '\\');
@@ -1997,167 +2349,117 @@ void load_level_preview_assets(void) {
     char *last_slash = (p2 && (!p1 || p2 > p1)) ? p2 : p1;
     if (last_slash) *(last_slash + 1) = '\0';
 
-    static const char *s_ball_files[LEVEL_PREVIEW_BALL_COLORS] = {
+    static const char *s_default_balls[DEFAULT_PREVIEW_BALL_COLORS] = {
         "baBallBlue",
         "baBallYellow",
         "baBallRed",
         "baBallGreen",
         "baBallPurple",
-        "baBallWhite",
-        "baBallOrange",
-        "baBallNavy",
-        "baBallCyan",
-        "baBallBlack",
-        "baBallCream"
+        "baBallWhite"
     };
 
-    /* 1. If enabled, attempt loading from linked Zuma folder's images/ and properties/ */
-    if (g_use_zuma_assets) {
-        char prop_dir[MAX_PATH];
-        if (get_zuma_properties_dir(prop_dir, sizeof(prop_dir))) {
-            char res_xml[MAX_PATH];
-            snprintf(res_xml, sizeof(res_xml), "%s\\resources.xml", prop_dir);
-            parse_ball_rows_from_xml(res_xml, s_ball_files, LEVEL_PREVIEW_BALL_COLORS, g_ball_rows);
-            snprintf(res_xml, sizeof(res_xml), "%s\\resources_extra.xml", prop_dir);
-            parse_ball_rows_from_xml(res_xml, s_ball_files, LEVEL_PREVIEW_BALL_COLORS, g_ball_rows);
-        }
-
-        char images_dir[MAX_PATH];
-        if (get_zuma_images_dir(images_dir, sizeof(images_dir))) {
-            for (int i = 0; i < LEVEL_PREVIEW_BALL_COLORS; ++i) {
-                if (!g_has_ball_imgs[i]) {
-                    if (load_zuma_game_image_with_alpha(images_dir, s_ball_files[i], "_ballalpha", &g_ball_imgs[i])) {
-                        g_has_ball_imgs[i] = true;
-                        if (g_ball_rows[i] <= 1 && g_ball_imgs[i].height > g_ball_imgs[i].width && g_ball_imgs[i].width > 0) {
-                            g_ball_rows[i] = g_ball_imgs[i].height / g_ball_imgs[i].width;
-                        }
-                    }
-                }
-            }
-
-            if (!g_has_skull_img) {
-                if (load_zuma_game_image_with_alpha(images_dir, "SKULL", "_SKULL", &g_skull_img) ||
-                    load_zuma_game_image_with_alpha(images_dir, "skull", "_skull", &g_skull_img)) {
-                    g_has_skull_img = true;
-                } else {
-                    bool has_hole = load_zuma_game_image_with_alpha(images_dir, "Hole", "_Hole", &g_skull_img) ||
-                                    load_zuma_game_image_with_alpha(images_dir, "hole", "_hole", &g_skull_img);
-                    CanvasImage pitcover_img;
-                    memset(&pitcover_img, 0, sizeof(CanvasImage));
-                    bool has_cover = load_zuma_game_image_with_alpha(images_dir, "pitcover", "_pitcover", &pitcover_img) ||
-                                     load_zuma_game_image_with_alpha(images_dir, "PitCover", "_PitCover", &pitcover_img);
-
-                    if (has_hole && has_cover) {
-                        int w = g_skull_img.width;
-                        int h = g_skull_img.height;
-                        int pw = pitcover_img.width;
-                        int ph = (pitcover_img.height > pitcover_img.width && pitcover_img.width > 0) ? pitcover_img.width : pitcover_img.height;
-                        if (w > 0 && h > 0 && pw > 0 && ph > 0 && g_skull_img.bits && pitcover_img.bits) {
-                            uint32_t *hole_bits = (uint32_t*)g_skull_img.bits;
-                            const uint32_t *pit_bits = (const uint32_t*)pitcover_img.bits;
-                            int min_w = (w < pw) ? w : pw;
-                            int min_h = (h < ph) ? h : ph;
-                            for (int y = 0; y < min_h; ++y) {
-                                for (int x = 0; x < min_w; ++x) {
-                                    uint32_t p_px = pit_bits[y * pw + x];
-                                    uint8_t pa = (uint8_t)(p_px >> 24);
-                                    if (pa == 0) continue;
-                                    uint32_t h_px = hole_bits[y * w + x];
-                                    if (pa == 255) {
-                                        hole_bits[y * w + x] = p_px;
-                                    } else {
-                                        uint8_t inv_a = 255 - pa;
-                                        uint8_t pb = (uint8_t)(p_px & 0xFF);
-                                        uint8_t pg = (uint8_t)((p_px >> 8) & 0xFF);
-                                        uint8_t pr = (uint8_t)((p_px >> 16) & 0xFF);
-                                        uint8_t hb = (uint8_t)(h_px & 0xFF);
-                                        uint8_t hg = (uint8_t)((h_px >> 8) & 0xFF);
-                                        uint8_t hr = (uint8_t)((h_px >> 16) & 0xFF);
-                                        uint8_t ha = (uint8_t)(h_px >> 24);
-                                        uint8_t out_b = (uint8_t)(pb + ((hb * inv_a + 127) / 255));
-                                        uint8_t out_g = (uint8_t)(pg + ((hg * inv_a + 127) / 255));
-                                        uint8_t out_r = (uint8_t)(pr + ((hr * inv_a + 127) / 255));
-                                        uint8_t out_a = (uint8_t)(pa + ((ha * inv_a + 127) / 255));
-                                        hole_bits[y * w + x] = ((uint32_t)out_a << 24) | ((uint32_t)out_r << 16) | ((uint32_t)out_g << 8) | out_b;
-                                    }
-                                }
-                            }
-                            if (g_skull_img.orig_bits) memcpy(g_skull_img.orig_bits, g_skull_img.bits, (size_t)w * h * 4);
-                            if (g_skull_img.first_frame_bits) memcpy(g_skull_img.first_frame_bits, g_skull_img.bits, (size_t)w * h * 4);
-                        }
-                        image_free(&pitcover_img);
-                        g_has_skull_img = true;
-                    } else if (has_cover) {
-                        int pw = pitcover_img.width;
-                        int ph = (pitcover_img.height > pitcover_img.width && pitcover_img.width > 0) ? pitcover_img.width : pitcover_img.height;
-                        BITMAPINFO bmi;
-                        memset(&bmi, 0, sizeof(bmi));
-                        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-                        bmi.bmiHeader.biWidth = pw;
-                        bmi.bmiHeader.biHeight = -ph;
-                        bmi.bmiHeader.biPlanes = 1;
-                        bmi.bmiHeader.biBitCount = 32;
-                        bmi.bmiHeader.biCompression = BI_RGB;
-                        void *nbits = NULL;
-                        HDC sdc = GetDC(NULL);
-                        HDC mdc = CreateCompatibleDC(sdc);
-                        HBITMAP nhbm = CreateDIBSection(mdc, &bmi, DIB_RGB_COLORS, &nbits, NULL, 0);
-                        SelectObject(mdc, nhbm);
-                        ReleaseDC(NULL, sdc);
-                        if (nhbm && nbits) {
-                            memcpy(nbits, pitcover_img.bits, (size_t)pw * ph * 4);
-                            g_skull_img = pitcover_img;
-                            g_skull_img.hbm = nhbm;
-                            g_skull_img.hdc_mem = mdc;
-                            g_skull_img.bits = nbits;
-                            g_skull_img.width = pw;
-                            g_skull_img.height = ph;
-                            g_skull_img.orig_width = pw;
-                            g_skull_img.orig_height = ph;
-                            g_skull_img.orig_bits = malloc((size_t)pw * ph * 4);
-                            if (g_skull_img.orig_bits) memcpy(g_skull_img.orig_bits, nbits, (size_t)pw * ph * 4);
-                            g_skull_img.first_frame_bits = malloc((size_t)pw * ph * 4);
-                            if (g_skull_img.first_frame_bits) memcpy(g_skull_img.first_frame_bits, nbits, (size_t)pw * ph * 4);
-                            if (pitcover_img.hbm) DeleteObject(pitcover_img.hbm);
-                            if (pitcover_img.hdc_mem) DeleteDC(pitcover_img.hdc_mem);
-                            if (pitcover_img.orig_bits) free(pitcover_img.orig_bits);
-                            if (pitcover_img.first_frame_bits) free(pitcover_img.first_frame_bits);
-                            g_has_skull_img = true;
-                        } else {
-                            if (mdc) DeleteDC(mdc);
-                            if (nhbm) DeleteObject(nhbm);
-                            g_skull_img = pitcover_img;
-                            g_has_skull_img = true;
-                        }
-                    } else if (has_hole) {
-                        g_has_skull_img = true;
-                    }
-                }
-            }
-        }
+    int loaded_count = 0;
+    for (int i = 0; i < MAX_PREVIEW_BALL_COLORS; ++i) {
+        if (g_has_ball_imgs[i]) loaded_count++;
+        else g_ball_rows[i] = 1;
     }
 
-    /* 2. Fallbacks for any remaining unloaded balls */
-    for (int i = 0; i < LEVEL_PREVIEW_BALL_COLORS; ++i) {
-        if (!g_has_ball_imgs[i]) {
-            if (image_load_from_resource(IDR_SPRITE_BALL_BASE + i, &g_ball_imgs[i])) {
-                g_has_ball_imgs[i] = true;
-                g_ball_rows[i] = (g_ball_imgs[i].height > g_ball_imgs[i].width && g_ball_imgs[i].width > 0) ? (g_ball_imgs[i].height / g_ball_imgs[i].width) : 1;
-                continue;
+    /* 1. If enabled and Zuma folder is linked, dynamically discover all baBall* assets */
+    if (g_use_zuma_assets && loaded_count == 0 && (g_zuma_root_dir[0] != '\0' || g_zuma_levels_dir[0] != '\0')) {
+        PreviewBallCandidate *cands = (PreviewBallCandidate*)calloc(MAX_PREVIEW_BALL_COLORS, sizeof(PreviewBallCandidate));
+        PreviewBallCandidate *dir_extra = (PreviewBallCandidate*)calloc(MAX_PREVIEW_BALL_COLORS, sizeof(PreviewBallCandidate));
+        if (cands && dir_extra) {
+            int cand_count = 0;
+            int extra_count = 0;
+
+            char prop_dir[MAX_PATH] = {0};
+            if (get_zuma_properties_dir(prop_dir, sizeof(prop_dir))) {
+                char res_xml[MAX_PATH];
+                snprintf(res_xml, sizeof(res_xml), "%s\\resources.xml", prop_dir);
+                parse_ball_candidates_from_xml(res_xml, cands, &cand_count);
+                snprintf(res_xml, sizeof(res_xml), "%s\\resources_extra.xml", prop_dir);
+                parse_ball_candidates_from_xml(res_xml, cands, &cand_count);
             }
 
-            char path_buf[MAX_PATH];
-            snprintf(path_buf, sizeof(path_buf), "%sassets\\media\\%s.png", exe_dir, s_ball_files[i]);
-            if (image_load_from_file(path_buf, &g_ball_imgs[i])) {
-                g_has_ball_imgs[i] = true;
-            } else {
-                snprintf(path_buf, sizeof(path_buf), "assets\\media\\%s.png", s_ball_files[i]);
-                if (image_load_from_file(path_buf, &g_ball_imgs[i])) {
-                    g_has_ball_imgs[i] = true;
+            char custom_dir[MAX_PATH] = {0};
+            char images_dir[MAX_PATH] = {0};
+            bool has_custom_dir = get_zuma_sub_dir("imagescustomres", custom_dir, sizeof(custom_dir));
+            bool has_images_dir = get_zuma_images_dir(images_dir, sizeof(images_dir));
+
+            if (has_custom_dir) {
+                scan_ball_dir_candidates(custom_dir, dir_extra, &extra_count, cands, cand_count);
+            }
+            if (has_images_dir) {
+                scan_ball_dir_candidates(images_dir, dir_extra, &extra_count, cands, cand_count);
+            }
+            if (extra_count > 1) {
+                qsort(dir_extra, (size_t)extra_count, sizeof(PreviewBallCandidate), compare_ball_candidates_qsort);
+            }
+            for (int i = 0; i < extra_count && cand_count < MAX_PREVIEW_BALL_COLORS; ++i) {
+                add_ball_candidate(cands, &cand_count, dir_extra[i].stem, dir_extra[i].custom_dir, dir_extra[i].rows);
+            }
+
+            for (int i = 0; i < cand_count && loaded_count < MAX_PREVIEW_BALL_COLORS; ++i) {
+                CanvasImage tmp;
+                memset(&tmp, 0, sizeof(tmp));
+                bool ok = false;
+                if (has_custom_dir && try_load_zuma_ball_in_dir(custom_dir, cands[i].stem, &tmp)) {
+                    ok = true;
+                } else if (cands[i].custom_dir[0] &&
+                           (!has_custom_dir || _stricmp(cands[i].custom_dir, custom_dir) != 0) &&
+                           (!has_images_dir || _stricmp(cands[i].custom_dir, images_dir) != 0) &&
+                           try_load_zuma_ball_in_dir(cands[i].custom_dir, cands[i].stem, &tmp)) {
+                    ok = true;
+                } else if (has_images_dir && try_load_zuma_ball_in_dir(images_dir, cands[i].stem, &tmp)) {
+                    ok = true;
+                }
+                if (ok) {
+                    g_ball_imgs[loaded_count] = tmp;
+                    g_has_ball_imgs[loaded_count] = true;
+                    int rows = cands[i].rows;
+                    if (rows <= 1 && tmp.height > tmp.width && tmp.width > 0) {
+                        rows = tmp.height / tmp.width;
+                    }
+                    g_ball_rows[loaded_count] = (rows > 0) ? rows : 1;
+                    loaded_count++;
                 }
             }
-            if (g_has_ball_imgs[i]) {
-                g_ball_rows[i] = (g_ball_imgs[i].height > g_ball_imgs[i].width && g_ball_imgs[i].width > 0) ? (g_ball_imgs[i].height / g_ball_imgs[i].width) : 1;
+
+            if (loaded_count > 0) {
+                g_preview_ball_color_count = loaded_count;
+            }
+
+            if (!g_has_skull_img && has_custom_dir) try_load_zuma_skull(custom_dir);
+            if (!g_has_skull_img && has_images_dir) try_load_zuma_skull(images_dir);
+        }
+        if (cands) free(cands);
+        if (dir_extra) free(dir_extra);
+    }
+
+    /* 2. Default / fallback to original 6 Zuma colors when Zuma folder isn't active or had 0 balls */
+    if (loaded_count == 0) {
+        g_preview_ball_color_count = DEFAULT_PREVIEW_BALL_COLORS;
+        for (int i = 0; i < DEFAULT_PREVIEW_BALL_COLORS; ++i) {
+            if (!g_has_ball_imgs[i]) {
+                if (image_load_from_resource(IDR_SPRITE_BALL_BASE + i, &g_ball_imgs[i])) {
+                    g_has_ball_imgs[i] = true;
+                    g_ball_rows[i] = (g_ball_imgs[i].height > g_ball_imgs[i].width && g_ball_imgs[i].width > 0) ? (g_ball_imgs[i].height / g_ball_imgs[i].width) : 1;
+                    continue;
+                }
+
+                char path_buf[MAX_PATH];
+                snprintf(path_buf, sizeof(path_buf), "%sassets\\media\\%s.png", exe_dir, s_default_balls[i]);
+                if (image_load_from_file(path_buf, &g_ball_imgs[i])) {
+                    g_has_ball_imgs[i] = true;
+                } else {
+                    snprintf(path_buf, sizeof(path_buf), "assets\\media\\%s.png", s_default_balls[i]);
+                    if (image_load_from_file(path_buf, &g_ball_imgs[i])) {
+                        g_has_ball_imgs[i] = true;
+                    }
+                }
+                if (g_has_ball_imgs[i]) {
+                    g_ball_rows[i] = (g_ball_imgs[i].height > g_ball_imgs[i].width && g_ball_imgs[i].width > 0) ? (g_ball_imgs[i].height / g_ball_imgs[i].width) : 1;
+                }
             }
         }
     }

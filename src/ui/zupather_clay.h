@@ -184,6 +184,7 @@ typedef struct {
     RECT rc_btn_check_updates;
     RECT rc_btn_buy_coffee;
     RECT rc_btn_github;
+    RECT rc_btn_gitlab;
     RECT rc_btn_close;
     int  dialog_width;
     int  dialog_height;

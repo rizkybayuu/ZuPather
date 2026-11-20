@@ -871,7 +871,7 @@ static void render_map_manager_dialog(const char *filename) {
 /* About ZuPather Modal Offscreen Renderer (100% Clay Flexbox)               */
 /* ========================================================================= */
 static void render_about_dialog(const char *filename) {
-    int w = 520;
+    int w = 580;
     int top_offset = 28;
 
     ZupatherClayAboutLayout clay;
@@ -956,6 +956,7 @@ static void render_about_dialog(const char *filename) {
     draw_button(hdc, clay.rc_btn_check_updates, "Check for Updates", false, false);
     draw_button(hdc, clay.rc_btn_buy_coffee, "Buy Me a Coffee", false, false);
     draw_button(hdc, clay.rc_btn_github, "GitHub", false, false);
+    draw_button(hdc, clay.rc_btn_gitlab, "GitLab", false, false);
     draw_button(hdc, clay.rc_btn_close, "Close", false, false);
 
     SelectObject(hdc, old_pen);

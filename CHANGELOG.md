@@ -5,6 +5,29 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-11-20
+
+### Added
+- **Automated `levels/zupather_thumbnails/<id>.jpg` (`320x240`) Export & Lifecycle Sync (`src/canvas_render.c`, `src/dialog_modals.c`, `src/zupather_state.h`)**:
+  - Implemented `render_zupather_level_thumbnail_to_file()` and `render_exported_map_zupather_thumbnail()` to composite canvas background color/artwork, `<Sprite>` layers (`pri <= 9`, sorted by `(pri, xml_order)`), and merged rotated curve skulls (`collect_merged_preview_skulls()`), center-crop to `4:3`, and encode a `320x240` JPEG thumbnail (`IMG_EXPORT_JPG`) to `levels/zupather_thumbnails/<id>.jpg` whenever a canvas is exported to Zuma maps (`export_canvas_to_zuma_map()`), while clearing stale `cached_thumbnails/<id>.*` entries.
+  - Synchronized thumbnail lifecycle across Map Manager operations (`delete_dir_level_thumbs()`, `rename_dir_level_thumbs()`) so renaming or deleting an exported map updates/removes matching files in both `zupather_thumbnails/` and `cached_thumbnails/`.
+- **Strict Reserved Engine & Directory ID Protection (`src/level_io.c`, `src/dialog_modals.c`, `src/zupather_state.h`)**:
+  - Added `is_forbidden_zuma_level_id()` and `show_reserved_level_id_warning()` to block reserved thumbnail directories (`cached_thumbnails`, `perm_thumbnails`, `zupather_thumbnails` and singular forms), game subdirectories (`levels`, `images`, `imagescustomres`, `properties`, `sounds`, `music`, `fonts`, `canvas`), engine keywords (`random`, `none`, `sequence`, `default`, `null`, `bak`), and Windows DOS device names (`con`, `prn`, `aux`, `nul`, `com1..9`, `lpt1..9`).
+  - Enforced across New Canvas (`NewCanvasModalProc`), Save Canvas (`SaveCanvasModalProc` & `execute_save_canvas_with_plan()`), Rename Canvas / Rename Export / Rename Zuma Map (`RenameCanvasModalProc`, `RenameCanvasExportModalProc`, `RenameZumaMapModalProc`), `sanitize_canvas_names_from_image()`, and `is_valid_zuma_level_id()`.
+- **Adaptive Rolling Ball Preview Palette (`6..256` Colors) & Real-Time Folder Refresh (`src/zupather_state.c`, `src/zupather_state.h`, `src/canvas_render.c`, `src/dialog_modals.c`, `src/level_io.c`)**:
+  - Replaced hardcoded 11-ball simulation arrays with dynamic `g_preview_ball_color_count` (`DEFAULT_PREVIEW_BALL_COLORS = 6`, up to `MAX_PREVIEW_BALL_COLORS = 256`) and expanded `s_sim_balls` to `8192` slots in `render_level_preview_simulation()`.
+  - Added XML & directory ball discovery (`parse_ball_candidates_from_xml()`, `scan_ball_dir_candidates()`, `compare_ball_candidates_qsort()`) reading `properties/resources.xml`, `resources_extra.xml`, `imagescustomres/`, and `images/` (`baBall*`) while falling back to the 6 vanilla spheres when unlinked.
+  - Triggered automatic cache invalidation and `reload_all_game_assets()` whenever the linked Zuma folder or asset toggle changes (`load_level_preview_assets()`, `handle_set_zuma_folder()`, `SettingsModalWndProc`).
+- **Dual-Provider GitHub/GitLab Auto-Update & About Links (`src/dialog_modals.c`, `src/zupather_state.h`, `src/ui/zupather_clay.{h,c}`, `tools/capture_dialogs.c`)**:
+  - Added `zp_fetch_release_from_provider()` with automatic GitHub -> GitLab failover against public mirror `rizkybayuu/ZuPather` (GitLab Releases API v4) and newer-semver selection across Windows (`WinInet`) and macOS (`curl`).
+  - Updated `select_best_release_asset()` to parse GitLab `assets.links` (`direct_asset_url` / `url` with `+5` preference for `/packages/generic/` binaries) while ignoring source `/-/archive/` URLs, and added a side-by-side **`GitLab`** repository button alongside **`GitHub`** in the `580px`-wide **About ZuPather** modal and dialog capture tool.
+
+### Fixed & Changed
+- **Sub-Pixel Curve Attribute & XML Floating-Point Precision (`src/bezier_path.c`, `src/level_io.c`, `src/level_progression.c`, `src/dialog_modals.c`, `src/zupather_ui.c`)**:
+  - Refined segment span minimum thresholds (`seg_len < 0.05`, `clip_d - clip_c < 0.05`, boundary snap tolerance `0.1`), removed `round()` truncation in `project_s_window()`, and snapped resampled waypoints (`bezier_path_resample()`) at all active span boundaries (`has_clamp`, `has_prio`, `has_tunnel`) plus `0.25 px` brush drag spans (`WndProc`).
+  - Increased `.dat` decompilation speed/clamp precision in `bezier_path_import_dat_ex()` (`step > 1.005 || step < 0.995`, rounding clamps to `0.001` steps and `<= 0.01` run-merging tolerance) to prevent attribute drift against `Zuma.exe`.
+  - Enforced `0..20` priority range clamping across both Overlay and Curve modes in `ID_EDIT_PRIO` (`WndProc` & `EditSubclassProc`), `format_xml_float()` (`%.4f` trailing-zero trimmed formatting for `huerot`, `speed`, `slowfactor`), integer `[0..359]` normalization for `skullrot`, and preserved XML `speed`/`slowfactor` precision (`>= 0.0001`).
+
 ## [0.5.1] - 2026-11-15
 
 ### Fixed & Changed
