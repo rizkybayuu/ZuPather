@@ -5,6 +5,36 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.3] - 2026-11-24
+
+### Added
+- **Level Preview `BallSpeed` Decade-Scaled Control (`src/zupather_state.{h,c}`, `src/hud_overlay.{h,c}`, `src/zupather_ui.c`)**:
+  - Added a compact **BallSpeed** numeric input (`0.00..100.00`) directly below `[Play/Stop Level Preview]` inside the **Map Attribute** Preview HUD (`Ctrl+L`) with decade-scaled `WM_MOUSEWHEEL` stepping (`step_preview_ball_speed_decade()`: `0.01` across `0.00..0.10`, `0.1` across `0.10..1.00`, `1` across `1.00..10.00`, `10` across `10.00..100.00`) both when focused and on hover, styled cleanly for Light and Dark themes with hover tooltip card and status bar help (`MAP_ATTR_HOVER_BALL_SPEED`).
+
+### Changed
+- **GNU GPLv3 Licensing Upgrade (`LICENSE.md`, `README.md`, `res/zupather.rc`, `src/dialog_modals.c`)**:
+  - Upgraded *ZuPather* original source code, resources, build scripts, and documentation licensing to **GNU General Public License Version 3, 29 June 2007 (GPLv3)** while maintaining GPLv3-compatible upstream notices (updated `zstd` notice to `v1.5.7`).
+- **Asynchronous Background-Thread Animated WebP Engine & 60 FPS Paced Loop (`src/image_loader.{h,c}`, `src/zupather_ui.c`)**:
+  - Moved `WebPAnimDecoderGetNext` and real-time bilinear scaling off the UI thread onto a dedicated double-buffered background worker (`webp_worker_run_loop()` using Win32 `CRITICAL_SECTION`/Events on Windows and POSIX `pthread` mutex/condvar on macOS), performing an O(1) DIB pointer/handle swap (`front_* <-> back_*`) in `image_advance_animation()` with zero UI-thread decode stalls.
+  - Added `CanvasImage::is_opaque` detection across WebP, WIC, Media Foundation, and macOS image loaders, plus packed RB/GA thread-safe `scale_bgra_realtime_bilinear_ctx()` and `timeGetTime()`/`QueryPerformanceCounter` sub-millisecond timing.
+  - Upgraded Windows `WinMain` during active Level Preview or animated media playback to a jitter-free 60 FPS `QueryPerformanceCounter` + `MsgWaitForMultipleObjectsEx` loop calling `step_realtime_animations()` with workspace-only invalidation (`InvalidateRect(hwnd, &rc_ws, FALSE)`) while keeping 0% CPU `GetMessage` when idle.
+- **SSE2 Direct Blitter, Dirty-Tracked Flush & Cached Map Attribute Preview HUD (`src/canvas_render.c`, `src/hud_overlay.c`)**:
+  - Upgraded `blit_pbgra_scaled_direct_ex()` with 1:1 `memcpy` (opaque), runtime-dispatched SSE2 `blit_span_1to1_premul_sse2()` (4 px/iter alpha blending), 4x-unrolled 32-bit `16:16` opaque scaled loops, packed RB/GA bilinear rotation math in `draw_rotated_image_fast_cel()`, direct System-RAM blitting in `render_placed_coins()` and `render_placed_frog()`, and sorted active-priority binning in `render_level_preview_simulation()`.
+  - Eliminated 100+ redundant per-object `GdiFlush()` calls per frame via dirty-tracked `scene_flush_gdi_if_needed()`, and added an offscreen FNV-1a state-hashed bitmap cache (`s_preview_tr_cache`, `get_preview_hud_title_box_y()`) for `render_preview_hud()`.
+- **Zero-Allocation Lazy Active-Theme Overlay Mask Engine (`src/zupather_state.h`, `src/zupather_state.c`, `src/zupather_ui.c`, `src/canvas_render.c`)**:
+  - Replaced eager dual-theme mask regeneration in `WM_TIMER` (`GetDIBits`, 3x `malloc`/`free`, `CreateDIBSection`) with dirty flags (`mask_dirty_light`, `mask_dirty_dark`) and on-demand in-place updates (`cutout_ensure_active_mask()`, `bgalpha_ensure_active_mask()`) reading `img.bits` directly with integer LUT math only for unhovered overlays matching the active theme.
+- **O(log N) PathCache Lookup, Lazy Resampling & Persistent HUD/UI Buffers (`src/bezier_path.{h,c}`, `src/canvas_render.c`, `src/hud_overlay.c`, `src/zupather_state.c`)**:
+  - Replaced all `O(N)` linear scans from index `0` in `sample_path_point_and_tangent()`, `draw_curve_span_arc()`, `draw_curve_span_dots()`, `get_curve_screen_point_at_s()`, `draw_curve_span_halo()`, `draw_curve_directional_arrows()`, and `polyline_point_at_s()` with `O(log N)` binary search (`path_cache_find_idx()`, `polyline_find_idx()`) and monotonic cursors, plus `HPEN`/`HBRUSH` caching across arrows and a persistent reusable DIBSection in `render_coord_badge_alpha()`.
+  - Deferred `bezier_path_resample()` out of `path_cache_update()` via `PathCache::resampled_dirty` + `path_cache_ensure_resampled()`, eliminating expensive 1 px resampling during anchor/handle mouse dragging while refreshing lazily in `render_level_preview_simulation()`.
+  - Replaced repeated per-frame `CreateCompatibleBitmap`/`DeleteDC` HUD allocations with persistent `hud_acquire_tr_dc()` / `hud_acquire_preview_tr_dc()`, guarded child edit controls in `WM_PAINT` via `position_hud_edit_control()` (removing synchronous `RedrawWindow(..., RDW_UPDATENOW)`), and deduplicated `update_status_bar()` (`sb_set_pane_if_changed()`) to avoid redundant `SB_SETTEXTA` owner-draw messages on every `WM_MOUSEMOVE`.
+
+### Fixed
+- **Clump-Aware Physical Rolling Ball Animation Parity & Coin Timing (`src/canvas_render.c`, `src/zupather_ui.c`, `src/zupather_state.{h,c}`)**:
+  - Updated `render_level_preview_simulation()` to drive ball rolling animation frame indexing (`cel`) from physical cumulative pixel arc-length (`ball_s`, `1.0 cel / px`) rather than raw waypoint index (`ball_w`), matching `ZuCompleluxe`'s `zumapathattr.dll` clump-aware physical rolling hook 1:1 (tight clumps no longer overspin and loose clumps no longer under-roll).
+  - Synchronized Level Preview progression to PopCap's `100 Hz` (`10 ms/tick`) waypoint clock (`g_preview_ball_speed * 0.1` waypoints/ms) and updated Treasure Coin animation in `render_placed_coins()` to match `Board::DrawTreasure` (`25 fps` / `40 ms` per frame via `g_preview_elapsed_ms`).
+- **Mask Transfer & Cleanup State Consistency (`src/zupather_ui.c`, `src/zupather_state.c`)**:
+  - Synchronized `mask_light_bits`, `mask_dark_bits`, `mask_w`, `mask_h`, and dirty state fields across `free_cutout()`, `free_bgalpha()`, cutout placement, and overlay pick-up transfers.
+
 ## [0.5.2] - 2026-11-20
 
 ### Added

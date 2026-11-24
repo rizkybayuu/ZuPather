@@ -15050,7 +15050,7 @@ static LRESULT CALLBACK AboutModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LP
                 { "Curve & Vector:",    "Zuma .dat, SVG, AI, EPS, PSD, PDF, Affinity (.af)" },
                 { "Image Formats:",     "PNG, JPG, WebP, GIF, BMP, TIFF, ICO, PopCap .img" },
                 { "Video & Config:",    "MP4, MKV, WebM, AVI, MOV, WMV, levels.xml" },
-                { "Software License:",  "MIT License (Free & Open Source Software)" },
+                { "Software License:",  "GNU GPLv3 (Copyleft Free & Open Source)" },
                 { "Copyright:",         "Copyright (c) 2026 Rizky Bayuu. All rights reserved." }
             };
 

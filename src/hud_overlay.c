@@ -28,6 +28,105 @@ typedef struct {
 
 static HudGuideCache s_guide_cache = {0};
 
+typedef struct {
+    HDC      dc;
+    HBITMAP  bm;
+    HBITMAP  old_bm;
+    int      w;
+    int      h;
+    uint64_t state_hash;
+    bool     valid;
+} HudPreviewTrCache;
+
+static HudPreviewTrCache s_preview_tr_cache = {0};
+
+static inline void fnv1a_mix_bytes(uint64_t *h, const void *data, size_t len) {
+    const uint8_t *p = (const uint8_t *)data;
+    uint64_t v = *h;
+    for (size_t i = 0; i < len; ++i) {
+        v ^= (uint64_t)p[i];
+        v *= 1099511628211ULL;
+    }
+    *h = v;
+}
+
+static inline void fnv1a_mix_str(uint64_t *h, const char *s) {
+    uint64_t v = *h;
+    if (s) {
+        for (const unsigned char *p = (const unsigned char *)s; *p; ++p) {
+            v ^= (uint64_t)(*p);
+            v *= 1099511628211ULL;
+        }
+    }
+    v ^= 0xFFULL;
+    v *= 1099511628211ULL;
+    *h = v;
+}
+
+static HDC hud_acquire_preview_tr_dc(HDC ref_dc, int w, int h) {
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (!s_preview_tr_cache.dc) {
+        s_preview_tr_cache.dc = CreateCompatibleDC(ref_dc);
+        if (!s_preview_tr_cache.dc) return NULL;
+    }
+    if (!s_preview_tr_cache.bm || s_preview_tr_cache.w != w || s_preview_tr_cache.h != h) {
+        if (s_preview_tr_cache.bm) {
+            SelectObject(s_preview_tr_cache.dc, s_preview_tr_cache.old_bm);
+            DeleteObject(s_preview_tr_cache.bm);
+            s_preview_tr_cache.bm = NULL;
+        }
+        s_preview_tr_cache.bm = CreateCompatibleBitmap(ref_dc, w, h);
+        if (s_preview_tr_cache.bm) {
+            s_preview_tr_cache.old_bm = (HBITMAP)SelectObject(s_preview_tr_cache.dc, s_preview_tr_cache.bm);
+            s_preview_tr_cache.w = w;
+            s_preview_tr_cache.h = h;
+        }
+        s_preview_tr_cache.valid = false;
+    }
+    if (s_preview_tr_cache.dc) {
+        SelectClipRgn(s_preview_tr_cache.dc, NULL);
+    }
+    return s_preview_tr_cache.dc;
+}
+
+static void position_hud_edit_control(HWND hwnd_edit, bool is_enabled, int edit_x, int edit_y, int edit_w, int edit_h, int top_bound, int bot_bound);
+
+static HDC hud_acquire_tr_dc(HDC ref_dc, int w, int h) {
+    static HDC     s_tr_dc     = NULL;
+    static HBITMAP s_tr_bm     = NULL;
+    static HBITMAP s_tr_old_bm = NULL;
+    static int     s_tr_cap_w  = 0;
+    static int     s_tr_cap_h  = 0;
+
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+
+    if (!s_tr_dc) {
+        s_tr_dc = CreateCompatibleDC(ref_dc);
+        if (!s_tr_dc) return NULL;
+    }
+    if (!s_tr_bm || w > s_tr_cap_w || h > s_tr_cap_h) {
+        if (s_tr_bm) {
+            SelectObject(s_tr_dc, s_tr_old_bm);
+            DeleteObject(s_tr_bm);
+            s_tr_bm = NULL;
+        }
+        int new_w = (w > s_tr_cap_w) ? w : s_tr_cap_w;
+        int new_h = (h > s_tr_cap_h) ? h : s_tr_cap_h;
+        s_tr_bm = CreateCompatibleBitmap(ref_dc, new_w, new_h);
+        if (s_tr_bm) {
+            s_tr_old_bm = (HBITMAP)SelectObject(s_tr_dc, s_tr_bm);
+            s_tr_cap_w = new_w;
+            s_tr_cap_h = new_h;
+        }
+    }
+    if (s_tr_dc) {
+        SelectClipRgn(s_tr_dc, NULL);
+    }
+    return s_tr_dc;
+}
+
 static bool try_blit_guide_cache(HDC mem_dc, const RECT *rc_tl, BYTE alpha_tl,
                                  int mode_id, int submode, bool collapsed,
                                  int scroll_y, bool is_dark, bool dragging_scroll,
@@ -73,6 +172,7 @@ static bool s_hud_cache_dirty = true;
 void invalidate_hud_cache(void) {
     s_hud_cache_dirty = true;
     s_guide_cache.valid = false;
+    s_preview_tr_cache.valid = false;
 }
 
 
@@ -318,7 +418,7 @@ static const char *g_preview_guide_lines[] = {
     "6. Preview Mode & Level Simulation (Ctrl+L)",
     " - Baseline view with all edit modes toggled OFF.",
     " - Press Ctrl+L or click [Play Level Preview] on Canvas Info HUD.",
-    " - Simulates animated 11-color ball waves rolling toward end skulls at 1.5x speed!",
+    " - Simulates adaptive-color ball waves at exact Zuma.exe rolling speed (adjustable via BallSpeed).",
     "",
     "Shortcuts: Ctrl+M:Canvas  Ctrl+U:Curve  Ctrl+E:Element  Ctrl+Shift+O:Overlay  F1:Guide  F2:Info"
 };
@@ -1054,9 +1154,8 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
     int tr_w = rc_tr.right - rc_tr.left;
     int tr_h = rc_tr.bottom - rc_tr.top;
 
-    HDC dc_tr = CreateCompatibleDC(mem_dc);
-    HBITMAP bm_tr = CreateCompatibleBitmap(mem_dc, tr_w, tr_h);
-    HBITMAP old_bm_tr = (HBITMAP)SelectObject(dc_tr, bm_tr);
+    HDC dc_tr = hud_acquire_tr_dc(mem_dc, tr_w, tr_h);
+    if (!dc_tr) return;
 
     HBRUSH br_bg_tr = CreateSolidBrush(panel_bg);
     RECT rc_tr_local = { 0, 0, tr_w, tr_h };
@@ -1178,8 +1277,8 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
                 int prio_y = rc_tr.top + 76 + sy;
                 int prio_w = 56;
                 int prio_h = 22;
+                position_hud_edit_control(g_edit_prio, true, prio_x, prio_y, prio_w, prio_h, rc_tr.top + 23, rc_tr.bottom);
                 if (prio_y >= rc_tr.top + 23 && prio_y + prio_h <= rc_tr.bottom) {
-                    SetWindowPos(g_edit_prio, HWND_TOP, prio_x, prio_y, prio_w, prio_h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
                     if (!g_in_prio_update && GetFocus() != g_edit_prio) {
                         char buf[16];
                         snprintf(buf, sizeof(buf), "%u", g_var_prio_val);
@@ -1191,8 +1290,6 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
                             g_in_prio_update = false;
                         }
                     }
-                } else {
-                    ShowWindow(g_edit_prio, SW_HIDE);
                 }
             }
 
@@ -1308,13 +1405,11 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
                 int dist_y = rc_tr.top + 98 + sy;
                 int dist_w = 64;
                 int dist_h = 20;
+                position_hud_edit_control(g_edit_clamp_dist, true, dist_x, dist_y, dist_w, dist_h, rc_tr.top + 23, rc_tr.bottom);
                 if (dist_y >= rc_tr.top + 23 && dist_y + dist_h <= rc_tr.bottom) {
-                    SetWindowPos(g_edit_clamp_dist, HWND_TOP, dist_x, dist_y, dist_w, dist_h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
                     if (!g_in_clamp_dist_update && GetFocus() != g_edit_clamp_dist) {
                         sync_clamp_dist_edit_box();
                     }
-                } else {
-                    ShowWindow(g_edit_clamp_dist, SW_HIDE);
                 }
             }
 
@@ -1396,10 +1491,6 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
 
     BYTE alpha_tr = g_hud_mode_collapsed ? 128 : 255;
     blit_hud_surface(mem_dc, rc_tr.left, rc_tr.top, tr_w, tr_h, dc_tr, alpha_tr);
-
-    SelectObject(dc_tr, old_bm_tr);
-    DeleteObject(bm_tr);
-    DeleteDC(dc_tr);
 
     /* -------------------------------------------------------------
      * 2. Top-Left HUD: Dynamic Shortcuts Cheat-Sheet
@@ -1655,9 +1746,8 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
     int tr_w = rc_tr.right - rc_tr.left;
     int tr_h = rc_tr.bottom - rc_tr.top;
 
-    HDC dc_tr = CreateCompatibleDC(mem_dc);
-    HBITMAP bm_tr = CreateCompatibleBitmap(mem_dc, tr_w, tr_h);
-    HBITMAP old_bm_tr = (HBITMAP)SelectObject(dc_tr, bm_tr);
+    HDC dc_tr = hud_acquire_tr_dc(mem_dc, tr_w, tr_h);
+    if (!dc_tr) return;
 
     HBRUSH br_bg_tr = CreateSolidBrush(panel_bg);
     RECT rc_tr_local = { 0, 0, tr_w, tr_h };
@@ -1812,8 +1902,8 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
                 int prio_y = rc_tr.top + 76 + sy;
                 int prio_w = 56;
                 int prio_h = 22;
+                position_hud_edit_control(g_edit_prio, true, prio_x, prio_y, prio_w, prio_h, rc_tr.top + 23, rc_tr.bottom);
                 if (prio_y >= rc_tr.top + 23 && prio_y + prio_h <= rc_tr.bottom) {
-                    SetWindowPos(g_edit_prio, HWND_TOP, prio_x, prio_y, prio_w, prio_h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
                     if (!g_in_prio_update && GetFocus() != g_edit_prio) {
                         char buf[16];
                         snprintf(buf, sizeof(buf), "%d", g_overlay_current_prio);
@@ -1825,8 +1915,6 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
                             g_in_prio_update = false;
                         }
                     }
-                } else {
-                    ShowWindow(g_edit_prio, SW_HIDE);
                 }
             }
 
@@ -1946,9 +2034,6 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
     BYTE alpha_tr = g_hud_overlay_collapsed ? 128 : 255;
     blit_hud_surface(mem_dc, rc_tr.left, rc_tr.top, tr_w, tr_h, dc_tr, alpha_tr);
-    SelectObject(dc_tr, old_bm_tr);
-    DeleteObject(bm_tr);
-    DeleteDC(dc_tr);
 }
 
 /* =========================================================================
@@ -2208,9 +2293,8 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
     int tr_w = rc_tr.right - rc_tr.left;
     int tr_h = rc_tr.bottom - rc_tr.top;
 
-    HDC dc_tr = CreateCompatibleDC(mem_dc);
-    HBITMAP bm_tr = CreateCompatibleBitmap(mem_dc, tr_w, tr_h);
-    HBITMAP old_bm_tr = (HBITMAP)SelectObject(dc_tr, bm_tr);
+    HDC dc_tr = hud_acquire_tr_dc(mem_dc, tr_w, tr_h);
+    if (!dc_tr) return;
 
     HBRUSH br_bg_tr = CreateSolidBrush(panel_bg);
     RECT rc_tr_local = { 0, 0, tr_w, tr_h };
@@ -2342,9 +2426,6 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
     BYTE alpha_tr = g_hud_element_collapsed ? 128 : 255;
     blit_hud_surface(mem_dc, rc_tr.left, rc_tr.top, tr_w, tr_h, dc_tr, alpha_tr);
-    SelectObject(dc_tr, old_bm_tr);
-    DeleteObject(bm_tr);
-    DeleteDC(dc_tr);
 }
 
 /* ========================================================================= */
@@ -2589,9 +2670,8 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
     int tr_w = rc_tr.right - rc_tr.left;
     int tr_h = rc_tr.bottom - rc_tr.top;
 
-    HDC dc_tr = CreateCompatibleDC(mem_dc);
-    HBITMAP bm_tr = CreateCompatibleBitmap(mem_dc, tr_w, tr_h);
-    HBITMAP old_bm_tr = (HBITMAP)SelectObject(dc_tr, bm_tr);
+    HDC dc_tr = hud_acquire_tr_dc(mem_dc, tr_w, tr_h);
+    if (!dc_tr) return;
 
     bool is_dark = (g_current_theme == THEME_DARK);
     COLORREF panel_bg = is_dark ? RGB(22, 26, 36) : RGB(242, 245, 250);
@@ -2701,10 +2781,9 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
             int edit_h_w = 62;
             int edit_h_h = 24;
 
+            position_hud_edit_control(g_edit_cv_w, true, edit_w_x, edit_w_y, edit_w_w, edit_w_h, rc_tr.top + 23, rc_tr.bottom);
+            position_hud_edit_control(g_edit_cv_h, true, edit_h_x, edit_h_y, edit_h_w, edit_h_h, rc_tr.top + 23, rc_tr.bottom);
             if (edit_w_y >= rc_tr.top + 23 && edit_w_y + edit_w_h <= rc_tr.bottom) {
-                SetWindowPos(g_edit_cv_w, HWND_TOP, edit_w_x, edit_w_y, edit_w_w, edit_w_h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
-                SetWindowPos(g_edit_cv_h, HWND_TOP, edit_h_x, edit_h_y, edit_h_w, edit_h_h, SWP_SHOWWINDOW | SWP_NOACTIVATE);
-
                 if (GetFocus() != g_edit_cv_w) {
                     char cur_w[16] = {0};
                     GetWindowTextA(g_edit_cv_w, cur_w, sizeof(cur_w));
@@ -2727,11 +2806,6 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
                         g_in_canvas_edit_sync = false;
                     }
                 }
-                RedrawWindow(g_edit_cv_w, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE);
-                RedrawWindow(g_edit_cv_h, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE);
-            } else {
-                ShowWindow(g_edit_cv_w, SW_HIDE);
-                ShowWindow(g_edit_cv_h, SW_HIDE);
             }
         }
 
@@ -2972,9 +3046,6 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
 
     BYTE alpha_tr = g_hud_canvas_collapsed ? 128 : 255;
     blit_hud_surface(mem_dc, rc_tr.left, rc_tr.top, tr_w, tr_h, dc_tr, alpha_tr);
-    SelectObject(dc_tr, old_bm_tr);
-    DeleteObject(bm_tr);
-    DeleteDC(dc_tr);
 }
 
 /* ========================================================================= */
@@ -3155,22 +3226,38 @@ void render_preview_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
     blit_hud_surface(mem_dc, rc_tl.left, rc_tl.top, tl_w, tl_h, dc_tl, alpha_tl);
 }
 
+#define PREVIEW_HUD_SPEED_OFFSET 28
+#define PREVIEW_SPD_MAX          100.0f
+
 /* Map Attribute HUD (Preview Mode) Geometry & Layout Calculation */
 int get_preview_hud_title_box_y(void) {
     const char *loc = g_canvas_folder[0] ? g_canvas_folder : "Unsaved / In-Memory";
-    int text_w = 250 - 16;
-    int loc_h = 18;
-    HDC hdc_screen = GetDC(NULL);
-    if (hdc_screen) {
-        HFONT old_f = (HFONT)SelectObject(hdc_screen, g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
-        RECT rc = { 0, 0, text_w, 0 };
-        DrawTextA(hdc_screen, loc, -1, &rc, DT_CALCRECT | DT_WORDBREAK);
-        loc_h = rc.bottom - rc.top;
-        if (loc_h < 18) loc_h = 18;
-        SelectObject(hdc_screen, old_f);
-        ReleaseDC(NULL, hdc_screen);
+    HFONT fnt = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    static char  s_cached_loc[MAX_PATH] = {0};
+    static HFONT s_cached_font = NULL;
+    static int   s_cached_loc_h = 18;
+    static bool  s_has_cache = false;
+
+    if (!s_has_cache || s_cached_font != fnt || strcmp(s_cached_loc, loc) != 0) {
+        int text_w = 250 - 16;
+        int loc_h = 18;
+        HDC hdc_screen = GetDC(NULL);
+        if (hdc_screen) {
+            HFONT old_f = (HFONT)SelectObject(hdc_screen, fnt);
+            RECT rc = { 0, 0, text_w, 0 };
+            DrawTextA(hdc_screen, loc, -1, &rc, DT_CALCRECT | DT_WORDBREAK);
+            loc_h = rc.bottom - rc.top;
+            if (loc_h < 18) loc_h = 18;
+            SelectObject(hdc_screen, old_f);
+            ReleaseDC(NULL, hdc_screen);
+        }
+        strncpy(s_cached_loc, loc, sizeof(s_cached_loc) - 1);
+        s_cached_loc[sizeof(s_cached_loc) - 1] = '\0';
+        s_cached_font = fnt;
+        s_cached_loc_h = loc_h;
+        s_has_cache = true;
     }
-    return 156 + loc_h;
+    return 156 + PREVIEW_HUD_SPEED_OFFSET + s_cached_loc_h;
 }
 
 void get_map_attr_hud_layout(
@@ -3328,7 +3415,44 @@ static void position_hud_edit_control(HWND hwnd_edit, bool is_enabled, int edit_
     }
 }
 
+void sync_preview_ball_speed_edit_box(void) {
+    s_preview_tr_cache.valid = false;
+    if (!g_edit_preview_ball_speed) return;
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%.2f", g_preview_ball_speed);
+    g_in_preview_ball_speed_update = true;
+    SetWindowTextA(g_edit_preview_ball_speed, buf);
+    g_in_preview_ball_speed_update = false;
+}
+
+void step_preview_ball_speed_decade(int dir) {
+    if (dir == 0) return;
+    long long c = llround((double)g_preview_ball_speed * 100.0);
+    if (c < 0) c = 0;
+    if (c > 10000) c = 10000;
+
+    long long next_c = c;
+    if (dir > 0) {
+        long long step = 1;
+        while (step * 10 <= c && step < 1000) step *= 10;
+        next_c = (c / step + 1) * step;
+        if (next_c > 10000) next_c = 10000;
+    } else {
+        if (c <= 0) {
+            next_c = 0;
+        } else {
+            long long step = 1;
+            while (step * 10 < c && step < 1000) step *= 10;
+            next_c = ((c - 1) / step) * step;
+        }
+    }
+
+    g_preview_ball_speed = (float)((double)next_c / 100.0);
+    sync_preview_ball_speed_edit_box();
+}
+
 void hide_all_map_attr_edits(void) {
+    if (g_edit_preview_ball_speed) ShowWindow(g_edit_preview_ball_speed, SW_HIDE);
     if (g_edit_preview_title) ShowWindow(g_edit_preview_title, SW_HIDE);
     if (g_edit_map_skullrot) ShowWindow(g_edit_map_skullrot, SW_HIDE);
     if (g_edit_dev_curvecolor) ShowWindow(g_edit_dev_curvecolor, SW_HIDE);
@@ -3339,6 +3463,9 @@ void hide_all_map_attr_edits(void) {
 }
 
 void sync_all_map_attr_edits_from_state(void) {
+    if (g_edit_preview_ball_speed && GetFocus() != g_edit_preview_ball_speed) {
+        sync_preview_ball_speed_edit_box();
+    }
     if (g_edit_preview_title && GetFocus() != g_edit_preview_title) {
         SetWindowTextA(g_edit_preview_title, g_canvas_title);
     }
@@ -3433,12 +3560,85 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
     get_top_right_preview_hud_rect(client_w, work_h, &rc_tr);
     int tr_w = rc_tr.right - rc_tr.left;
     int tr_h = rc_tr.bottom - rc_tr.top;
-
-    HDC dc_tr = CreateCompatibleDC(mem_dc);
-    HBITMAP bm_tr = CreateCompatibleBitmap(mem_dc, tr_w, tr_h);
-    HBITMAP old_bm_tr = (HBITMAP)SelectObject(dc_tr, bm_tr);
-
     bool is_dark = (g_current_theme == THEME_DARK);
+    BYTE alpha_tr = g_hud_preview_info_collapsed ? 128 : 255;
+
+    int box_y = 0, skull_y = 0, space_y = 0, sep3_y = 0, sum_y = 0, sep4_y = 0, dev_y = 0, dev_items[8] = {0};
+    char prog_id[64] = {0};
+    {
+        int eff_paths = (g_path_count > 0) ? g_path_count : 1;
+        get_level_progression_id(eff_paths, g_level_difficulty, prog_id, sizeof(prog_id));
+    }
+
+    uint64_t state_hash = 14695981039346656037ULL;
+    bool thumb_drag = (g_is_dragging_prev_info_thumb || g_is_dragging_prev_info_bg);
+    fnv1a_mix_bytes(&state_hash, &rc_tr, sizeof(rc_tr));
+    fnv1a_mix_bytes(&state_hash, &is_dark, sizeof(is_dark));
+    fnv1a_mix_bytes(&state_hash, &g_hud_preview_info_collapsed, sizeof(g_hud_preview_info_collapsed));
+    fnv1a_mix_bytes(&state_hash, &g_hud_preview_info_scroll_y, sizeof(g_hud_preview_info_scroll_y));
+    fnv1a_mix_bytes(&state_hash, &g_level_preview_active, sizeof(g_level_preview_active));
+    fnv1a_mix_bytes(&state_hash, &g_preview_ball_speed, sizeof(g_preview_ball_speed));
+    fnv1a_mix_bytes(&state_hash, &g_map_has_skullrot, sizeof(g_map_has_skullrot));
+    fnv1a_mix_bytes(&state_hash, &g_map_skullrot, sizeof(g_map_skullrot));
+    fnv1a_mix_bytes(&state_hash, &g_map_is_space, sizeof(g_map_is_space));
+    fnv1a_mix_bytes(&state_hash, &g_has_frog, sizeof(g_has_frog));
+    fnv1a_mix_bytes(&state_hash, &g_frog_gx, sizeof(g_frog_gx));
+    fnv1a_mix_bytes(&state_hash, &g_frog_gy, sizeof(g_frog_gy));
+    fnv1a_mix_bytes(&state_hash, &g_treasure_point_count, sizeof(g_treasure_point_count));
+    fnv1a_mix_bytes(&state_hash, &g_path_count, sizeof(g_path_count));
+    fnv1a_mix_bytes(&state_hash, &g_cutout_count, sizeof(g_cutout_count));
+    fnv1a_mix_bytes(&state_hash, &g_sprite_count, sizeof(g_sprite_count));
+    fnv1a_mix_bytes(&state_hash, &g_canvas_w, sizeof(g_canvas_w));
+    fnv1a_mix_bytes(&state_hash, &g_canvas_h, sizeof(g_canvas_h));
+    fnv1a_mix_bytes(&state_hash, &g_level_difficulty, sizeof(g_level_difficulty));
+    fnv1a_mix_bytes(&state_hash, &g_dev_has_drawcurve, sizeof(g_dev_has_drawcurve));
+    fnv1a_mix_bytes(&state_hash, &g_dev_has_drawtunnels, sizeof(g_dev_has_drawtunnels));
+    fnv1a_mix_bytes(&state_hash, &g_dev_has_curvecolor, sizeof(g_dev_has_curvecolor));
+    fnv1a_mix_bytes(&state_hash, &g_dev_has_bgcolor, sizeof(g_dev_has_bgcolor));
+    fnv1a_mix_bytes(&state_hash, &g_dev_has_destroyall, sizeof(g_dev_has_destroyall));
+    fnv1a_mix_bytes(&state_hash, &g_dev_has_huerot, sizeof(g_dev_has_huerot));
+    fnv1a_mix_bytes(&state_hash, &g_dev_has_treasurefreq, sizeof(g_dev_has_treasurefreq));
+    fnv1a_mix_bytes(&state_hash, &g_dev_has_partime, sizeof(g_dev_has_partime));
+    fnv1a_mix_bytes(&state_hash, &g_dev_huerot, sizeof(g_dev_huerot));
+    fnv1a_mix_bytes(&state_hash, &g_dev_treasurefreq, sizeof(g_dev_treasurefreq));
+    fnv1a_mix_bytes(&state_hash, &g_dev_partime, sizeof(g_dev_partime));
+    fnv1a_mix_bytes(&state_hash, &thumb_drag, sizeof(thumb_drag));
+    fnv1a_mix_str(&state_hash, g_canvas_name);
+    fnv1a_mix_str(&state_hash, g_canvas_folder);
+    fnv1a_mix_str(&state_hash, g_canvas_title);
+    fnv1a_mix_str(&state_hash, g_canvas_img.filename);
+    fnv1a_mix_str(&state_hash, prog_id);
+    fnv1a_mix_str(&state_hash, g_dev_curvecolor);
+    fnv1a_mix_str(&state_hash, g_dev_bgcolor);
+
+    bool need_edit_resync = false;
+    if (!g_hud_preview_info_collapsed) {
+        get_map_attr_hud_layout(&box_y, &skull_y, &space_y, &sep3_y, &sum_y, &sep4_y, &dev_y, dev_items, NULL);
+        int sy_chk = -g_hud_preview_info_scroll_y;
+        int top_b = rc_tr.top + 23;
+        int bot_b = rc_tr.bottom;
+        if (g_edit_preview_ball_speed) {
+            int ey = rc_tr.top + 61 + sy_chk;
+            bool should_vis = (ey >= top_b) && (ey + 20 <= bot_b);
+            if ((IsWindowVisible(g_edit_preview_ball_speed) != FALSE) != should_vis) need_edit_resync = true;
+        }
+        if (g_edit_preview_title) {
+            int ey = rc_tr.top + box_y + 1 + sy_chk;
+            bool should_vis = (ey >= top_b) && (ey + 22 <= bot_b);
+            if ((IsWindowVisible(g_edit_preview_title) != FALSE) != should_vis) need_edit_resync = true;
+        }
+    }
+
+    if (g_perf_hud_cache && s_preview_tr_cache.valid && s_preview_tr_cache.dc &&
+        s_preview_tr_cache.w == tr_w && s_preview_tr_cache.h == tr_h &&
+        s_preview_tr_cache.state_hash == state_hash && !need_edit_resync) {
+        blit_hud_surface(mem_dc, rc_tr.left, rc_tr.top, tr_w, tr_h, s_preview_tr_cache.dc, alpha_tr);
+        return;
+    }
+
+    HDC dc_tr = hud_acquire_preview_tr_dc(mem_dc, tr_w, tr_h);
+    if (!dc_tr) return;
+
     COLORREF panel_bg = is_dark ? RGB(24, 28, 36) : RGB(246, 248, 252);
     COLORREF panel_border = is_dark ? RGB(50, 58, 72) : RGB(210, 218, 230);
 
@@ -3530,28 +3730,51 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         const char *play_txt = g_level_preview_active ? "[ || ] Stop Level Preview" : "[ > ] Play Level Preview";
         DrawTextA(dc_tr, play_txt, -1, &rc_btn_play, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
+        HBRUSH br_input = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
+        HBRUSH br_border = CreateSolidBrush(is_dark ? RGB(65, 75, 90) : RGB(180, 188, 200));
+
+        /* Row 2: BallSpeed Numeric Edit & Label (Zuma 100Hz Waypoint Speed, decade scroll) */
+        SelectObject(dc_tr, g_font_primary_bold);
+        SetTextColor(dc_tr, th->text_primary);
+        RECT rc_lbl_spd = { 8, 60 + sy, 84, 82 + sy };
+        DrawTextA(dc_tr, "BallSpeed:", -1, &rc_lbl_spd, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+        SelectObject(dc_tr, g_font_mono_regular);
+        SetTextColor(dc_tr, th->text_secondary);
+        RECT rc_unit_spd = { 84, 60 + sy, tr_w - 74, 82 + sy };
+        DrawTextA(dc_tr, "(Zuma 100Hz)", -1, &rc_unit_spd, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+
+        RECT rc_spd_box = { tr_w - 70, 60 + sy, tr_w - 8, 82 + sy };
+        FillRect(dc_tr, &rc_spd_box, br_input);
+        FrameRect(dc_tr, &rc_spd_box, br_border);
+
+        position_hud_edit_control(g_edit_preview_ball_speed, true,
+            rc_tr.left + tr_w - 69, rc_tr.top + 61 + sy, 60, 20,
+            rc_tr.top + 23, rc_tr.bottom);
+
         /* Separator 1 */
+        int spd_off = PREVIEW_HUD_SPEED_OFFSET;
         HPEN sep_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
         HPEN old_sep = (HPEN)SelectObject(dc_tr, sep_pen);
-        MoveToEx(dc_tr, 8, 62 + sy, NULL);
-        LineTo(dc_tr, tr_w - 8, 62 + sy);
+        MoveToEx(dc_tr, 8, 62 + spd_off + sy, NULL);
+        LineTo(dc_tr, tr_w - 8, 62 + spd_off + sy);
 
         /* Section: Canvas Name (ID) */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
-        RECT rc_lbl_name = { 8, 68 + sy, tr_w - 8, 84 + sy };
+        RECT rc_lbl_name = { 8, 68 + spd_off + sy, tr_w - 8, 84 + spd_off + sy };
         DrawTextA(dc_tr, "Canvas Name (ID):", -1, &rc_lbl_name, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         SelectObject(dc_tr, g_font_mono_bold);
         SetTextColor(dc_tr, th->text_primary);
-        RECT rc_val_name = { 8, 86 + sy, tr_w - 8, 104 + sy };
+        RECT rc_val_name = { 8, 86 + spd_off + sy, tr_w - 8, 104 + spd_off + sy };
         const char *name_str = g_canvas_name[0] ? g_canvas_name : "Unnamed";
         DrawTextA(dc_tr, name_str, -1, &rc_val_name, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         /* Section: Canvas Location (Path) */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
-        RECT rc_lbl_loc = { 8, 108 + sy, tr_w - 8, 124 + sy };
+        RECT rc_lbl_loc = { 8, 108 + spd_off + sy, tr_w - 8, 124 + spd_off + sy };
         DrawTextA(dc_tr, "Canvas Location (Path):", -1, &rc_lbl_loc, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         const char *loc_str = g_canvas_folder[0] ? g_canvas_folder : "Unsaved / In-Memory";
@@ -3563,14 +3786,16 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         int loc_h = rc_calc.bottom - rc_calc.top;
         if (loc_h < 18) loc_h = 18;
 
-        RECT rc_val_loc = { 8, 126 + sy, tr_w - 8, 126 + loc_h + sy };
+        RECT rc_val_loc = { 8, 126 + spd_off + sy, tr_w - 8, 126 + spd_off + loc_h + sy };
         DrawTextA(dc_tr, loc_str, -1, &rc_val_loc, DT_WORDBREAK | DT_LEFT);
 
-        int sep2_y = 126 + loc_h + 6;
+        int sep2_y = 126 + spd_off + loc_h + 6;
         MoveToEx(dc_tr, 8, sep2_y + sy, NULL);
         LineTo(dc_tr, tr_w - 8, sep2_y + sy);
 
-        int box_y, skull_y, space_y, sep3_y, sum_y, sep4_y, dev_y, dev_items[8];
+        if (!g_hud_preview_info_collapsed) {
+            /* reuse already computed layout vars */
+        }
         get_map_attr_hud_layout(&box_y, &skull_y, &space_y, &sep3_y, &sum_y, &sep4_y, &dev_y, dev_items, NULL);
 
         /* Row 2: Level Title Section (dispname) - Full Width Realtime Edit */
@@ -3580,9 +3805,7 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         DrawTextA(dc_tr, "Level Title (dispname):", -1, &rc_lbl_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         RECT rc_title_box = { 8, box_y + sy, tr_w - 8, box_y + 24 + sy };
-        HBRUSH br_input = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
         FillRect(dc_tr, &rc_title_box, br_input);
-        HBRUSH br_border = CreateSolidBrush(is_dark ? RGB(65, 75, 90) : RGB(180, 188, 200));
         FrameRect(dc_tr, &rc_title_box, br_border);
 
         /* Position Title Edit Control */
@@ -3903,15 +4126,19 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         }
     }
 
-    BYTE alpha_tr = g_hud_preview_info_collapsed ? 128 : 255;
+    s_preview_tr_cache.state_hash = state_hash;
+    s_preview_tr_cache.valid = true;
     blit_hud_surface(mem_dc, rc_tr.left, rc_tr.top, tr_w, tr_h, dc_tr, alpha_tr);
-    SelectObject(dc_tr, old_bm_tr);
-    DeleteObject(bm_tr);
-    DeleteDC(dc_tr);
 }
 
 void get_map_attr_item_info(MapAttrHoverItem item, const char **out_title, const char **out_tag, const char **out_desc, const char **out_status) {
     switch (item) {
+        case MAP_ATTR_HOVER_BALL_SPEED:
+            if (out_title) *out_title = "BallSpeed (Level Preview)";
+            if (out_tag)   *out_tag   = "speed (waypoints / 10ms tick)";
+            if (out_desc)  *out_desc  = "Adjusts live Level Preview speed using Zuma.exe's 100 Hz waypoint clock (e.g. 0.50 = Stage 1, 1.00 = 100 wp/s). Scroll MouseWheel over the box with decade scaling (0.01 / 0.1 / 1 / 10 steps) or type directly. Physical ball rolling matches ZuCompleluxe.";
+            if (out_status)*out_status= "BallSpeed: Scroll MouseWheel for decade steps (0.01..0.1: 0.01 | 0.1..1: 0.1 | 1..10: 1 | 10..100: 10) or type.";
+            break;
         case MAP_ATTR_HOVER_TITLE:
             if (out_title) *out_title = "Level Title (dispname)";
             if (out_tag)   *out_tag   = "[Visual Display / UI]";
@@ -4050,6 +4277,12 @@ MapAttrHoverItem hit_test_map_attr_hover(int rel_x, int rel_y, int tr_w, int *ou
 
     int box_y, skull_y, space_y, sep3_y, sum_y, sep4_y, dev_y, dev_items[8];
     get_map_attr_hud_layout(&box_y, &skull_y, &space_y, &sep3_y, &sum_y, &sep4_y, &dev_y, dev_items, NULL);
+
+    /* BallSpeed (Level Preview): from 58 to 84 */
+    if (content_y >= 58 && content_y <= 84) {
+        if (out_anchor_y) *out_anchor_y = 71 + sy;
+        return MAP_ATTR_HOVER_BALL_SPEED;
+    }
 
     /* Level Title: from (box_y - 20) to (box_y + 24) */
     if (content_y >= box_y - 20 && content_y <= box_y + 24) {

@@ -1,11 +1,11 @@
-# ZuPather (v0.5.2)
+# ZuPather (v0.5.3)
 
-> **Version:** 0.5.2 (Cross-Platform Windows & macOS Native Release, Cocoa/CoreGraphics Subsystem)  
+> **Version:** 0.5.3 (Cross-Platform Windows & macOS Native Release, Cocoa/CoreGraphics Subsystem)  
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 & *ZuCompleluxe* Multi-Curve Framework  
 > **Project Scope:** High-Precision Vector Path Editor, Asset Composer & Direct-to-Engine Exporter  
 > **Core Language:** Pure C (C99 / Win32 GDI & macOS Cocoa/CoreGraphics)  
 > **Changelog:** [CHANGELOG.md](CHANGELOG.md)  
-> **License:** [LICENSE.md](LICENSE.md) (MIT License)
+> **License:** [LICENSE.md](LICENSE.md) (GNU GPLv3)
 
 **ZuPather** is an open-source, high-precision visual vector path creation suite, level asset composer, and binary curve compiler engineered specifically for *Zuma Deluxe* (v1.0.0.1) and the extended *ZuCompleluxe* multi-curve engine. It bridges professional vector graphic design suites (such as **Affinity**, **Canva**, and **Adobe Illustrator**) with the proprietary binary curve format (`.dat`, `CURV`) required by the 2003 PopCap engine.
 
@@ -28,7 +28,7 @@ In the *Zuma Deluxe* engine, rolling balls must traverse paths at a strictly uni
 ### 2. Standalone Single-Binary Architecture (Zero External Dependencies)
 - **Native Win32 & macOS Subsystems**: ZuPather compiles directly into a standalone ~3.2 MB binary with zero third-party GUI framework overhead (no Electron, no Qt, no .NET runtime).
 - **Embedded Asset Pipeline**: All required UI fonts (Atkinson Hyperlegible, JetBrains Mono), graphical controls, and application icons are compiled directly into the executable via native resource scripts (`res/zupather.rc` / macOS asset bundle).
-- **High-Performance Double Buffering**: Smooth, flicker-free rendering on Windows 7, 8, 10, and 11 and macOS with instantaneous pan, zoom, and coordinate transform calculations.
+- **System-RAM 32-bit DIB Rendering & Threaded WebP Playback**: Persistent 32-bit DIB backbuffer compositing, 16:16 fixed-point direct software blitting/rotation, multithreaded `MODE_bgrA` animated WebP streaming, and lazy active-theme overlay masking deliver zero-stall interaction on Windows 7, 8, 10, and 11 and macOS.
 
 ### 3. Non-Destructive Canvas Project Model (`.zupath`)
 - **Lossless Project State**: Working designs are stored as structured JSON projects (`.zupath`), preserving original Bézier control anchors, tangent handles, Frog shooter anchors, Treasure Point coin waypoints, Cutout overlays, Sprites, and background Alpha masks.
@@ -174,7 +174,7 @@ ZuPather/
 ├── build_macos.command           # Automated macOS double-clickable console builder
 ├── CMakeLists.txt                # Unified cross-platform CMake build configuration
 ├── CHANGELOG.md                  # Comprehensive version release notes
-├── LICENSE.md                    # MIT License notices & disclaimers
+├── LICENSE.md                    # GNU GPLv3 license & third-party notices
 └── README.md                     # Project documentation
 ```
 
@@ -271,4 +271,4 @@ ZuPather links and utilizes the following verified open-source libraries and typ
 - **Trademarks & Copyrights**: *Zuma* and *Zuma Deluxe* are registered trademarks and copyrights of **PopCap Games, Inc.** (a subsidiary of **Electronic Arts Inc.**). Retail distributions analyzed represent releases through **GameHouse, Inc.** and **Steam**.
 - **Non-Commercial Tooling & Research**: This repository is an independent reverse engineering and level tooling project conducted strictly for educational, preservation, and interoperability purposes under statutory exemptions (e.g., Title 17 U.S.C. § 1201(f)). It is not affiliated with or endorsed by PopCap Games, Electronic Arts, or GameHouse.
 - **No Proprietary Assets Distributed**: This repository does not distribute proprietary game archives (`.pak`), vanilla background artwork, game music/soundtracks, or retail executables. Users must own an authentic retail copy of *Zuma Deluxe* to test and run exported levels in the game.
-- **Source Code License**: All original code, tools, resources, and documentation in this repository are licensed under the [MIT License](LICENSE.md).
+- **Source Code License**: All original code, tools, resources, and documentation in this repository are licensed under the [GNU General Public License v3 (GPLv3)](LICENSE.md) -- derivative works and distributions incorporating ZuPather code must also release complete source code under GPLv3.

@@ -1296,6 +1296,7 @@ int     GetDIBits(HDC hdc, HBITMAP hbm, UINT start, UINT cLines, LPVOID lpvBits,
 int     FillRect(HDC hdc, const RECT *lprc, HBRUSH hbr);
 int     FrameRect(HDC hDC, const RECT *lprc, HBRUSH hbr);
 int     ExcludeClipRect(HDC hdc, int left, int top, int right, int bottom);
+static inline BOOL GdiFlush(void) { return TRUE; }
 
 int     DrawTextA(HDC hdc, LPCSTR lpchText, int cchText, LPRECT lprc, UINT format);
 int     DrawTextW(HDC hdc, LPCWSTR lpchText, int cchText, LPRECT lprc, UINT format);

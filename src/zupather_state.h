@@ -231,6 +231,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_EDIT_DEV_HUEROT        439
 #define ID_EDIT_DEV_TREASUREFREQ  440
 #define ID_EDIT_DEV_PARTIME       441
+#define ID_EDIT_PREVIEW_BALL_SPEED 442
 #define ID_BLEND_MODE_BASE        2100
 
 /* New Canvas Modal Control IDs */
@@ -327,7 +328,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 
 #define RIGHT_PANEL_WIDTH         254
 #define TOOLBAR_NEEDED_WIDTH      620
-#define ZUPATHER_VERSION_STR      "v0.5.2"
+#define ZUPATHER_VERSION_STR      "v0.5.3"
 #define ZUPATHER_GITHUB_REPO_URL  "https://github.com/rizkybayuu/ZuPather"
 #define ZUPATHER_GITHUB_API_URL   "https://api.github.com/repos/rizkybayuu/ZuPather/releases/latest"
 #define ZUPATHER_GITLAB_REPO_URL  "https://gitlab.com/rizkybayuu/ZuPather"
@@ -431,6 +432,12 @@ typedef struct {
     HDC     hdc_mask_light;
     HBITMAP hbm_mask_dark;          /* 12.5% white mask */
     HDC     hdc_mask_dark;
+    void   *mask_light_bits;        /* Direct DIB pixel pointer for in-place mask updates */
+    void   *mask_dark_bits;
+    int     mask_w;
+    int     mask_h;
+    bool    mask_dirty_light;
+    bool    mask_dirty_dark;
     bool selected;
 } LevelBackgroundAlpha;
 
@@ -447,6 +454,12 @@ typedef struct {
     HDC     hdc_mask_light;
     HBITMAP hbm_mask_dark;          /* Transformed mask: White transparent, Black 25% white */
     HDC     hdc_mask_dark;
+    void   *mask_light_bits;        /* Direct DIB pixel pointer for in-place mask updates */
+    void   *mask_dark_bits;
+    int     mask_w;
+    int     mask_h;
+    bool    mask_dirty_light;
+    bool    mask_dirty_dark;
     int     blend_mode;             /* Zuma Deluxe / ZuCompleluxe Blend Mode (0..32, default 0 Normal) */
     bool selected;
 } LevelCutout;
@@ -630,11 +643,15 @@ extern bool          g_hud_preview_info_collapsed;
 extern bool          g_level_preview_active;
 extern bool          g_level_preview_stored_state;
 extern float         g_preview_anim_distance;
+extern float         g_preview_ball_speed;
+extern DWORD         g_preview_elapsed_ms;
+extern bool          g_in_preview_ball_speed_update;
 void sync_level_preview_state(void);
 void toggle_level_preview(HWND hwnd);
 
 typedef enum {
     MAP_ATTR_HOVER_NONE = 0,
+    MAP_ATTR_HOVER_BALL_SPEED,
     MAP_ATTR_HOVER_TITLE,
     MAP_ATTR_HOVER_SKULLROT,
     MAP_ATTR_HOVER_SPACE,
@@ -908,6 +925,7 @@ extern int   g_dev_treasurefreq;
 extern bool  g_dev_has_partime;
 extern int   g_dev_partime;
 
+extern HWND  g_edit_preview_ball_speed;
 extern HWND  g_edit_map_skullrot;
 extern HWND  g_edit_dev_curvecolor;
 extern HWND  g_edit_dev_bgcolor;
@@ -968,12 +986,14 @@ void generate_cutout_masks_internal(
     HBITMAP *out_hbm_dark, HDC *out_hdc_dark
 );
 void cutout_generate_masks(LevelCutout *co);
+HDC  cutout_ensure_active_mask(LevelCutout *co, bool is_dark);
 void generate_bgalpha_masks_internal(
     HBITMAP src_hbm, int w, int h,
     HBITMAP *out_hbm_light, HDC *out_hdc_light,
     HBITMAP *out_hbm_dark, HDC *out_hdc_dark
 );
 void bgalpha_generate_masks(LevelBackgroundAlpha *ba);
+HDC  bgalpha_ensure_active_mask(LevelBackgroundAlpha *ba, bool is_dark);
 void load_default_cutout_sprite(void);
 void load_default_sprite_sprite(void);
 void load_default_bgalpha_sprite(void);

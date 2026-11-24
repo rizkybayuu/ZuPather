@@ -176,6 +176,9 @@ bool          g_hud_preview_info_collapsed  = false;
 bool          g_level_preview_active        = false;
 bool          g_level_preview_stored_state  = false;
 float         g_preview_anim_distance       = 0.0f;
+float         g_preview_ball_speed          = 1.0f;
+DWORD         g_preview_elapsed_ms          = 0;
+bool          g_in_preview_ball_speed_update = false;
 MapAttrHoverItem g_hud_map_attr_hover       = MAP_ATTR_HOVER_NONE;
 int           g_hud_map_attr_hover_y        = 0;
 
@@ -495,6 +498,7 @@ int   g_dev_treasurefreq        = 1000;
 bool  g_dev_has_partime         = false;
 int   g_dev_partime             = 300;
 
+HWND  g_edit_preview_ball_speed = NULL;
 HWND  g_edit_map_skullrot       = NULL;
 HWND  g_edit_dev_curvecolor     = NULL;
 HWND  g_edit_dev_bgcolor        = NULL;
@@ -1633,6 +1637,12 @@ void free_cutout(LevelCutout *co) {
     if (co->hbm_mask_light) { DeleteObject(co->hbm_mask_light); co->hbm_mask_light = NULL; }
     if (co->hdc_mask_dark)  { DeleteDC(co->hdc_mask_dark);  co->hdc_mask_dark = NULL; }
     if (co->hbm_mask_dark)  { DeleteObject(co->hbm_mask_dark);  co->hbm_mask_dark = NULL; }
+    co->mask_light_bits = NULL;
+    co->mask_dark_bits = NULL;
+    co->mask_w = 0;
+    co->mask_h = 0;
+    co->mask_dirty_light = false;
+    co->mask_dirty_dark = false;
 }
 
 void free_sprite(LevelSprite *sp) {
@@ -1649,6 +1659,12 @@ void free_bgalpha(LevelBackgroundAlpha *ba) {
     if (ba->hbm_mask_light) { DeleteObject(ba->hbm_mask_light); ba->hbm_mask_light = NULL; }
     if (ba->hdc_mask_dark)  { DeleteDC(ba->hdc_mask_dark);  ba->hdc_mask_dark = NULL; }
     if (ba->hbm_mask_dark)  { DeleteObject(ba->hbm_mask_dark);  ba->hbm_mask_dark = NULL; }
+    ba->mask_light_bits = NULL;
+    ba->mask_dark_bits = NULL;
+    ba->mask_w = 0;
+    ba->mask_h = 0;
+    ba->mask_dirty_light = false;
+    ba->mask_dirty_dark = false;
     if (ba->has_img) {
         image_free(&ba->img);
         ba->has_img = false;
@@ -1977,12 +1993,138 @@ void generate_cutout_masks_internal(
     ReleaseDC(NULL, hdc_screen);
 }
 
+HDC cutout_ensure_active_mask(LevelCutout *co, bool is_dark) {
+    if (!co) return NULL;
+    if (!co->has_img || !co->img.bits) {
+        return is_dark ? g_default_cutout_hdc_dark : g_default_cutout_hdc_light;
+    }
+
+    int w = co->img.width;
+    int h = co->img.height;
+    if (w <= 0 || h <= 0) {
+        return is_dark ? g_default_cutout_hdc_dark : g_default_cutout_hdc_light;
+    }
+
+    HDC     *p_hdc   = is_dark ? &co->hdc_mask_dark   : &co->hdc_mask_light;
+    HBITMAP *p_hbm   = is_dark ? &co->hbm_mask_dark   : &co->hbm_mask_light;
+    void   **p_bits  = is_dark ? &co->mask_dark_bits  : &co->mask_light_bits;
+    bool    *p_dirty = is_dark ? &co->mask_dirty_dark : &co->mask_dirty_light;
+
+    if (*p_hdc && !(*p_dirty) && (co->mask_w == 0 || (co->mask_w == w && co->mask_h == h))) {
+        return *p_hdc;
+    }
+
+    bool size_changed = (co->mask_w != 0 && (co->mask_w != w || co->mask_h != h));
+    if (size_changed) {
+        if (co->hdc_mask_light) { DeleteDC(co->hdc_mask_light); co->hdc_mask_light = NULL; }
+        if (co->hbm_mask_light) { DeleteObject(co->hbm_mask_light); co->hbm_mask_light = NULL; }
+        if (co->hdc_mask_dark)  { DeleteDC(co->hdc_mask_dark);  co->hdc_mask_dark = NULL; }
+        if (co->hbm_mask_dark)  { DeleteObject(co->hbm_mask_dark);  co->hbm_mask_dark = NULL; }
+        co->mask_light_bits = NULL;
+        co->mask_dark_bits = NULL;
+        co->mask_dirty_light = true;
+        co->mask_dirty_dark = true;
+    }
+
+    if (!(*p_hdc) || !(*p_bits)) {
+        if (*p_hdc) { DeleteDC(*p_hdc); *p_hdc = NULL; }
+        if (*p_hbm) { DeleteObject(*p_hbm); *p_hbm = NULL; }
+        *p_bits = NULL;
+
+        HDC hdc_screen = GetDC(NULL);
+        BITMAPINFO bmi;
+        memset(&bmi, 0, sizeof(bmi));
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        *p_hbm = CreateDIBSection(hdc_screen, &bmi, DIB_RGB_COLORS, p_bits, NULL, 0);
+        if (*p_hbm && *p_bits) {
+            *p_hdc = CreateCompatibleDC(hdc_screen);
+            SelectObject(*p_hdc, *p_hbm);
+        }
+        ReleaseDC(NULL, hdc_screen);
+        if (!(*p_hdc) || !(*p_bits)) {
+            return is_dark ? g_default_cutout_hdc_dark : g_default_cutout_hdc_light;
+        }
+    }
+
+    co->mask_w = w;
+    co->mask_h = h;
+
+    static uint8_t s_cutout_k64[256];
+    static bool s_k64_init = false;
+    if (!s_k64_init) {
+        for (int lum = 0; lum < 256; ++lum) {
+            if (lum <= 15) s_cutout_k64[lum] = 0;
+            else if (lum >= 240) s_cutout_k64[lum] = 64;
+            else s_cutout_k64[lum] = (uint8_t)(((lum - 15) * 64 + 112) / 225);
+        }
+        s_k64_init = true;
+    }
+
+    const uint32_t *src = (const uint32_t *)co->img.bits;
+    uint32_t *dst = (uint32_t *)(*p_bits);
+    size_t num_pixels = (size_t)w * (size_t)h;
+
+    if (is_dark) {
+        for (size_t i = 0; i < num_pixels; ++i) {
+            uint32_t px = src[i];
+            uint32_t a = px >> 24;
+            if (a == 0) {
+                dst[i] = 0;
+                continue;
+            }
+            uint32_t b = px & 0xFFu;
+            uint32_t g = (px >> 8) & 0xFFu;
+            uint32_t r = (px >> 16) & 0xFFu;
+            uint32_t lum = (r * 77u + g * 150u + b * 29u) >> 8;
+            uint32_t out_a = ((uint32_t)s_cutout_k64[lum] * a + 128u) >> 8;
+            dst[i] = out_a ? ((out_a << 24) | (out_a << 16) | (out_a << 8) | out_a) : 0u;
+        }
+    } else {
+        for (size_t i = 0; i < num_pixels; ++i) {
+            uint32_t px = src[i];
+            uint32_t a = px >> 24;
+            if (a == 0) {
+                dst[i] = 0;
+                continue;
+            }
+            uint32_t b = px & 0xFFu;
+            uint32_t g = (px >> 8) & 0xFFu;
+            uint32_t r = (px >> 16) & 0xFFu;
+            uint32_t lum = (r * 77u + g * 150u + b * 29u) >> 8;
+            uint32_t out_a = ((uint32_t)s_cutout_k64[lum] * a + 128u) >> 8;
+            dst[i] = (out_a << 24);
+        }
+    }
+
+    *p_dirty = false;
+    return *p_hdc;
+}
+
 void cutout_generate_masks(LevelCutout *co) {
     if (!co) return;
+    if (co->has_img && co->img.bits && co->img.width > 0 && co->img.height > 0) {
+        co->mask_dirty_light = true;
+        co->mask_dirty_dark = true;
+        cutout_ensure_active_mask(co, g_current_theme == THEME_DARK);
+        return;
+    }
+
     if (co->hdc_mask_light) { DeleteDC(co->hdc_mask_light); co->hdc_mask_light = NULL; }
     if (co->hbm_mask_light) { DeleteObject(co->hbm_mask_light); co->hbm_mask_light = NULL; }
     if (co->hdc_mask_dark)  { DeleteDC(co->hdc_mask_dark);  co->hdc_mask_dark = NULL; }
     if (co->hbm_mask_dark)  { DeleteObject(co->hbm_mask_dark);  co->hbm_mask_dark = NULL; }
+    co->mask_light_bits = NULL;
+    co->mask_dark_bits = NULL;
+    co->mask_w = 0;
+    co->mask_h = 0;
+    co->mask_dirty_light = false;
+    co->mask_dirty_dark = false;
 
     HBITMAP src_hbm = co->has_img ? co->img.hbm : (g_has_default_cutout_img ? g_default_cutout_img.hbm : NULL);
     int w = co->has_img ? co->img.width : (g_has_default_cutout_img ? g_default_cutout_img.width : 0);
@@ -2079,12 +2221,114 @@ void generate_bgalpha_masks_internal(
     ReleaseDC(NULL, hdc_screen);
 }
 
+HDC bgalpha_ensure_active_mask(LevelBackgroundAlpha *ba, bool is_dark) {
+    if (!ba) return NULL;
+    if (!ba->has_img || !ba->img.bits) {
+        return is_dark ? g_default_bgalpha_hdc_dark : g_default_bgalpha_hdc_light;
+    }
+
+    int w = ba->img.width;
+    int h = ba->img.height;
+    if (w <= 0 || h <= 0) {
+        return is_dark ? g_default_bgalpha_hdc_dark : g_default_bgalpha_hdc_light;
+    }
+
+    HDC     *p_hdc   = is_dark ? &ba->hdc_mask_dark   : &ba->hdc_mask_light;
+    HBITMAP *p_hbm   = is_dark ? &ba->hbm_mask_dark   : &ba->hbm_mask_light;
+    void   **p_bits  = is_dark ? &ba->mask_dark_bits  : &ba->mask_light_bits;
+    bool    *p_dirty = is_dark ? &ba->mask_dirty_dark : &ba->mask_dirty_light;
+
+    if (*p_hdc && !(*p_dirty) && (ba->mask_w == 0 || (ba->mask_w == w && ba->mask_h == h))) {
+        return *p_hdc;
+    }
+
+    bool size_changed = (ba->mask_w != 0 && (ba->mask_w != w || ba->mask_h != h));
+    if (size_changed) {
+        if (ba->hdc_mask_light) { DeleteDC(ba->hdc_mask_light); ba->hdc_mask_light = NULL; }
+        if (ba->hbm_mask_light) { DeleteObject(ba->hbm_mask_light); ba->hbm_mask_light = NULL; }
+        if (ba->hdc_mask_dark)  { DeleteDC(ba->hdc_mask_dark);  ba->hdc_mask_dark = NULL; }
+        if (ba->hbm_mask_dark)  { DeleteObject(ba->hbm_mask_dark);  ba->hbm_mask_dark = NULL; }
+        ba->mask_light_bits = NULL;
+        ba->mask_dark_bits = NULL;
+        ba->mask_dirty_light = true;
+        ba->mask_dirty_dark = true;
+    }
+
+    if (!(*p_hdc) || !(*p_bits)) {
+        if (*p_hdc) { DeleteDC(*p_hdc); *p_hdc = NULL; }
+        if (*p_hbm) { DeleteObject(*p_hbm); *p_hbm = NULL; }
+        *p_bits = NULL;
+
+        HDC hdc_screen = GetDC(NULL);
+        BITMAPINFO bmi;
+        memset(&bmi, 0, sizeof(bmi));
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+
+        *p_hbm = CreateDIBSection(hdc_screen, &bmi, DIB_RGB_COLORS, p_bits, NULL, 0);
+        if (*p_hbm && *p_bits) {
+            *p_hdc = CreateCompatibleDC(hdc_screen);
+            SelectObject(*p_hdc, *p_hbm);
+        }
+        ReleaseDC(NULL, hdc_screen);
+        if (!(*p_hdc) || !(*p_bits)) {
+            return is_dark ? g_default_bgalpha_hdc_dark : g_default_bgalpha_hdc_light;
+        }
+    }
+
+    ba->mask_w = w;
+    ba->mask_h = h;
+
+    const uint32_t *src = (const uint32_t *)ba->img.bits;
+    uint32_t *dst = (uint32_t *)(*p_bits);
+    size_t num_pixels = (size_t)w * (size_t)h;
+
+    for (size_t i = 0; i < num_pixels; ++i) {
+        uint32_t px = src[i];
+        uint32_t a = px >> 24;
+        if (a == 0) {
+            dst[i] = 0;
+            continue;
+        }
+        uint32_t factor255 = a;
+        if (a == 255u) {
+            uint32_t b = px & 0xFFu;
+            uint32_t g = (px >> 8) & 0xFFu;
+            uint32_t r = (px >> 16) & 0xFFu;
+            uint32_t lum = (r * 77u + g * 150u + b * 29u) >> 8;
+            if (lum < 250u) factor255 = lum;
+        }
+        uint32_t out_a = (factor255 * 64u + 128u) >> 8;
+        dst[i] = (out_a == 0u) ? 0u : ((out_a << 24) | (out_a << 16));
+    }
+
+    *p_dirty = false;
+    return *p_hdc;
+}
+
 void bgalpha_generate_masks(LevelBackgroundAlpha *ba) {
     if (!ba) return;
+    if (ba->has_img && ba->img.bits && ba->img.width > 0 && ba->img.height > 0) {
+        ba->mask_dirty_light = true;
+        ba->mask_dirty_dark = true;
+        bgalpha_ensure_active_mask(ba, g_current_theme == THEME_DARK);
+        return;
+    }
+
     if (ba->hdc_mask_light) { DeleteDC(ba->hdc_mask_light); ba->hdc_mask_light = NULL; }
     if (ba->hbm_mask_light) { DeleteObject(ba->hbm_mask_light); ba->hbm_mask_light = NULL; }
     if (ba->hdc_mask_dark)  { DeleteDC(ba->hdc_mask_dark);  ba->hdc_mask_dark = NULL; }
     if (ba->hbm_mask_dark)  { DeleteObject(ba->hbm_mask_dark);  ba->hbm_mask_dark = NULL; }
+    ba->mask_light_bits = NULL;
+    ba->mask_dark_bits = NULL;
+    ba->mask_w = 0;
+    ba->mask_h = 0;
+    ba->mask_dirty_light = false;
+    ba->mask_dirty_dark = false;
 
     HBITMAP src_hbm = ba->has_img ? ba->img.hbm : (g_has_default_bgalpha_img ? g_default_bgalpha_img.hbm : NULL);
     int w = ba->has_img ? ba->img.width : (g_has_default_bgalpha_img ? g_default_bgalpha_img.width : 0);
@@ -2536,6 +2780,7 @@ void toggle_level_preview(HWND hwnd) {
     sync_level_preview_state();
     if (g_level_preview_active) {
         g_preview_anim_distance = 0.0f;
+        g_preview_elapsed_ms = 0;
     }
     InvalidateRect(hwnd, NULL, FALSE);
     update_status_bar();
@@ -3121,14 +3366,35 @@ void screen_to_canvas(int client_w, int work_h, int sx, int sy, float *out_cx, f
     *out_cy = ((float)sy - (float)rc.top) / g_zoom;
 }
 
+static void sb_set_pane_if_changed(int pane, char *cache, size_t cap, const char *text) {
+    if (!text) text = "";
+    if (strcmp(cache, text) != 0) {
+        snprintf(cache, cap, "%s", text);
+        SendMessageA(g_hwnd_status, SB_SETTEXTA, (WPARAM)pane | SBT_OWNERDRAW | SBT_NOBORDERS, (LPARAM)cache);
+    }
+}
+
 void update_status_bar(void) {
     if (!g_hwnd_status) return;
 
+    static HWND s_prev_sb_hwnd = NULL;
+    static char s_prev_sb0[256] = {0};
+    static char s_prev_sb1[64]  = {0};
+    static char s_prev_sb2[64]  = {0};
+    static char s_prev_sb3[64]  = {0};
+    if (s_prev_sb_hwnd != g_hwnd_status) {
+        s_prev_sb_hwnd = g_hwnd_status;
+        s_prev_sb0[0] = '\0';
+        s_prev_sb1[0] = '\0';
+        s_prev_sb2[0] = '\0';
+        s_prev_sb3[0] = '\0';
+    }
+
     if (!g_has_canvas) {
-        SendMessageA(g_hwnd_status, SB_SETTEXTA, 0 | SBT_OWNERDRAW | SBT_NOBORDERS, (LPARAM)"No active canvas | Ctrl+N: New Canvas | Ctrl+O: Open Canvas | Ctrl+Shift+M: Map Manager");
-        SendMessageA(g_hwnd_status, SB_SETTEXTA, 1 | SBT_OWNERDRAW | SBT_NOBORDERS, (LPARAM)"---");
-        SendMessageA(g_hwnd_status, SB_SETTEXTA, 2 | SBT_OWNERDRAW | SBT_NOBORDERS, (LPARAM)"X: ---");
-        SendMessageA(g_hwnd_status, SB_SETTEXTA, 3 | SBT_OWNERDRAW | SBT_NOBORDERS, (LPARAM)"Y: ---");
+        sb_set_pane_if_changed(0, s_prev_sb0, sizeof(s_prev_sb0), "No active canvas | Ctrl+N: New Canvas | Ctrl+O: Open Canvas | Ctrl+Shift+M: Map Manager");
+        sb_set_pane_if_changed(1, s_prev_sb1, sizeof(s_prev_sb1), "---");
+        sb_set_pane_if_changed(2, s_prev_sb2, sizeof(s_prev_sb2), "X: ---");
+        sb_set_pane_if_changed(3, s_prev_sb3, sizeof(s_prev_sb3), "Y: ---");
         return;
     }
 
@@ -3295,10 +3561,10 @@ void update_status_bar(void) {
     snprintf(buf_x, sizeof(buf_x), "X: %.1f px", g_canvas_mouse_x);
     snprintf(buf_y, sizeof(buf_y), "Y: %.1f px", g_canvas_mouse_y);
 
-    SendMessageA(g_hwnd_status, SB_SETTEXTA, 0 | SBT_OWNERDRAW | SBT_NOBORDERS, (LPARAM)buf_info);
-    SendMessageA(g_hwnd_status, SB_SETTEXTA, 1 | SBT_OWNERDRAW | SBT_NOBORDERS, (LPARAM)buf_zoom);
-    SendMessageA(g_hwnd_status, SB_SETTEXTA, 2 | SBT_OWNERDRAW | SBT_NOBORDERS, (LPARAM)buf_x);
-    SendMessageA(g_hwnd_status, SB_SETTEXTA, 3 | SBT_OWNERDRAW | SBT_NOBORDERS, (LPARAM)buf_y);
+    sb_set_pane_if_changed(0, s_prev_sb0, sizeof(s_prev_sb0), buf_info);
+    sb_set_pane_if_changed(1, s_prev_sb1, sizeof(s_prev_sb1), buf_zoom);
+    sb_set_pane_if_changed(2, s_prev_sb2, sizeof(s_prev_sb2), buf_x);
+    sb_set_pane_if_changed(3, s_prev_sb3, sizeof(s_prev_sb3), buf_y);
 }
 
 void zoom_to_fit(HWND hwnd) {

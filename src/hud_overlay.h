@@ -81,6 +81,8 @@ typedef enum {
 MapAttrHitTarget hit_test_map_attr_hud(int rel_x, int rel_y, int tr_w);
 void hide_all_map_attr_edits(void);
 void sync_all_map_attr_edits_from_state(void);
+void sync_preview_ball_speed_edit_box(void);
+void step_preview_ball_speed_decade(int dir);
 MapAttrHoverItem hit_test_map_attr_hover(int rel_x, int rel_y, int tr_w, int *out_anchor_y);
 void get_map_attr_hud_layout(int *out_box_y, int *out_skull_y, int *out_space_y, int *out_sep3_y, int *out_sum_y, int *out_sep4_y, int *out_dev_y, int out_dev_items_y[8], int *out_total_h);
 void get_map_attr_item_info(MapAttrHoverItem item, const char **out_title, const char **out_tag, const char **out_desc, const char **out_status);

@@ -130,6 +130,7 @@ typedef struct {
     int resampled_count;
 
     bool is_dirty;
+    bool resampled_dirty;
 } PathCache;
 
 /* Complete Bezier path definition */
@@ -214,6 +215,7 @@ void path_cache_init(PathCache *cache);
 void path_cache_free(PathCache *cache);
 void path_cache_invalidate(BezierPath *path);
 bool path_cache_update(BezierPath *path);
+bool path_cache_ensure_resampled(BezierPath *path);
 
 /* Handle alignment & conversion helpers */
 void bezier_node_update_handles(BezierNode *node, bool out_was_dragged);

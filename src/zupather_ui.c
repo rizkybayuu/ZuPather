@@ -690,6 +690,22 @@ static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                 InvalidateRect(main_wnd, NULL, FALSE);
                 return 0;
             }
+            if (hwnd == g_edit_preview_ball_speed) {
+                char buf[32] = {0};
+                GetWindowTextA(g_edit_preview_ball_speed, buf, sizeof(buf));
+                char *endp = NULL;
+                double v = strtod(buf, &endp);
+                if (endp != buf && isfinite(v)) {
+                    if (v < 0.0) v = 0.0;
+                    if (v > 100.0) v = 100.0;
+                    g_preview_ball_speed = (float)v;
+                }
+                sync_preview_ball_speed_edit_box();
+                SetFocus(main_wnd);
+                InvalidateRect(main_wnd, NULL, FALSE);
+                update_status_bar();
+                return 0;
+            }
             if (hwnd == g_edit_map_skullrot || hwnd == g_edit_dev_curvecolor ||
                 hwnd == g_edit_dev_bgcolor || hwnd == g_edit_dev_huerot ||
                 hwnd == g_edit_dev_treasurefreq || hwnd == g_edit_dev_partime) {
@@ -723,7 +739,7 @@ static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                 SetFocus(main_wnd);
                 return 0;
             }
-            if (hwnd == g_edit_map_skullrot || hwnd == g_edit_dev_curvecolor ||
+            if (hwnd == g_edit_preview_ball_speed || hwnd == g_edit_map_skullrot || hwnd == g_edit_dev_curvecolor ||
                 hwnd == g_edit_dev_bgcolor || hwnd == g_edit_dev_huerot ||
                 hwnd == g_edit_dev_treasurefreq || hwnd == g_edit_dev_partime) {
                 sync_all_map_attr_edits_from_state();
@@ -741,7 +757,7 @@ static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
             SetFocus(main_wnd);
             return 0;
         } else if (wParam == VK_TAB) {
-            if (hwnd == g_edit_preview_title || hwnd == g_edit_map_skullrot ||
+            if (hwnd == g_edit_preview_ball_speed || hwnd == g_edit_preview_title || hwnd == g_edit_map_skullrot ||
                 hwnd == g_edit_dev_curvecolor || hwnd == g_edit_dev_bgcolor ||
                 hwnd == g_edit_dev_huerot || hwnd == g_edit_dev_treasurefreq ||
                 hwnd == g_edit_dev_partime) {
@@ -773,6 +789,13 @@ static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
             }
             return 0;
         }
+    } else if (msg == WM_MOUSEWHEEL && hwnd == g_edit_preview_ball_speed) {
+        int zDelta = GET_WHEEL_DELTA_WPARAM(wParam);
+        step_preview_ball_speed_decade(zDelta > 0 ? 1 : -1);
+        HWND root = GetAncestor(hwnd, GA_ROOT);
+        InvalidateRect(root, NULL, FALSE);
+        update_status_bar();
+        return 0;
     } else if (msg == WM_MOUSEWHEEL && hwnd == g_edit_clamp_dist) {
         int zDelta = GET_WHEEL_DELTA_WPARAM(wParam);
         float delta_c = (zDelta > 0) ? 0.05f : -0.05f;
@@ -826,7 +849,10 @@ static LRESULT CALLBACK EditSubclassProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
         int sy = -g_hud_preview_info_scroll_y;
         int anchor_y = 0;
 
-        if (hwnd == g_edit_preview_title) {
+        if (hwnd == g_edit_preview_ball_speed) {
+            h_item = MAP_ATTR_HOVER_BALL_SPEED;
+            anchor_y = 71 + sy;
+        } else if (hwnd == g_edit_preview_title) {
             h_item = MAP_ATTR_HOVER_TITLE;
             anchor_y = box_y + 12 + sy;
         } else if (hwnd == g_edit_map_skullrot) {
@@ -1219,6 +1245,14 @@ static void create_toolbar_buttons(HWND hwnd) {
         SetWindowLongPtrA(g_edit_clamp_dist, GWLP_WNDPROC, (LONG_PTR)EditSubclassProc);
     }
 
+    g_edit_preview_ball_speed = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "1.00",
+                                                WS_CHILD | WS_CLIPSIBLINGS | ES_AUTOHSCROLL | ES_CENTER | WS_TABSTOP,
+                                                0, 0, 60, 20, hwnd, (HMENU)ID_EDIT_PREVIEW_BALL_SPEED, hinst, NULL);
+    if (g_edit_preview_ball_speed) {
+        SendMessage(g_edit_preview_ball_speed, WM_SETFONT, (WPARAM)g_font_mono_bold, TRUE);
+        SetWindowLongPtrA(g_edit_preview_ball_speed, GWLP_WNDPROC, (LONG_PTR)EditSubclassProc);
+    }
+
     g_edit_preview_title = CreateWindowExA(WS_EX_CLIENTEDGE, "EDIT", "",
                                            WS_CHILD | WS_CLIPSIBLINGS | ES_AUTOHSCROLL | WS_TABSTOP,
                                            0, 0, 100, 24, hwnd, (HMENU)ID_EDIT_PREVIEW_TITLE, hinst, NULL);
@@ -1301,6 +1335,7 @@ static void apply_theme_internal(HWND hwnd, AppTheme new_theme) {
     if (g_edit_cv_h)       { RedrawWindow(g_edit_cv_h, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE); }
     if (g_edit_prio)       { RedrawWindow(g_edit_prio, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE); }
     if (g_edit_clamp_dist) { RedrawWindow(g_edit_clamp_dist, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE); }
+    if (g_edit_preview_ball_speed) { RedrawWindow(g_edit_preview_ball_speed, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE); }
     if (g_edit_preview_title) { RedrawWindow(g_edit_preview_title, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE); }
     if (g_edit_map_skullrot)  { RedrawWindow(g_edit_map_skullrot, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE); }
     if (g_edit_dev_curvecolor){ RedrawWindow(g_edit_dev_curvecolor, NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW | RDW_ERASE); }
@@ -1899,6 +1934,119 @@ void create_main_menu(HWND hwnd) {
     SetMenu(hwnd, hmenu);
 }
 
+#if defined(_WIN32) && !defined(__APPLE__)
+static bool is_realtime_anim_active(void) {
+    if (!g_has_canvas) return false;
+    if (InterlockedCompareExchange(&g_bg_canvas_io_busy, 0, 0) > 0) return false;
+    if (g_level_preview_active) return true;
+    if (g_has_bg_image && g_canvas_img.is_animated) return true;
+    for (int i = 0; i < g_cutout_count; ++i) {
+        if (g_cutouts[i].has_img && g_cutouts[i].img.is_animated) return true;
+    }
+    for (int i = 0; i < g_sprite_count; ++i) {
+        if (g_sprites[i].has_img && g_sprites[i].img.is_animated) return true;
+    }
+    for (int i = 0; i < g_bg_alpha_count; ++i) {
+        if (g_bg_alphas[i].has_img && g_bg_alphas[i].img.is_animated) return true;
+    }
+    return false;
+}
+#endif
+
+static bool step_realtime_animations(HWND hwnd, bool from_timer) {
+    if (InterlockedCompareExchange(&g_bg_canvas_io_busy, 0, 0) > 0) return false;
+
+#if defined(_WIN32) && !defined(__APPLE__)
+    static LARGE_INTEGER s_qpc_freq = {0};
+    static LARGE_INTEGER s_last_preview_qpc = {0};
+    static LARGE_INTEGER s_last_step_qpc = {0};
+    static double        s_elapsed_frac_ms = 0.0;
+    if (s_qpc_freq.QuadPart == 0) QueryPerformanceFrequency(&s_qpc_freq);
+    LARGE_INTEGER now_qpc;
+    QueryPerformanceCounter(&now_qpc);
+    if (from_timer && s_last_step_qpc.QuadPart != 0) {
+        double since_ms = (double)(now_qpc.QuadPart - s_last_step_qpc.QuadPart) * 1000.0 / (double)s_qpc_freq.QuadPart;
+        if (since_ms < 10.0) return false;
+    }
+    s_last_step_qpc = now_qpc;
+#else
+    (void)from_timer;
+    static DWORD s_last_preview_tick = 0;
+#endif
+
+    bool redraw = false;
+    if (g_level_preview_active) {
+#if defined(_WIN32) && !defined(__APPLE__)
+        if (s_last_preview_qpc.QuadPart == 0) s_last_preview_qpc = now_qpc;
+        double dt_ms = (double)(now_qpc.QuadPart - s_last_preview_qpc.QuadPart) * 1000.0 / (double)s_qpc_freq.QuadPart;
+        s_last_preview_qpc = now_qpc;
+        if (dt_ms < 0.0) dt_ms = 0.0;
+        if (dt_ms > 100.0) dt_ms = 100.0;
+        /* PopCap SexyAppFramework runs logic at 100 Hz (10 ms/tick); CurveDesc::mSpeed
+         * is waypoints/tick => g_preview_ball_speed * 0.1 waypoints/ms. */
+        g_preview_anim_distance += (float)(dt_ms * (double)g_preview_ball_speed * 0.1);
+        s_elapsed_frac_ms += dt_ms;
+        DWORD add_ms = (DWORD)floor(s_elapsed_frac_ms);
+        if (add_ms > 0) {
+            g_preview_elapsed_ms += add_ms;
+            s_elapsed_frac_ms -= (double)add_ms;
+        }
+#else
+        DWORD now_ms = timeGetTime();
+        if (s_last_preview_tick == 0) s_last_preview_tick = now_ms;
+        DWORD dt = now_ms - s_last_preview_tick;
+        if (dt > 100) dt = 100;
+        s_last_preview_tick = now_ms;
+        g_preview_anim_distance += (float)dt * (g_preview_ball_speed * 0.1f);
+        g_preview_elapsed_ms += dt;
+#endif
+        redraw = true;
+    } else {
+#if defined(_WIN32) && !defined(__APPLE__)
+        s_last_preview_qpc.QuadPart = 0;
+        s_elapsed_frac_ms = 0.0;
+#else
+        s_last_preview_tick = 0;
+#endif
+    }
+
+    if (g_has_bg_image && g_canvas_img.is_animated) {
+        if (image_advance_animation(&g_canvas_img)) redraw = true;
+    }
+    for (int i = 0; i < g_cutout_count; ++i) {
+        if (g_cutouts[i].has_img && g_cutouts[i].img.is_animated) {
+            if (image_advance_animation(&g_cutouts[i].img)) {
+                g_cutouts[i].mask_dirty_light = true;
+                g_cutouts[i].mask_dirty_dark = true;
+                redraw = true;
+            }
+        }
+    }
+    for (int i = 0; i < g_sprite_count; ++i) {
+        if (g_sprites[i].has_img && g_sprites[i].img.is_animated) {
+            if (image_advance_animation(&g_sprites[i].img)) redraw = true;
+        }
+    }
+    for (int i = 0; i < g_bg_alpha_count; ++i) {
+        if (g_bg_alphas[i].has_img && g_bg_alphas[i].img.is_animated) {
+            if (image_advance_animation(&g_bg_alphas[i].img)) {
+                g_bg_alphas[i].mask_dirty_light = true;
+                g_bg_alphas[i].mask_dirty_dark = true;
+                redraw = true;
+            }
+        }
+    }
+
+    if (redraw) {
+        RECT rc_c;
+        GetClientRect(hwnd, &rc_c);
+        int work_h = get_workspace_height(hwnd);
+        RECT rc_ws = { 0, TOOLBAR_HEIGHT, rc_c.right, TOOLBAR_HEIGHT + work_h };
+        InvalidateRect(hwnd, &rc_ws, FALSE);
+    }
+    return redraw;
+}
+
 /* Main Application Window Procedure */
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
@@ -1929,7 +2077,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             update_status_bar();
             apply_theme_preference(hwnd, g_theme_preference);
             s_hMenuCbtHook = SetWindowsHookExA(WH_CBT, MenuCbtHookProc, NULL, GetCurrentThreadId());
-            SetTimer(hwnd, IDT_MEDIA_ANIMATION, 15, NULL);
+            SetTimer(hwnd, IDT_MEDIA_ANIMATION, 16, NULL);
             if (g_auto_update_mode != AUTO_UPDATE_OFF) {
                 trigger_update_check(hwnd, false);
             }
@@ -1952,49 +2100,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
         case WM_TIMER: {
             if (wParam == IDT_MEDIA_ANIMATION) {
-                if (InterlockedCompareExchange(&g_bg_canvas_io_busy, 0, 0) > 0) {
-                    break;
-                }
-                bool redraw = false;
-                static DWORD s_last_preview_tick = 0;
-                if (g_level_preview_active) {
-                    DWORD now = timeGetTime();
-                    if (s_last_preview_tick == 0) s_last_preview_tick = now;
-                    DWORD dt = now - s_last_preview_tick;
-                    if (dt > 100) dt = 100;
-                    s_last_preview_tick = now;
-                    g_preview_anim_distance += (float)dt * 0.12f;
-                    redraw = true;
-                } else {
-                    s_last_preview_tick = 0;
-                }
-                if (g_has_bg_image && g_canvas_img.is_animated) {
-                    if (image_advance_animation(&g_canvas_img)) redraw = true;
-                }
-                for (int i = 0; i < g_cutout_count; ++i) {
-                    if (g_cutouts[i].has_img && g_cutouts[i].img.is_animated) {
-                        if (image_advance_animation(&g_cutouts[i].img)) {
-                            cutout_generate_masks(&g_cutouts[i]);
-                            redraw = true;
-                        }
-                    }
-                }
-                for (int i = 0; i < g_sprite_count; ++i) {
-                    if (g_sprites[i].has_img && g_sprites[i].img.is_animated) {
-                        if (image_advance_animation(&g_sprites[i].img)) redraw = true;
-                    }
-                }
-                for (int i = 0; i < g_bg_alpha_count; ++i) {
-                    if (g_bg_alphas[i].has_img && g_bg_alphas[i].img.is_animated) {
-                        if (image_advance_animation(&g_bg_alphas[i].img)) {
-                            bgalpha_generate_masks(&g_bg_alphas[i]);
-                            redraw = true;
-                        }
-                    }
-                }
-                if (redraw) {
-                    InvalidateRect(hwnd, NULL, FALSE);
-                }
+                step_realtime_animations(hwnd, true);
             }
             return 0;
         }
@@ -2147,7 +2253,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             HWND hwnd_edit = (HWND)lParam;
             if (hwnd_edit == g_edit_w || hwnd_edit == g_edit_h || hwnd_edit == g_edit_prio ||
                 hwnd_edit == g_edit_clamp_dist ||
-                hwnd_edit == g_edit_cv_w || hwnd_edit == g_edit_cv_h || hwnd_edit == g_edit_preview_title ||
+                hwnd_edit == g_edit_cv_w || hwnd_edit == g_edit_cv_h || hwnd_edit == g_edit_preview_ball_speed || hwnd_edit == g_edit_preview_title ||
                 hwnd_edit == g_edit_map_skullrot || hwnd_edit == g_edit_dev_curvecolor ||
                 hwnd_edit == g_edit_dev_bgcolor || hwnd_edit == g_edit_dev_huerot ||
                 hwnd_edit == g_edit_dev_treasurefreq || hwnd_edit == g_edit_dev_partime) {
@@ -2860,6 +2966,28 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     break;
                 }
 
+                case ID_EDIT_PREVIEW_BALL_SPEED: {
+                    if (HIWORD(wParam) == EN_CHANGE && !g_in_preview_ball_speed_update && g_has_canvas) {
+                        char buf[32] = {0};
+                        if (g_edit_preview_ball_speed) GetWindowTextA(g_edit_preview_ball_speed, buf, sizeof(buf));
+                        char *endp = NULL;
+                        double v = strtod(buf, &endp);
+                        if (endp != buf && isfinite(v)) {
+                            if (v < 0.0) v = 0.0;
+                            if (v > 100.0) v = 100.0;
+                            g_preview_ball_speed = (float)v;
+                            invalidate_hud_cache();
+                            InvalidateRect(hwnd, NULL, FALSE);
+                            update_status_bar();
+                        }
+                    } else if (HIWORD(wParam) == EN_KILLFOCUS) {
+                        sync_preview_ball_speed_edit_box();
+                        InvalidateRect(hwnd, NULL, FALSE);
+                        update_status_bar();
+                    }
+                    break;
+                }
+
                 case ID_EDIT_PREVIEW_TITLE: {
                     if (HIWORD(wParam) == EN_CHANGE && g_has_canvas) {
                         static bool s_in_title_sync = false;
@@ -3274,6 +3402,18 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 get_top_right_preview_hud_rect(c_w, work_h, &rc_pv);
                 if (pt.x >= rc_pv.left && pt.x <= rc_pv.right &&
                     pt.y >= rc_pv.top && pt.y <= rc_pv.bottom) {
+                    int rel_x = pt.x - rc_pv.left;
+                    int rel_y = pt.y - rc_pv.top;
+                    int tr_w = rc_pv.right - rc_pv.left;
+                    int content_y = rel_y + g_hud_preview_info_scroll_y;
+                    if (!g_hud_preview_info_collapsed && g_has_canvas &&
+                        rel_x >= 6 && rel_x <= tr_w - 6 &&
+                        content_y >= 58 && content_y <= 84) {
+                        step_preview_ball_speed_decade(zDelta > 0 ? 1 : -1);
+                        InvalidateRect(hwnd, NULL, FALSE);
+                        update_status_bar();
+                        return 0;
+                    }
                     int max_s = get_preview_hud_max_scroll(work_h);
                     if (max_s > 0) {
                         g_hud_preview_info_scroll_y -= (zDelta > 0 ? 30 : -30);
@@ -4727,7 +4867,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         POINT pt_screen = { mx, my };
                         ClientToScreen(hwnd, &pt_screen);
                         HWND hwnd_pt = WindowFromPoint(pt_screen);
-                        bool over_edit = (hwnd_pt == g_edit_preview_title ||
+                        bool over_edit = (hwnd_pt == g_edit_preview_ball_speed ||
+                                          hwnd_pt == g_edit_preview_title ||
                                           hwnd_pt == g_edit_map_skullrot ||
                                           hwnd_pt == g_edit_dev_curvecolor ||
                                           hwnd_pt == g_edit_dev_bgcolor ||
@@ -5018,6 +5159,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         co->hdc_mask_light = g_pending_cutout_hdc_light;
                         co->hbm_mask_dark  = g_pending_cutout_mask_dark;
                         co->hdc_mask_dark  = g_pending_cutout_hdc_dark;
+                        co->mask_light_bits = NULL;
+                        co->mask_dark_bits  = NULL;
+                        co->mask_w = 0;
+                        co->mask_h = 0;
+                        co->mask_dirty_light = false;
+                        co->mask_dirty_dark  = false;
 
                         memset(&g_pending_cutout_img, 0, sizeof(CanvasImage));
                         g_has_pending_cutout_img = false;
@@ -6123,6 +6270,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         g_cutouts[idx].hdc_mask_light = NULL;
                         g_cutouts[idx].hbm_mask_dark  = NULL;
                         g_cutouts[idx].hdc_mask_dark  = NULL;
+                        g_cutouts[idx].mask_light_bits = NULL;
+                        g_cutouts[idx].mask_dark_bits  = NULL;
+                        g_cutouts[idx].mask_w = 0;
+                        g_cutouts[idx].mask_h = 0;
+                        g_cutouts[idx].mask_dirty_light = false;
+                        g_cutouts[idx].mask_dirty_dark  = false;
                     }
                     free_cutout(&g_cutouts[idx]);
                     for (int i = idx; i < g_cutout_count - 1; i++) {
@@ -8725,6 +8878,28 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
+static inline void dispatch_app_msg(HWND hwnd, HACCEL hAccel, MSG *pmsg) {
+    if (pmsg->message == WM_KEYDOWN && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
+        char cls[32] = {0};
+        HWND f = GetFocus();
+        if (f) GetClassNameA(f, cls, sizeof(cls));
+        bool is_edit = (_stricmp(cls, "Edit") == 0);
+        if (!is_edit) {
+            if ((pmsg->wParam == 'Z' || pmsg->wParam == 'z') && !(GetKeyState(VK_SHIFT) & 0x8000)) {
+                SendMessageA(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_EDIT_UNDO, 0), 0);
+                return;
+            } else if (pmsg->wParam == 'Y' || pmsg->wParam == 'y') {
+                SendMessageA(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_EDIT_REDO, 0), 0);
+                return;
+            }
+        }
+    }
+    if (!hAccel || !TranslateAcceleratorA(hwnd, hAccel, pmsg)) {
+        TranslateMessage(pmsg);
+        DispatchMessage(pmsg);
+    }
+}
+
 int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow) {
     (void)hPrevInstance;
     (void)lpCmdLine;
@@ -8835,27 +9010,59 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
     HACCEL hAccel = create_app_accelerators();
 
     MSG msg;
-    while (GetMessage(&msg, NULL, 0, 0)) {
-        if (msg.message == WM_KEYDOWN && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) {
-            char cls[32] = {0};
-            HWND f = GetFocus();
-            if (f) GetClassNameA(f, cls, sizeof(cls));
-            bool is_edit = (_stricmp(cls, "Edit") == 0);
-            if (!is_edit) {
-                if ((msg.wParam == 'Z' || msg.wParam == 'z') && !(GetKeyState(VK_SHIFT) & 0x8000)) {
-                    SendMessageA(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_EDIT_UNDO, 0), 0);
-                    continue;
-                } else if (msg.wParam == 'Y' || msg.wParam == 'y') {
-                    SendMessageA(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_EDIT_REDO, 0), 0);
-                    continue;
+#if defined(_WIN32) && !defined(__APPLE__)
+    LARGE_INTEGER qpc_freq = {0}, next_frame_qpc = {0};
+    QueryPerformanceFrequency(&qpc_freq);
+    LONGLONG frame_ticks = (LONGLONG)((double)qpc_freq.QuadPart / 60.0);
+    if (frame_ticks < 1) frame_ticks = 1;
+
+    for (;;) {
+        if (is_realtime_anim_active() && !IsIconic(hwnd)) {
+            bool quit = false;
+            while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) {
+                    quit = true;
+                    break;
+                }
+                dispatch_app_msg(hwnd, hAccel, &msg);
+            }
+            if (quit) break;
+
+            LARGE_INTEGER now_qpc;
+            QueryPerformanceCounter(&now_qpc);
+            if (next_frame_qpc.QuadPart == 0) {
+                next_frame_qpc = now_qpc;
+            }
+            if (now_qpc.QuadPart >= next_frame_qpc.QuadPart) {
+                if (step_realtime_animations(hwnd, false)) {
+                    UpdateWindow(hwnd);
+                }
+                next_frame_qpc.QuadPart += frame_ticks;
+                if (now_qpc.QuadPart - next_frame_qpc.QuadPart > (qpc_freq.QuadPart / 10LL)) {
+                    next_frame_qpc.QuadPart = now_qpc.QuadPart + frame_ticks;
+                }
+            } else {
+                double rem_ms = (double)(next_frame_qpc.QuadPart - now_qpc.QuadPart) * 1000.0 / (double)qpc_freq.QuadPart;
+                DWORD wait_ms = (rem_ms >= 1.5) ? (DWORD)(rem_ms - 0.5) : 0;
+                if (wait_ms > 15) wait_ms = 15;
+                if (wait_ms > 0) {
+                    MsgWaitForMultipleObjectsEx(0, NULL, wait_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                } else {
+                    Sleep(1);
                 }
             }
-        }
-        if (!hAccel || !TranslateAcceleratorA(hwnd, hAccel, &msg)) {
-            TranslateMessage(&msg);
-            DispatchMessage(&msg);
+        } else {
+            next_frame_qpc.QuadPart = 0;
+            BOOL gm = GetMessage(&msg, NULL, 0, 0);
+            if (gm <= 0) break;
+            dispatch_app_msg(hwnd, hAccel, &msg);
         }
     }
+#else
+    while (GetMessage(&msg, NULL, 0, 0)) {
+        dispatch_app_msg(hwnd, hAccel, &msg);
+    }
+#endif
 
     if (hAccel) {
         DestroyAcceleratorTable(hAccel);

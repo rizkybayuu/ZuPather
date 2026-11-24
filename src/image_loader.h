@@ -43,6 +43,7 @@ typedef struct {
     MediaType media_type;
     bool      is_animated;
     bool      is_video;
+    bool      is_opaque;
     int       frame_count;
     int       cur_frame_idx;
     DWORD     last_frame_tick;

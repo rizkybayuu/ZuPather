@@ -26,6 +26,7 @@ void path_cache_init(PathCache *cache) {
     cache->resampled_pts = NULL;
     cache->resampled_count = 0;
     cache->is_dirty = true;
+    cache->resampled_dirty = true;
 }
 
 /* Free PathCache memory */
@@ -51,12 +52,14 @@ void path_cache_free(PathCache *cache) {
     cache->baked_span_capacity = 0;
     cache->resampled_count = 0;
     cache->is_dirty = true;
+    cache->resampled_dirty = true;
 }
 
 /* Invalidate cache on geometry changes */
 void path_cache_invalidate(BezierPath *path) {
     if (!path) return;
     path->cache.is_dirty = true;
+    path->cache.resampled_dirty = true;
 }
 
 /* Initialize empty Bezier path */
@@ -1434,15 +1437,47 @@ bool path_cache_update(BezierPath *path) {
     polyline_free(&poly);
     c->is_dirty = false;
 
-    /* Pre-bake resampled waypoints for 60 FPS runtime simulation & export */
+    /* Mark resampled waypoints dirty; rebuilt lazily when Level Preview or export requests them */
     if (c->resampled_pts) {
         free(c->resampled_pts);
         c->resampled_pts = NULL;
         c->resampled_count = 0;
     }
-    c->resampled_pts = bezier_path_resample(path, 1.0, 0.05, &c->resampled_count);
+    c->resampled_dirty = true;
 
     return true;
+}
+
+bool path_cache_ensure_resampled(BezierPath *path) {
+    if (!path || path->node_count < 2) return false;
+    if (path->cache.is_dirty || path->cache.count < 2) {
+        if (!path_cache_update(path)) return false;
+    }
+    PathCache *c = &path->cache;
+    if (c->resampled_dirty || !c->resampled_pts) {
+        if (c->resampled_pts) {
+            free(c->resampled_pts);
+            c->resampled_pts = NULL;
+            c->resampled_count = 0;
+        }
+        c->resampled_pts = bezier_path_resample(path, 1.0, 0.05, &c->resampled_count);
+        c->resampled_dirty = false;
+    }
+    return (c->resampled_pts != NULL && c->resampled_count >= 2);
+}
+
+static inline int polyline_find_idx(const PathCache *c, double s) {
+    int lo = 0;
+    int hi = c->count - 2;
+    while (lo < hi) {
+        int mid = lo + ((hi - lo) >> 1);
+        if (c->S[mid + 1] < s) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    return lo;
 }
 
 static void polyline_point_at_s(const PathCache *c, double s, float *out_x, float *out_y) {
@@ -1461,10 +1496,7 @@ static void polyline_point_at_s(const PathCache *c, double s, float *out_x, floa
         if (out_y) *out_y = c->y[c->count - 1];
         return;
     }
-    int idx = 0;
-    while (idx < c->count - 1 && c->S[idx + 1] < s) {
-        idx++;
-    }
+    int idx = polyline_find_idx(c, s);
     if (idx >= c->count - 1) {
         if (out_x) *out_x = c->x[c->count - 1];
         if (out_y) *out_y = c->y[c->count - 1];
