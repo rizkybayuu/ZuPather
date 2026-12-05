@@ -13439,6 +13439,7 @@ static LRESULT CALLBACK ManageLevelsModalProc(HWND hwnd, UINT msg, WPARAM wParam
 
             if (cmd == ID_MANAGE_BTN_SET_FOLDER) {
                 handle_set_zuma_folder(hwnd);
+                if (!IsWindow(hwnd) || !g_manage_dlg_data) return 0;
                 populate_manage_zuma_levels(hwnd);
                 populate_manage_canvas_list(hwnd);
                 InvalidateRect(hwnd, NULL, TRUE);
@@ -14932,6 +14933,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 }
             } else if (cmd == ID_SETTINGS_BTN_CHANGE_ZUMA) {
                 handle_set_zuma_folder(hwnd);
+                if (!IsWindow(hwnd)) return 0;
                 if (data) {
                     g_use_zuma_assets = data->use_zuma_assets;
                 }

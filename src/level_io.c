@@ -4418,8 +4418,9 @@ void handle_set_zuma_folder(HWND hwnd) {
             " 2. The Zuma 'levels' subfolder directly (containing 'levels.xml')",
             selected_folder
         );
+        HWND notice_owner = (hwnd && IsWindow(hwnd)) ? hwnd : g_hwnd_main;
         show_themed_notice_dialog(
-            hwnd,
+            notice_owner,
             "Invalid Zuma Folder - ZuPather",
             "Zuma Deluxe Levels Folder Not Found",
             body,
@@ -4440,8 +4441,9 @@ void handle_set_zuma_folder(HWND hwnd) {
             candidate_xml_file,
             err_buf[0] != '\0' ? err_buf : "Unknown structural error."
         );
+        HWND notice_owner = (hwnd && IsWindow(hwnd)) ? hwnd : g_hwnd_main;
         show_themed_notice_dialog(
-            hwnd,
+            notice_owner,
             "levels.xml Validation Error - ZuPather",
             "Invalid Zuma Deluxe levels.xml",
             body,
@@ -4456,7 +4458,7 @@ void handle_set_zuma_folder(HWND hwnd) {
     g_has_zuma_dir = true;
     save_zuma_config();
     reload_all_game_assets();
-    if (g_hwnd_main) InvalidateRect(g_hwnd_main, NULL, TRUE);
+    if (g_hwnd_main && IsWindow(g_hwnd_main)) InvalidateRect(g_hwnd_main, NULL, TRUE);
 
     /* Show confirmation dialog */
     char success_body[1024];
@@ -4470,8 +4472,9 @@ void handle_set_zuma_folder(HWND hwnd) {
         g_zuma_root_dir[0] != '\0' ? g_zuma_root_dir : "(same as levels)",
         level_count
     );
+    HWND notice_owner = (hwnd && IsWindow(hwnd)) ? hwnd : g_hwnd_main;
     show_themed_notice_dialog(
-        hwnd,
+        notice_owner,
         "Zuma Folder Set - ZuPather",
         "Zuma Deluxe Folder Confirmed",
         success_body,

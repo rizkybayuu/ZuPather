@@ -482,34 +482,6 @@ BOOL zp_macos_encode_image_file(const char *path, int w, int h, const uint32_t *
     return ok ? TRUE : FALSE;
 }
 
-BOOL zp_macos_pick_folder(HWND hwndParent, char *out_path, size_t max_len) {
-    (void)hwndParent;
-    if (!out_path || max_len == 0) return FALSE;
-    if (!gtk_init_check(NULL, NULL)) return FALSE;
-
-    GtkWidget *dlg = gtk_file_chooser_dialog_new(
-        "Select Directory",
-        NULL,
-        GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
-        "_Cancel", GTK_RESPONSE_CANCEL,
-        "_Select", GTK_RESPONSE_ACCEPT,
-        NULL
-    );
-    BOOL picked = FALSE;
-    if (gtk_dialog_run(GTK_DIALOG(dlg)) == GTK_RESPONSE_ACCEPT) {
-        char *folder = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
-        if (folder) {
-            strncpy(out_path, folder, max_len - 1);
-            out_path[max_len - 1] = '\0';
-            g_free(folder);
-            picked = TRUE;
-        }
-    }
-    gtk_widget_destroy(dlg);
-    while (gtk_events_pending()) gtk_main_iteration();
-    return picked;
-}
-
 static void linux_resolve_crash_log_path(char *out_path, size_t cap) {
     const char *appimage = getenv("APPIMAGE");
     if (appimage && appimage[0]) {

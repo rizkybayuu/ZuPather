@@ -344,7 +344,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 
 #define RIGHT_PANEL_WIDTH         254
 #define TOOLBAR_NEEDED_WIDTH      620
-#define ZUPATHER_VERSION_STR      "v0.6"
+#define ZUPATHER_VERSION_STR      "v0.6.0.1"
 #define ZUPATHER_GITHUB_REPO_URL  "https://github.com/rizkybayuu/ZuPather"
 #define ZUPATHER_GITHUB_API_URL   "https://api.github.com/repos/rizkybayuu/ZuPather/releases/latest"
 #define ZUPATHER_GITLAB_REPO_URL  "https://gitlab.com/rizkybayuu/ZuPather"

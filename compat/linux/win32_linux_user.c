@@ -323,8 +323,13 @@ static BOOL is_valid_hwnd(HWND h) {
 }
 
 static HWND get_top_level_hwnd(HWND h) {
-    while (h && !h->isTopLevel && h->parent) h = h->parent;
-    return h;
+    int guard = 0;
+    while (h && guard++ < 64) {
+        if (!is_valid_hwnd(h)) return NULL;
+        if (h->isTopLevel || !h->parent) return h;
+        h = h->parent;
+    }
+    return (h && is_valid_hwnd(h)) ? h : NULL;
 }
 
 static inline BOOL is_on_main_thread(void) {
@@ -364,6 +369,11 @@ static gboolean idle_destroy_widget_cb(gpointer data) {
     if (w && G_IS_OBJECT(w)) {
         g_object_unref(w);
     }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean idle_free_hwnd_cb(gpointer data) {
+    free(data);
     return G_SOURCE_REMOVE;
 }
 
@@ -1790,7 +1800,8 @@ static gboolean on_win_configure_event(GtkWidget *widget, GdkEventConfigure *ev,
 static gboolean on_win_delete_event(GtkWidget *widget, GdkEvent *ev, gpointer user_data) {
     (void)widget; (void)ev;
     HWND hwnd = (HWND)user_data;
-    if (!hwnd || !is_valid_hwnd(hwnd)) return FALSE;
+    if (!hwnd || !is_valid_hwnd(hwnd)) return TRUE;
+    if (!hwnd->enabled || g_active_popup_menu_depth > 0) return TRUE;
     if (hwnd->wndProc) {
         hwnd->wndProc(hwnd, WM_CLOSE, 0, 0);
     } else {
@@ -2668,9 +2679,12 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
     if (X != (int)CW_USEDEFAULT && Y != (int)CW_USEDEFAULT) {
         gtk_window_move(GTK_WINDOW(win), (int)lround((double)hwnd->x * sc), (int)lround((double)hwnd->y * sc));
     }
-    if (hWndParent && get_top_level_hwnd(hWndParent)) {
-        HWND topParent = get_top_level_hwnd(hWndParent);
-        if (topParent->gtkWin && GTK_IS_WINDOW(topParent->gtkWin)) {
+    if (hWndParent) {
+        HWND topParent = is_valid_hwnd(hWndParent) ? get_top_level_hwnd(hWndParent) : NULL;
+        if (!topParent && g_main_hwnd && is_valid_hwnd(g_main_hwnd)) {
+            topParent = g_main_hwnd;
+        }
+        if (topParent && is_valid_hwnd(topParent) && topParent->gtkWin && GTK_IS_WINDOW(topParent->gtkWin)) {
             gtk_window_set_transient_for(GTK_WINDOW(win), GTK_WINDOW(topParent->gtkWin));
             if (X == (int)CW_USEDEFAULT || Y == (int)CW_USEDEFAULT) {
                 gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER_ON_PARENT);
@@ -2843,7 +2857,11 @@ BOOL DestroyWindow(HWND hWnd) {
     }
     if (g_main_hwnd == hWnd) g_main_hwnd = NULL;
     unregister_hwnd(hWnd);
-    free(hWnd);
+    if (g_main_thread_set) {
+        g_idle_add(idle_free_hwnd_cb, hWnd);
+    } else {
+        free(hWnd);
+    }
 
     if (wasTopLevel) {
         MSG wake = {0};
@@ -4136,7 +4154,8 @@ LRESULT CallNextHookEx(HHOOK hhk, int nCode, WPARAM wParam, LPARAM lParam) {
  * ========================================================================= */
 int MessageBoxA(HWND hWnd, LPCSTR lpText, LPCSTR lpCaption, UINT uType) {
     ensure_gtk();
-    HWND top = get_top_level_hwnd(hWnd ? hWnd : g_main_hwnd);
+    HWND candOwner = (hWnd && is_valid_hwnd(hWnd)) ? hWnd : ((g_main_hwnd && is_valid_hwnd(g_main_hwnd)) ? g_main_hwnd : NULL);
+    HWND top = get_top_level_hwnd(candOwner);
     GtkWindow *parent = (top && top->gtkWin && GTK_IS_WINDOW(top->gtkWin)) ? GTK_WINDOW(top->gtkWin) : NULL;
 
     GtkMessageType mtype = GTK_MESSAGE_INFO;
@@ -4150,13 +4169,17 @@ int MessageBoxA(HWND hWnd, LPCSTR lpText, LPCSTR lpCaption, UINT uType) {
     GtkWidget *dlg = gtk_message_dialog_new(parent, GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT,
                                             mtype, btype, "%s", lpCaption ? lpCaption : "ZuPather");
     gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dlg), "%s", lpText ? lpText : "");
+    BOOL wasEnabled = (top && is_valid_hwnd(top)) ? top->enabled : FALSE;
+    if (top && is_valid_hwnd(top)) top->enabled = FALSE;
     g_active_popup_menu_depth++;
     gint resp = gtk_dialog_run(GTK_DIALOG(dlg));
     if (g_active_popup_menu_depth > 0) g_active_popup_menu_depth--;
     gtk_widget_destroy(dlg);
-    if (top && is_valid_hwnd(top) && top->enabled &&
-        top->gtkArea && GTK_IS_WIDGET(top->gtkArea) && gtk_widget_get_can_focus(top->gtkArea)) {
-        gtk_widget_grab_focus(top->gtkArea);
+    if (top && is_valid_hwnd(top)) {
+        top->enabled = wasEnabled;
+        if (top->enabled && top->gtkArea && GTK_IS_WIDGET(top->gtkArea) && gtk_widget_get_can_focus(top->gtkArea)) {
+            gtk_widget_grab_focus(top->gtkArea);
+        }
     }
 
     if (resp == GTK_RESPONSE_YES) return 6; /* IDYES */
@@ -4209,17 +4232,24 @@ static void add_filters_from_win32_spec(GtkFileChooser *chooser, LPCSTR lpstrFil
 BOOL GetOpenFileNameA(LPOPENFILENAMEA ofn) {
     if (!ofn || !ofn->lpstrFile || ofn->nMaxFile == 0) return FALSE;
     ensure_gtk();
-    HWND top = get_top_level_hwnd(ofn->hwndOwner ? ofn->hwndOwner : g_main_hwnd);
-    GtkWindow *parent = (top && top->gtkWin && GTK_IS_WINDOW(top->gtkWin)) ? GTK_WINDOW(top->gtkWin) : NULL;
+    HWND candOwner = (ofn->hwndOwner && is_valid_hwnd(ofn->hwndOwner))
+        ? ofn->hwndOwner
+        : ((g_main_hwnd && is_valid_hwnd(g_main_hwnd)) ? g_main_hwnd : NULL);
+    HWND top = get_top_level_hwnd(candOwner);
+    GtkWindow *parent = (top && is_valid_hwnd(top) && top->gtkWin && GTK_IS_WINDOW(top->gtkWin)) ? GTK_WINDOW(top->gtkWin) : NULL;
 
     GtkWidget *dlg = gtk_file_chooser_dialog_new(
         ofn->lpstrTitle ? ofn->lpstrTitle : "Open File",
         parent, GTK_FILE_CHOOSER_ACTION_OPEN,
         "_Cancel", GTK_RESPONSE_CANCEL,
         "_Open", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_window_set_modal(GTK_WINDOW(dlg), TRUE);
+    if (parent) gtk_window_set_destroy_with_parent(GTK_WINDOW(dlg), TRUE);
     add_filters_from_win32_spec(GTK_FILE_CHOOSER(dlg), ofn->lpstrFilter, ofn->nFilterIndex);
 
     BOOL ok = FALSE;
+    BOOL wasEnabled = (top && is_valid_hwnd(top)) ? top->enabled : FALSE;
+    if (top && is_valid_hwnd(top)) top->enabled = FALSE;
     g_active_popup_menu_depth++;
     gint dlg_resp = gtk_dialog_run(GTK_DIALOG(dlg));
     if (g_active_popup_menu_depth > 0) g_active_popup_menu_depth--;
@@ -4238,9 +4268,11 @@ BOOL GetOpenFileNameA(LPOPENFILENAMEA ofn) {
         }
     }
     gtk_widget_destroy(dlg);
-    if (top && is_valid_hwnd(top) && top->enabled &&
-        top->gtkArea && GTK_IS_WIDGET(top->gtkArea) && gtk_widget_get_can_focus(top->gtkArea)) {
-        gtk_widget_grab_focus(top->gtkArea);
+    if (top && is_valid_hwnd(top)) {
+        top->enabled = wasEnabled;
+        if (top->enabled && top->gtkArea && GTK_IS_WIDGET(top->gtkArea) && gtk_widget_get_can_focus(top->gtkArea)) {
+            gtk_widget_grab_focus(top->gtkArea);
+        }
     }
     return ok;
 }
@@ -4248,14 +4280,19 @@ BOOL GetOpenFileNameA(LPOPENFILENAMEA ofn) {
 BOOL GetSaveFileNameA(LPOPENFILENAMEA ofn) {
     if (!ofn || !ofn->lpstrFile || ofn->nMaxFile == 0) return FALSE;
     ensure_gtk();
-    HWND top = get_top_level_hwnd(ofn->hwndOwner ? ofn->hwndOwner : g_main_hwnd);
-    GtkWindow *parent = (top && top->gtkWin && GTK_IS_WINDOW(top->gtkWin)) ? GTK_WINDOW(top->gtkWin) : NULL;
+    HWND candOwner = (ofn->hwndOwner && is_valid_hwnd(ofn->hwndOwner))
+        ? ofn->hwndOwner
+        : ((g_main_hwnd && is_valid_hwnd(g_main_hwnd)) ? g_main_hwnd : NULL);
+    HWND top = get_top_level_hwnd(candOwner);
+    GtkWindow *parent = (top && is_valid_hwnd(top) && top->gtkWin && GTK_IS_WINDOW(top->gtkWin)) ? GTK_WINDOW(top->gtkWin) : NULL;
 
     GtkWidget *dlg = gtk_file_chooser_dialog_new(
         ofn->lpstrTitle ? ofn->lpstrTitle : "Save File",
         parent, GTK_FILE_CHOOSER_ACTION_SAVE,
         "_Cancel", GTK_RESPONSE_CANCEL,
         "_Save", GTK_RESPONSE_ACCEPT, NULL);
+    gtk_window_set_modal(GTK_WINDOW(dlg), TRUE);
+    if (parent) gtk_window_set_destroy_with_parent(GTK_WINDOW(dlg), TRUE);
     gtk_file_chooser_set_do_overwrite_confirmation(GTK_FILE_CHOOSER(dlg), (ofn->Flags & OFN_OVERWRITEPROMPT) != 0);
     add_filters_from_win32_spec(GTK_FILE_CHOOSER(dlg), ofn->lpstrFilter, ofn->nFilterIndex);
     if (ofn->lpstrFile[0]) {
@@ -4263,6 +4300,8 @@ BOOL GetSaveFileNameA(LPOPENFILENAMEA ofn) {
     }
 
     BOOL ok = FALSE;
+    BOOL wasEnabled = (top && is_valid_hwnd(top)) ? top->enabled : FALSE;
+    if (top && is_valid_hwnd(top)) top->enabled = FALSE;
     g_active_popup_menu_depth++;
     gint dlg_resp = gtk_dialog_run(GTK_DIALOG(dlg));
     if (g_active_popup_menu_depth > 0) g_active_popup_menu_depth--;
@@ -4291,11 +4330,58 @@ BOOL GetSaveFileNameA(LPOPENFILENAMEA ofn) {
         }
     }
     gtk_widget_destroy(dlg);
-    if (top && is_valid_hwnd(top) && top->enabled &&
-        top->gtkArea && GTK_IS_WIDGET(top->gtkArea) && gtk_widget_get_can_focus(top->gtkArea)) {
-        gtk_widget_grab_focus(top->gtkArea);
+    if (top && is_valid_hwnd(top)) {
+        top->enabled = wasEnabled;
+        if (top->enabled && top->gtkArea && GTK_IS_WIDGET(top->gtkArea) && gtk_widget_get_can_focus(top->gtkArea)) {
+            gtk_widget_grab_focus(top->gtkArea);
+        }
     }
     return ok;
+}
+
+BOOL zp_macos_pick_folder(HWND hwndParent, char *out_path, size_t max_len) {
+    if (!out_path || max_len == 0) return FALSE;
+    ensure_gtk();
+    HWND candOwner = (hwndParent && is_valid_hwnd(hwndParent))
+        ? hwndParent
+        : ((g_main_hwnd && is_valid_hwnd(g_main_hwnd)) ? g_main_hwnd : NULL);
+    HWND top = get_top_level_hwnd(candOwner);
+    GtkWindow *parent = (top && is_valid_hwnd(top) && top->gtkWin && GTK_IS_WINDOW(top->gtkWin)) ? GTK_WINDOW(top->gtkWin) : NULL;
+
+    GtkWidget *dlg = gtk_file_chooser_dialog_new(
+        "Select Directory",
+        parent,
+        GTK_FILE_CHOOSER_ACTION_SELECT_FOLDER,
+        "_Cancel", GTK_RESPONSE_CANCEL,
+        "_Select", GTK_RESPONSE_ACCEPT,
+        NULL
+    );
+    gtk_window_set_modal(GTK_WINDOW(dlg), TRUE);
+    if (parent) gtk_window_set_destroy_with_parent(GTK_WINDOW(dlg), TRUE);
+
+    BOOL picked = FALSE;
+    BOOL wasEnabled = (top && is_valid_hwnd(top)) ? top->enabled : FALSE;
+    if (top && is_valid_hwnd(top)) top->enabled = FALSE;
+    g_active_popup_menu_depth++;
+    gint dlg_resp = gtk_dialog_run(GTK_DIALOG(dlg));
+    if (g_active_popup_menu_depth > 0) g_active_popup_menu_depth--;
+    if (dlg_resp == GTK_RESPONSE_ACCEPT) {
+        char *folder = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dlg));
+        if (folder) {
+            strncpy(out_path, folder, max_len - 1);
+            out_path[max_len - 1] = '\0';
+            g_free(folder);
+            picked = TRUE;
+        }
+    }
+    gtk_widget_destroy(dlg);
+    if (top && is_valid_hwnd(top)) {
+        top->enabled = wasEnabled;
+        if (top->enabled && top->gtkArea && GTK_IS_WIDGET(top->gtkArea) && gtk_widget_get_can_focus(top->gtkArea)) {
+            gtk_widget_grab_focus(top->gtkArea);
+        }
+    }
+    return picked;
 }
 
 static char *g_clipboard_buf = NULL;

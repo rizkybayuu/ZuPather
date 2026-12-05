@@ -167,7 +167,7 @@ build_windows:
     - |
       python3 - <<'PYEOF'
       import os, zipfile
-      tag = os.environ.get("CI_COMMIT_TAG") or "v0.6"
+      tag = os.environ.get("CI_COMMIT_TAG") or "v0.6.0.1"
       out_zip = f"dist/windows/ZuPather-{tag}-windows.zip"
       with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
           zf.write("dist/windows/ZuPather.exe", "ZuPather.exe")
@@ -198,7 +198,7 @@ build_linux:
         libfontconfig1-dev libwebp-dev libzstd-dev zlib1g-dev
     - bash compat/linux/build_linux.sh
     - mkdir -p dist/linux
-    - PKG_TAG="${CI_COMMIT_TAG:-v0.6}"
+    - PKG_TAG="${CI_COMMIT_TAG:-v0.6.0.1}"
     - cp -f compat/linux/build/ZuPather-*-linux.tar.gz "dist/linux/ZuPather-${PKG_TAG}-linux.tar.gz"
   artifacts:
     expire_in: 14 days

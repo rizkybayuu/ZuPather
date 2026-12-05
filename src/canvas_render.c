@@ -5164,8 +5164,14 @@ void render_splash_elements(HDC mem_dc, int view_w, int view_h, const ThemeColor
         SelectObject(mem_dc, old_pen);
         DeleteObject(img_pen);
 
-        /* Version badge "v0.1.5" at bottom-right corner of splash banner image (Adaptive Dark/Light) */
-        int ver_w = 60;
+        /* Dynamic version badge width at bottom-right corner of splash banner image (Rule 13.3: safe for 4-segment tags) */
+        HFONT ver_font = g_font_mono_bold ? g_font_mono_bold : g_font_primary_bold;
+        HFONT old_vf = ver_font ? (HFONT)SelectObject(mem_dc, ver_font) : NULL;
+        SIZE ver_sz = { 0, 0 };
+        GetTextExtentPoint32A(mem_dc, ZUPATHER_VERSION_STR, (int)strlen(ZUPATHER_VERSION_STR), &ver_sz);
+        if (old_vf) SelectObject(mem_dc, old_vf);
+        int ver_w = (int)ver_sz.cx + 18;
+        if (ver_w < 60) ver_w = 60;
         int ver_h = 20;
         int ver_x = banner_x + banner_w - ver_w - 8;
         int ver_y = banner_y + banner_h - ver_h - 8;
@@ -5186,7 +5192,7 @@ void render_splash_elements(HDC mem_dc, int view_w, int view_h, const ThemeColor
         DeleteObject(pen_ver);
 
         SetBkMode(mem_dc, TRANSPARENT);
-        SelectObject(mem_dc, g_font_mono_bold ? g_font_mono_bold : g_font_primary_bold);
+        SelectObject(mem_dc, ver_font);
         SetTextColor(mem_dc, ver_fg);
         DrawTextA(mem_dc, ZUPATHER_VERSION_STR, -1, &rc_ver, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
     }

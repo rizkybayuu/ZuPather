@@ -1,6 +1,6 @@
-# ZuPather (v0.6)
+# ZuPather (v0.6.0.1)
 
-> **Version:** 0.6 (Cross-Platform Windows & Linux Native Release — Win32 GDI & Linux GTK3/Cairo AppImage; *macOS deprecated starting v0.6*)  
+> **Version:** 0.6.0.1 (Cross-Platform Windows & Linux Native Release — Win32 GDI & Linux GTK3/Cairo AppImage; *macOS deprecated starting v0.6*)  
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 & *ZuCompleluxe* Multi-Curve Framework  
 > **Project Scope:** High-Precision Vector Path Editor, Asset Composer & Direct-to-Engine Exporter  
 > **Core Language:** Pure C (C11 / Win32 GDI & Linux GTK3/Cairo)  
@@ -242,7 +242,7 @@ Run in Terminal:
 ```bash
 bash compat/linux/build_linux.sh
 ```
-Builds and signs **`compat/linux/build/ZuPather.AppImage`** plus **`compat/linux/build/ZuPather-v0.6-linux.tar.gz`** (and mirrors a ready-to-launch copy to `~/ZuPather-Linux/ZuPather.AppImage`). On non-exec/NTFS mounts, compilation automatically stages in `/tmp/zupather_linux_build` before publishing into `compat/linux/build/`.
+Builds and signs **`compat/linux/build/ZuPather.AppImage`** plus **`compat/linux/build/ZuPather-v0.6.0.1-linux.tar.gz`** (and mirrors a ready-to-launch copy to `~/ZuPather-Linux/ZuPather.AppImage`). On non-exec/NTFS mounts, compilation automatically stages in `/tmp/zupather_linux_build` before publishing into `compat/linux/build/`.
 
 ### 4. macOS Legacy Build (`compat/macos/build_macos.command`) *(Deprecated v0.6+)*
 Run in Terminal from repository root:
@@ -306,8 +306,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 
 | Platform | Artifact | Signature Authority & Scheme | Fingerprint / Verification Command |
 | :--- | :--- | :--- | :--- |
-| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-v0.6-windows.zip` (`ZuPather.exe`) | **SignPath Foundation** HSM Authenticode (GitLab CI / GitHub Actions) | `Get-AuthenticodeSignature .\ZuPather.exe` |
-| **Linux** (`x86_64`) | `ZuPather-v0.6-linux.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **SHA-256**, **GPG2** (`.asc`, [KEYS.asc](KEYS.asc)), keyless **Sigstore `cosign`** (`.sigstore.json`) | `gpg --import KEYS.asc && sha256sum -c SHA256SUMS.txt && gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`<br>`cosign verify-blob --bundle ZuPather-v0.6-linux.tar.gz.sigstore.json --certificate-oidc-issuer https://gitlab.com --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" ZuPather-v0.6-linux.tar.gz` |
+| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-v0.6.0.1-windows.zip` (`ZuPather.exe`) | **SignPath Foundation** HSM Authenticode (GitLab CI / GitHub Actions) | `Get-AuthenticodeSignature .\ZuPather.exe` |
+| **Linux** (`x86_64`) | `ZuPather-v0.6.0.1-linux.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **SHA-256**, **GPG2** (`.asc`, [KEYS.asc](KEYS.asc)), keyless **Sigstore `cosign`** (`.sigstore.json`) | `gpg --import KEYS.asc && sha256sum -c SHA256SUMS.txt && gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`<br>`cosign verify-blob --bundle ZuPather-v0.6.0.1-linux.tar.gz.sigstore.json --certificate-oidc-issuer https://gitlab.com --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" ZuPather-v0.6.0.1-linux.tar.gz` |
 
 **Security & Clean-Room Properties:**
 - **Official AppImage & Auto-Desktop Integration:** `ZuPather.AppImage` automatically registers `~/.local/share/applications/zupather.desktop` and `~/.local/share/icons/hicolor/256x256/apps/zupather.png` on launch, and verifies `ELF64` + `AI\x02` headers before atomic POSIX self-updates.

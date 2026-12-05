@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 if(WIN32)
-    project(ZuPather VERSION 0.6.0 LANGUAGES C RC)
+    project(ZuPather VERSION 0.6.0.1 LANGUAGES C RC)
 elseif(APPLE)
-    project(ZuPather VERSION 0.6.0 LANGUAGES C OBJC)
+    project(ZuPather VERSION 0.6.0.1 LANGUAGES C OBJC)
 else()
-    project(ZuPather VERSION 0.6.0 LANGUAGES C)
+    project(ZuPather VERSION 0.6.0.1 LANGUAGES C)
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -336,6 +336,7 @@ if(MSVC)
     )
     target_link_options(ZuPather PRIVATE
         /SUBSYSTEM:WINDOWS
+        /MANIFEST:NO
     )
 elseif(APPLE OR CMAKE_C_COMPILER_ID MATCHES "AppleClang")
     target_compile_definitions(ZuPather PRIVATE

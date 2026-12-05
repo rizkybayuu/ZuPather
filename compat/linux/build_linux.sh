@@ -268,7 +268,7 @@ rm -f "$SQUASH"
 echo "=== [ZuPather Linux Build] Packaged AppImage: $OUT_APPIMAGE ($(du -h "$OUT_APPIMAGE" | awk '{print $1}')) ==="
 
 ZP_VER="$(sed -n 's/^[[:space:]]*#[[:space:]]*define[[:space:]]\+ZUPATHER_VERSION_STR[[:space:]]\+"\(v[^"]*\)".*/\1/p' "$REPO_ROOT/src/zupather_state.h" | head -n1 | tr -d '\r')"
-[ -n "$ZP_VER" ] || ZP_VER="v0.6"
+[ -n "$ZP_VER" ] || ZP_VER="v0.6.0.1"
 
 mkdir -p "$REPO_BUILD_DIR"
 rm -rf "$REPO_BUILD_DIR/ZuPather-linux" "$REPO_BUILD_DIR"/ZuPather-*-linux.tar.gz* "$REPO_BUILD_DIR/SHA256SUMS.txt"*

@@ -5,6 +5,21 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0.1] - 2026-12-05
+
+### Added
+- **Portable Vendored Image Header Integration (`third_party/stb/`, `src/image_loader.c`)**:
+  - Bundled `stb_image.h` and `stb_image_write.h` inside the tracked `third_party/stb/` directory so clean-clone Windows and Linux builds compile reliably without local scratch directories.
+
+### Fixed
+- **Linux Zuma Folder Picker & Modal Destroy Use-After-Free Crash (`compat/linux/win32_linux_user.c`, `compat/linux/win32_linux_io.c`, `src/level_io.c`, `src/dialog_modals.c`)**:
+  - Fixed a segmentation fault triggered after confirming or selecting a Zuma Deluxe folder in **Manage Maps** (`Change...` / `Set Zuma Folder`) or **Settings** on Linux: `zp_macos_pick_folder` now attaches cleanly to the validated parent GTK window with modal ownership locks (`gtk_window_set_modal`, `top->enabled` guard, `g_active_popup_menu_depth`), `on_win_delete_event` ignores parent close events while a native modal picker is open, `get_top_level_hwnd` and `CreateWindowExA` verify window handle validity via `is_valid_hwnd` (with main-window fallback), `DestroyWindow` defers handle memory release to the GTK idle loop (`idle_free_hwnd_cb`), and dialog callers re-verify `IsWindow(hwnd)` after returning from the folder picker.
+- **Dynamic 4-Segment Splash Version Badge (`src/canvas_render.c`)**:
+  - Measured the active version label dynamically with `GetTextExtentPoint32A` so 4-segment version strings like `v0.6.0.1` never truncate inside the splash banner badge.
+- **MSVC x64 Resource Linker Conflict & Documentation Math Rendering (`CMakeLists.txt`, `src/image_loader.c`, `README.md`, `CHANGELOG.md`, `docs/`)**:
+  - Added explicit linker flags in `CMakeLists.txt` to prevent duplicate manifest resource conflicts on MSVC x64 builds and guarded SSE2 intrinsics cleanly across MSVC/GCC/Clang.
+  - Replaced legacy `$...$` / `$$...$$` math blocks across all repository Markdown documents with native inline code spans and fenced formula blocks for clean rendering on both GitLab and GitHub.
+
 ## [0.6] - 2026-12-05
 
 ### Added
