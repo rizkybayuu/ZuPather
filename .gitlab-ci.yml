@@ -349,32 +349,32 @@ publish_gitlab_release:
 
       hdrs = dict(auth_hdr)
       hdrs["Content-Type"] = "application/json"
-      rel_url = f"{api_url}/projects/{proj_id}/releases/{urllib.parse.quote(tag, safe='')}"
-      payload = json.dumps({"name": title, "description": desc}).encode("utf-8")
-      req = urllib.request.Request(rel_url, data=payload, headers=hdrs, method="PUT")
+      create_url = f"{api_url}/projects/{proj_id}/releases"
+      cpayload = json.dumps({
+          "name": title,
+          "tag_name": tag,
+          "description": desc,
+          "assets": {"links": links},
+      }).encode("utf-8")
+      creq = urllib.request.Request(create_url, data=cpayload, headers=hdrs, method="POST")
       try:
-          with urllib.request.urlopen(req, timeout=30) as resp:
-              print("Updated GitLab release:", resp.status, title)
-          existing_req = urllib.request.Request(f"{rel_url}/assets/links", headers=auth_hdr)
-          with urllib.request.urlopen(existing_req, timeout=30) as r:
-              existing_urls = {lk.get("url") for lk in json.loads(r.read().decode("utf-8"))}
-          for lk in links:
-              if lk["url"] not in existing_urls:
-                  lreq = urllib.request.Request(f"{rel_url}/assets/links", data=json.dumps(lk).encode("utf-8"), headers=hdrs, method="POST")
-                  with urllib.request.urlopen(lreq, timeout=30) as lr:
-                      print("Linked asset:", lk["name"], lr.status)
+          with urllib.request.urlopen(creq, timeout=30) as resp:
+              print("Created GitLab release:", resp.status, title, "with", len(links), "assets")
       except urllib.error.HTTPError as e:
-          if e.code == 404:
-              create_url = f"{api_url}/projects/{proj_id}/releases"
-              cpayload = json.dumps({
-                  "name": title,
-                  "tag_name": tag,
-                  "description": desc,
-                  "assets": {"links": links},
-              }).encode("utf-8")
-              creq = urllib.request.Request(create_url, data=cpayload, headers=hdrs, method="POST")
-              with urllib.request.urlopen(creq, timeout=30) as resp:
-                  print("Created GitLab release:", resp.status, title, "with", len(links), "assets")
+          if e.code == 409:
+              rel_url = f"{api_url}/projects/{proj_id}/releases/{urllib.parse.quote(tag, safe='')}"
+              payload = json.dumps({"name": title, "description": desc}).encode("utf-8")
+              req = urllib.request.Request(rel_url, data=payload, headers=hdrs, method="PUT")
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  print("Updated GitLab release:", resp.status, title)
+              existing_req = urllib.request.Request(f"{rel_url}/assets/links", headers=auth_hdr)
+              with urllib.request.urlopen(existing_req, timeout=30) as r:
+                  existing_urls = {lk.get("url") for lk in json.loads(r.read().decode("utf-8"))}
+              for lk in links:
+                  if lk["url"] not in existing_urls:
+                      lreq = urllib.request.Request(f"{rel_url}/assets/links", data=json.dumps(lk).encode("utf-8"), headers=hdrs, method="POST")
+                      with urllib.request.urlopen(lreq, timeout=30) as lr:
+                          print("Linked asset:", lk["name"], lr.status)
           else:
               raise
       PYEOF
