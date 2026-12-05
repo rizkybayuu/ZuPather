@@ -69,13 +69,6 @@ jobs:
           name: ZuPather-MSVC-x64
           path: build/Release/ZuPather.exe
 
-      - name: Upload Binary Artifact (MinGW)
-        if: matrix.toolchain == 'mingw'
-        uses: actions/upload-artifact@v4
-        with:
-          name: ZuPather-MinGW-x86
-          path: build/ZuPather.exe
-
       - name: Verify WinXP SP3 PE & Static System Imports (MinGW)
         if: matrix.toolchain == 'mingw'
         shell: python
@@ -143,6 +136,13 @@ jobs:
               sys.exit(1)
           print(f"PASS {path}: x86 WinXP SP3 (os=5.1 sub=5.1), {len(imports)} Windows system imports ({', '.join(imports)})")
 
+      - name: Upload Binary Artifact (MinGW)
+        if: matrix.toolchain == 'mingw'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZuPather-MinGW-x86
+          path: build/ZuPather.exe
+
   build-linux:
     name: Linux - GTK3/Cairo AppImage (x86_64)
     runs-on: ubuntu-latest
@@ -173,7 +173,7 @@ jobs:
   sign-windows-signpath:
     name: Sign Windows Binary (SignPath Foundation)
     needs: [build-windows]
-    if: startsWith(github.ref, 'refs/tags/v') && secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != ''
+    if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
     runs-on: ubuntu-latest
     steps:
       - name: Submit SignPath Signing Request

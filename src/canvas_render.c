@@ -117,8 +117,10 @@ static inline void blit_premul_scalar_px(uint32_t *dst_px_ptr, uint32_t spx) {
 
 #if defined(__GNUC__) && (defined(__i386__) || defined(_M_IX86))
 static __attribute__((target("sse2"), force_align_arg_pointer)) void blit_span_1to1_premul_sse2(
-#else
+#elif defined(__GNUC__) || defined(__clang__)
 static __attribute__((target("sse2"))) void blit_span_1to1_premul_sse2(
+#else
+static void blit_span_1to1_premul_sse2(
 #endif
     uint32_t *dst_row, const uint32_t *src_row, int len
 ) {
@@ -141,8 +143,10 @@ static __attribute__((target("sse2"))) void blit_span_1to1_premul_sse2(
 
 #if defined(__GNUC__) && (defined(__i386__) || defined(_M_IX86))
 static __attribute__((target("sse2"), force_align_arg_pointer)) void blit_span_scaled_premul_sse2(
-#else
+#elif defined(__GNUC__) || defined(__clang__)
 static __attribute__((target("sse2"))) void blit_span_scaled_premul_sse2(
+#else
+static void blit_span_scaled_premul_sse2(
 #endif
     uint32_t *dst_span, const uint32_t *src_row,
     uint32_t u_cur, uint32_t u_step, int max_sx, int len
@@ -2672,8 +2676,10 @@ static inline bool is_sse2_blend_mode(int mode) {
 
 #if defined(__GNUC__) && (defined(__i386__) || defined(_M_IX86))
 static __attribute__((target("sse2"), force_align_arg_pointer)) void blend_row_sse2(
-#else
+#elif defined(__GNUC__) || defined(__clang__)
 static __attribute__((target("sse2"))) void blend_row_sse2(
+#else
+static void blend_row_sse2(
 #endif
     uint32_t *dst_row, const uint32_t *src_row,
     const int *xmap, int src_x0, bool is_1to1,

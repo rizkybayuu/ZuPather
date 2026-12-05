@@ -9,6 +9,8 @@ ZuPather.exe
 *.tar.gz
 *.app/
 .build/
+.ci_build_win32/
+.ci_mingw32_deps/
 build/
 build_bearssl/
 dist/
