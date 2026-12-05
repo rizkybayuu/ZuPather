@@ -2675,6 +2675,7 @@ bool execute_open_canvas_folder(HWND hwnd, const char *folder_path) {
     sync_canvas_title_everywhere((canvas_title[0] != '\0') ? canvas_title : canvas_name, NULL);
     set_canvas_size(hwnd, canvas_w, canvas_h);
     sync_all_map_attr_edits_from_state();
+    zupather_reset_all_subpixel_state();
 
     undo_reset();
     undo_ensure_baseline();
@@ -3108,12 +3109,25 @@ bool execute_save_canvas_with_plan(
         /* Clean up any older background files with different extensions */
         cleanup_alternate_ext_files(folder_path, NULL, safe_name, ext);
 
-        int max_fr = (bg_plan_item) ? bg_plan_item->max_export_frames : 0;
-        if (image_export_to_file_ex(&g_canvas_img, dest_img_path, bg_fmt, resize, g_canvas_w, g_canvas_h, max_fr)) {
+        bool is_bg_resized = (g_canvas_img.orig_width > 0 &&
+                              (g_canvas_img.width != g_canvas_img.orig_width ||
+                               g_canvas_img.height != g_canvas_img.orig_height));
+        bool bg_in_place_unchanged =
+            (bg_fmt == IMG_EXPORT_KEEP_ORIGINAL && !g_canvas_img.is_video && !is_bg_resized &&
+             g_canvas_img.width == g_canvas_w && g_canvas_img.height == g_canvas_h &&
+             g_canvas_img.filepath[0] &&
+             zupather_paths_equal(g_canvas_img.filepath, dest_img_path) &&
+             GetFileAttributesA(dest_img_path) != INVALID_FILE_ATTRIBUTES);
+
+        if (bg_in_place_unchanged) {
+            strncpy(g_canvas_img.filename, final_img_filename, sizeof(g_canvas_img.filename) - 1);
+            strncpy(g_canvas_img.display_name, safe_name, sizeof(g_canvas_img.display_name) - 1);
+        } else if (image_export_to_file_ex(&g_canvas_img, dest_img_path, bg_fmt, resize, g_canvas_w, g_canvas_h, 0)) {
+            bool reload_after = (resize && (g_canvas_img.width != g_canvas_w || g_canvas_img.height != g_canvas_h)) || g_canvas_img.is_video;
             strncpy(g_canvas_img.filepath, dest_img_path, sizeof(g_canvas_img.filepath) - 1);
             strncpy(g_canvas_img.filename, final_img_filename, sizeof(g_canvas_img.filename) - 1);
             strncpy(g_canvas_img.display_name, safe_name, sizeof(g_canvas_img.display_name) - 1);
-            if (resize) {
+            if (reload_after) {
                 image_free(&g_canvas_img);
                 image_load_from_file(dest_img_path, &g_canvas_img);
                 strncpy(g_canvas_img.display_name, safe_name, sizeof(g_canvas_img.display_name) - 1);
@@ -3221,14 +3235,8 @@ bool execute_save_canvas_with_plan(
         cleanup_alternate_ext_files(folder_path, "_", co_name, ext);
         cleanup_alternate_ext_files(folder_path, NULL, co_name, ext);
 
-        if (co_fmt == IMG_EXPORT_KEEP_ORIGINAL && !is_video && !is_co_resized && g_cutouts[i].source_filepath[0] &&
-            GetFileAttributesA(g_cutouts[i].source_filepath) != INVALID_FILE_ATTRIBUTES &&
-            !zupather_paths_equal(g_cutouts[i].source_filepath, dest_path) &&
-            image_is_zuma_native_ext(ext)) {
-            CopyFileA(g_cutouts[i].source_filepath, dest_path, FALSE);
-            strncpy(g_cutouts[i].source_filepath, dest_path, sizeof(g_cutouts[i].source_filepath) - 1);
-            strncpy(g_cutouts[i].img.filepath, dest_path, sizeof(g_cutouts[i].img.filepath) - 1);
-        } else {
+        {
+            (void)co_plan_item;
             if ((!g_cutouts[i].has_img || !g_cutouts[i].img.hbm) && g_cutouts[i].source_filepath[0] &&
                 GetFileAttributesA(g_cutouts[i].source_filepath) != INVALID_FILE_ATTRIBUTES) {
                 if (image_load_from_file(g_cutouts[i].source_filepath, &g_cutouts[i].img)) {
@@ -3236,8 +3244,7 @@ bool execute_save_canvas_with_plan(
                 }
             }
             if (g_cutouts[i].has_img && g_cutouts[i].img.hbm) {
-                int max_fr = (co_plan_item) ? co_plan_item->max_export_frames : 0;
-                image_export_to_file_ex(&g_cutouts[i].img, dest_path, co_fmt, false, 0, 0, max_fr);
+                image_export_to_file_ex(&g_cutouts[i].img, dest_path, co_fmt, false, 0, 0, 0);
                 strncpy(g_cutouts[i].source_filepath, dest_path, sizeof(g_cutouts[i].source_filepath) - 1);
                 strncpy(g_cutouts[i].img.filepath, dest_path, sizeof(g_cutouts[i].img.filepath) - 1);
                 if (_stricmp(ext, "webp") == 0) {
@@ -3330,14 +3337,8 @@ bool execute_save_canvas_with_plan(
         /* Clean up any older sprite files with different extensions */
         cleanup_alternate_ext_files(folder_path, NULL, sp_name, ext);
 
-        if (sp_fmt == IMG_EXPORT_KEEP_ORIGINAL && !is_video && !is_sp_resized && g_sprites[i].source_filepath[0] &&
-            GetFileAttributesA(g_sprites[i].source_filepath) != INVALID_FILE_ATTRIBUTES &&
-            !zupather_paths_equal(g_sprites[i].source_filepath, dest_path) &&
-            image_is_zuma_native_ext(ext)) {
-            CopyFileA(g_sprites[i].source_filepath, dest_path, FALSE);
-            strncpy(g_sprites[i].source_filepath, dest_path, sizeof(g_sprites[i].source_filepath) - 1);
-            strncpy(g_sprites[i].img.filepath, dest_path, sizeof(g_sprites[i].img.filepath) - 1);
-        } else {
+        {
+            (void)sp_plan_item;
             if ((!g_sprites[i].has_img || !g_sprites[i].img.hbm) && g_sprites[i].source_filepath[0] &&
                 GetFileAttributesA(g_sprites[i].source_filepath) != INVALID_FILE_ATTRIBUTES) {
                 if (image_load_from_file(g_sprites[i].source_filepath, &g_sprites[i].img)) {
@@ -3345,8 +3346,7 @@ bool execute_save_canvas_with_plan(
                 }
             }
             if (g_sprites[i].has_img && g_sprites[i].img.hbm) {
-                int max_fr = (sp_plan_item) ? sp_plan_item->max_export_frames : 0;
-                image_export_to_file_ex(&g_sprites[i].img, dest_path, sp_fmt, false, 0, 0, max_fr);
+                image_export_to_file_ex(&g_sprites[i].img, dest_path, sp_fmt, false, 0, 0, 0);
                 strncpy(g_sprites[i].source_filepath, dest_path, sizeof(g_sprites[i].source_filepath) - 1);
                 strncpy(g_sprites[i].img.filepath, dest_path, sizeof(g_sprites[i].img.filepath) - 1);
                 if (_stricmp(ext, "webp") == 0) {
@@ -3438,14 +3438,8 @@ bool execute_save_canvas_with_plan(
         cleanup_alternate_ext_files(folder_path, "_", clean_name, ext);
         cleanup_alternate_ext_files(folder_path, NULL, clean_name, ext);
 
-        if (ba_fmt == IMG_EXPORT_KEEP_ORIGINAL && !is_video && !is_ba_resized && g_bg_alphas[i].source_filepath[0] &&
-            GetFileAttributesA(g_bg_alphas[i].source_filepath) != INVALID_FILE_ATTRIBUTES &&
-            !zupather_paths_equal(g_bg_alphas[i].source_filepath, dest_path) &&
-            image_is_zuma_native_ext(ext)) {
-            CopyFileA(g_bg_alphas[i].source_filepath, dest_path, FALSE);
-            strncpy(g_bg_alphas[i].source_filepath, dest_path, sizeof(g_bg_alphas[i].source_filepath) - 1);
-            strncpy(g_bg_alphas[i].img.filepath, dest_path, sizeof(g_bg_alphas[i].img.filepath) - 1);
-        } else {
+        {
+            (void)ba_plan_item;
             if ((!g_bg_alphas[i].has_img || !g_bg_alphas[i].img.hbm) && g_bg_alphas[i].source_filepath[0] &&
                 GetFileAttributesA(g_bg_alphas[i].source_filepath) != INVALID_FILE_ATTRIBUTES) {
                 if (image_load_from_file(g_bg_alphas[i].source_filepath, &g_bg_alphas[i].img)) {
@@ -3453,8 +3447,7 @@ bool execute_save_canvas_with_plan(
                 }
             }
             if (g_bg_alphas[i].has_img && g_bg_alphas[i].img.hbm) {
-                int max_fr = (ba_plan_item) ? ba_plan_item->max_export_frames : 0;
-                image_export_to_file_ex(&g_bg_alphas[i].img, dest_path, ba_fmt, false, 0, 0, max_fr);
+                image_export_to_file_ex(&g_bg_alphas[i].img, dest_path, ba_fmt, false, 0, 0, 0);
                 strncpy(g_bg_alphas[i].source_filepath, dest_path, sizeof(g_bg_alphas[i].source_filepath) - 1);
                 strncpy(g_bg_alphas[i].img.filepath, dest_path, sizeof(g_bg_alphas[i].img.filepath) - 1);
                 if (_stricmp(ext, "webp") == 0) {

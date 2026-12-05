@@ -691,7 +691,13 @@ static void sanitize_menu_label(const char *src, char *dst, size_t cap) {
     if (!src) { dst[0] = '\0'; return; }
     size_t j = 0;
     for (size_t i = 0; src[i] && j + 1 < cap; ++i) {
-        if (src[i] == '&') continue; /* Strip Win32 mnemonic '&' cleanly */
+        if (src[i] == '&') {
+            if (src[i + 1] == '&') {
+                dst[j++] = '&';
+                i++;
+            }
+            continue; /* Strip single Win32 mnemonic '&' cleanly, preserve literal '&&' */
+        }
         if (src[i] == '\t') {
             /* Keep shortcut hint spaced cleanly */
             if (j + 4 < cap) {

@@ -199,11 +199,9 @@ cp "$BIN_PATH" "$APPDIR/usr/bin/ZuPather"
 chmod 0755 "$APPDIR/usr/bin/ZuPather"
 
 cp -r "$REPO_ROOT/assets" "$APPDIR/usr/share/zupather/assets"
-for doc in README.md CHANGELOG.md LICENSE.md SECURITY.md KEYS.asc; do
-    if [ -f "$REPO_ROOT/$doc" ]; then
-        cp "$REPO_ROOT/$doc" "$APPDIR/usr/share/zupather/docs/$doc"
-    fi
-done
+if [ -f "$REPO_ROOT/LICENSE.md" ]; then
+    cp "$REPO_ROOT/LICENSE.md" "$APPDIR/usr/share/zupather/docs/LICENSE.md"
+fi
 
 bundle_safe_libs "$APPDIR/usr/lib" "$APPDIR/usr/bin/ZuPather"
 extract_ico_to_png "$REPO_ROOT/assets/media/ZUpather.ico" "$APPDIR/zupather.png"
@@ -260,15 +258,22 @@ gcc -O2 -s -Wl,-z,relro,-z,now "$BUILD_DIR/AppRun.c" -o "$APPDIR/AppRun"
 rm -f "$BUILD_DIR/AppRun.c"
 chmod 0755 "$APPDIR/AppRun"
 
-mksquashfs "$APPDIR" "$SQUASH" -root-owned -noappend -no-xattrs -b 65536 -noD -noI -noF -noX >/dev/null
+mksquashfs "$APPDIR" "$SQUASH" -root-owned -noappend -no-xattrs -comp gzip -noI -noId -noD -noF -noX -b 131072 >/dev/null
 cat "$RUNTIME_BIN" "$SQUASH" > "$OUT_APPIMAGE"
 chmod 0755 "$OUT_APPIMAGE"
 rm -f "$SQUASH"
+(
+    cd "$BUILD_DIR"
+    rm -rf squashfs-root
+    "$OUT_APPIMAGE" --appimage-extract >/dev/null
+    test -x squashfs-root/usr/bin/ZuPather
+    rm -rf squashfs-root
+)
 
 echo "=== [ZuPather Linux Build] Packaged AppImage: $OUT_APPIMAGE ($(du -h "$OUT_APPIMAGE" | awk '{print $1}')) ==="
 
 ZP_VER="$(sed -n 's/^[[:space:]]*#[[:space:]]*define[[:space:]]\+ZUPATHER_VERSION_STR[[:space:]]\+"\(v[^"]*\)".*/\1/p' "$REPO_ROOT/src/zupather_state.h" | head -n1 | tr -d '\r')"
-[ -n "$ZP_VER" ] || ZP_VER="v0.6.0.1"
+[ -n "$ZP_VER" ] || ZP_VER="v0.6.1"
 
 mkdir -p "$REPO_BUILD_DIR"
 rm -rf "$REPO_BUILD_DIR/ZuPather-linux" "$REPO_BUILD_DIR"/ZuPather-*-linux.tar.gz* "$REPO_BUILD_DIR/SHA256SUMS.txt"*

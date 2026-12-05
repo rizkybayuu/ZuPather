@@ -105,7 +105,21 @@ typedef struct {
     RECT rc_txt_zuma_dir;
     RECT rc_btn_change_zuma;
 
-    /* Card 4: Notifications & Safeguards */
+    /* Card 4: Views & Layer Visibility */
+    RECT rc_card_views;
+    RECT rc_chk_show_curve;
+    RECT rc_chk_show_skull;
+    RECT rc_chk_show_frog;
+    RECT rc_chk_show_coin;
+    RECT rc_chk_show_cutout;
+    RECT rc_chk_show_sprite;
+    RECT rc_chk_show_bgalpha;
+    RECT rc_chk_rolling_balls;
+    RECT rc_chk_3d_balls;
+    RECT rc_chk_colorblind;
+    RECT rc_chk_animate_media;
+
+    /* Card 5: Notifications & Safeguards */
     RECT rc_card_safeguards;
     RECT rc_safeguard_label;
     RECT rc_safeguard_combo;
@@ -118,6 +132,7 @@ typedef struct {
     RECT rc_btn_cancel;
     RECT rc_btn_save;
 
+    int  cards_total_height;
     int  dialog_width;
     int  dialog_height;
 } ZupatherClaySettingsLayout;

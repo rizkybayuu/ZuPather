@@ -507,7 +507,7 @@ static bool layout_get_zuma_asset_path(const char *filename, char *out_path, siz
         }
     }
 
-    /* 4. Local ZuPather assets\ folder (e.g. assets\outscreen.jpg) */
+    /* 4. Local ZuPather assets\ folder */
     snprintf(candidate, sizeof(candidate), "assets\\%s", filename);
     if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
         strncpy(out_path, candidate, max_len - 1);
@@ -4418,7 +4418,7 @@ static void render_layout_text_element(
                                       rc_l.left, base_l, line_cols[l], vscale);
             } else {
                 SetTextColor(mem_dc, line_cols[l]);
-                DrawTextA(mem_dc, lines[l], -1, &rc_l, DT_LEFT | DT_TOP | DT_SINGLELINE);
+                DrawTextA(mem_dc, lines[l], -1, &rc_l, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
             }
         }
     } else {
@@ -4486,9 +4486,9 @@ static void render_layout_text_element(
                 RECT rc_sh = rc_draw;
                 OffsetRect(&rc_sh, 1, 1);
                 SetTextColor(mem_dc, RGB(0, 0, 0));
-                DrawTextA(mem_dc, disp_text, -1, &rc_sh, DT_LEFT | DT_TOP | DT_SINGLELINE);
+                DrawTextA(mem_dc, disp_text, -1, &rc_sh, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
                 SetTextColor(mem_dc, text_color);
-                DrawTextA(mem_dc, disp_text, -1, &rc_draw, DT_LEFT | DT_TOP | DT_SINGLELINE);
+                DrawTextA(mem_dc, disp_text, -1, &rc_draw, DT_LEFT | DT_TOP | DT_SINGLELINE | DT_NOPREFIX);
 
                 int uy = baseline_y + (int)roundf(3.0f * vscale);
                 HBRUSH br = CreateSolidBrush(text_color);
@@ -4503,17 +4503,17 @@ static void render_layout_text_element(
                     for (int oi = 0; oi < 8; ++oi) {
                         RECT rc_o = rc_txt;
                         OffsetRect(&rc_o, off[oi][0], off[oi][1]);
-                        DrawTextA(mem_dc, disp_text, -1, &rc_o, draw_flags);
+                        DrawTextA(mem_dc, disp_text, -1, &rc_o, draw_flags | DT_NOPREFIX);
                     }
                     SetTextColor(mem_dc, text_color);
-                    DrawTextA(mem_dc, disp_text, -1, &rc_txt, draw_flags);
+                    DrawTextA(mem_dc, disp_text, -1, &rc_txt, draw_flags | DT_NOPREFIX);
                 } else {
                     RECT rc_sh = rc_txt;
                     OffsetRect(&rc_sh, 1, 1);
                     SetTextColor(mem_dc, RGB(0, 0, 0));
-                    DrawTextA(mem_dc, disp_text, -1, &rc_sh, draw_flags);
+                    DrawTextA(mem_dc, disp_text, -1, &rc_sh, draw_flags | DT_NOPREFIX);
                     SetTextColor(mem_dc, text_color);
-                    DrawTextA(mem_dc, disp_text, -1, &rc_txt, draw_flags);
+                    DrawTextA(mem_dc, disp_text, -1, &rc_txt, draw_flags | DT_NOPREFIX);
                 }
             }
         }

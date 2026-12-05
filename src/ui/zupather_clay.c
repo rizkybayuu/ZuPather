@@ -535,8 +535,8 @@ bool zupather_clay_layout_settings(
     if (!out_layout) return false;
     memset(out_layout, 0, sizeof(*out_layout));
 
-    if (width <= 0) width = 528;
-    int est_total_h = 750;
+    if (width <= 0) width = 544;
+    int est_total_h = 1400;
 
     if (!s_clay_initialized) {
         zupather_clay_init();
@@ -651,9 +651,6 @@ bool zupather_clay_layout_settings(
                 CLAY(CLAY_ID("SettingsLblAutoUpdate"), { .layout = { .sizing = { CLAY_SIZING_FIXED(88), CLAY_SIZING_FIXED(24) } } }) {}
                 CLAY(CLAY_ID("SettingsComboAutoUpdate"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
             }
-            CLAY(CLAY_ID("SettingsChkShowGrid"), {
-                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
-            }) {}
             CLAY(CLAY_ID("SettingsChkUseZumaAssets"), {
                 .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
             }) {}
@@ -671,7 +668,54 @@ bool zupather_clay_layout_settings(
             }
         }
 
-        /* Card 4: Notifications & Safeguards (100% Symmetrical 10px:10px:10px layout) */
+        /* Card 4: Views & Layer Visibility (6x2 Symmetrical Grid) */
+        CLAY(CLAY_ID("SettingsCardViews"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .padding = { 12, 12, 39, 10 },
+                .childGap = 5
+            }
+        }) {
+            CLAY(CLAY_ID("SettingsViewRow1"), {
+                .layout = { .layoutDirection = CLAY_LEFT_TO_RIGHT, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }, .childGap = 12 }
+            }) {
+                CLAY(CLAY_ID("SettingsChkShowGrid"),     { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+                CLAY(CLAY_ID("SettingsChkRollingBalls"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+            }
+            CLAY(CLAY_ID("SettingsViewRow2"), {
+                .layout = { .layoutDirection = CLAY_LEFT_TO_RIGHT, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }, .childGap = 12 }
+            }) {
+                CLAY(CLAY_ID("SettingsChk3DBalls"),      { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+                CLAY(CLAY_ID("SettingsChkColorblind"),   { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+            }
+            CLAY(CLAY_ID("SettingsViewRow3"), {
+                .layout = { .layoutDirection = CLAY_LEFT_TO_RIGHT, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }, .childGap = 12 }
+            }) {
+                CLAY(CLAY_ID("SettingsChkShowCurve"),    { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+                CLAY(CLAY_ID("SettingsChkShowSkull"),    { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+            }
+            CLAY(CLAY_ID("SettingsViewRow4"), {
+                .layout = { .layoutDirection = CLAY_LEFT_TO_RIGHT, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }, .childGap = 12 }
+            }) {
+                CLAY(CLAY_ID("SettingsChkShowFrog"),     { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+                CLAY(CLAY_ID("SettingsChkShowCoin"),     { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+            }
+            CLAY(CLAY_ID("SettingsViewRow5"), {
+                .layout = { .layoutDirection = CLAY_LEFT_TO_RIGHT, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }, .childGap = 12 }
+            }) {
+                CLAY(CLAY_ID("SettingsChkShowCutout"),   { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+                CLAY(CLAY_ID("SettingsChkShowSprite"),   { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+            }
+            CLAY(CLAY_ID("SettingsViewRow6"), {
+                .layout = { .layoutDirection = CLAY_LEFT_TO_RIGHT, .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) }, .childGap = 12 }
+            }) {
+                CLAY(CLAY_ID("SettingsChkShowBgAlpha"),  { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+                CLAY(CLAY_ID("SettingsChkAnimateMedia"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } } }) {}
+            }
+        }
+
+        /* Card 5: Notifications & Safeguards (100% Symmetrical 10px:10px:10px layout) */
         CLAY(CLAY_ID("SettingsCardSafe"), {
             .layout = {
                 .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -773,6 +817,20 @@ bool zupather_clay_layout_settings(
     out_layout->rc_txt_zuma_dir = GET_RECT("SettingsTxtZumaDir");
     out_layout->rc_btn_change_zuma = GET_RECT("SettingsBtnChangeZuma");
 
+    out_layout->rc_card_views = GET_RECT("SettingsCardViews");
+    out_layout->rc_chk_show_grid = GET_RECT("SettingsChkShowGrid");
+    out_layout->rc_chk_rolling_balls = GET_RECT("SettingsChkRollingBalls");
+    out_layout->rc_chk_3d_balls = GET_RECT("SettingsChk3DBalls");
+    out_layout->rc_chk_show_curve = GET_RECT("SettingsChkShowCurve");
+    out_layout->rc_chk_show_skull = GET_RECT("SettingsChkShowSkull");
+    out_layout->rc_chk_show_frog = GET_RECT("SettingsChkShowFrog");
+    out_layout->rc_chk_show_coin = GET_RECT("SettingsChkShowCoin");
+    out_layout->rc_chk_show_cutout = GET_RECT("SettingsChkShowCutout");
+    out_layout->rc_chk_show_sprite = GET_RECT("SettingsChkShowSprite");
+    out_layout->rc_chk_show_bgalpha = GET_RECT("SettingsChkShowBgAlpha");
+    out_layout->rc_chk_colorblind = GET_RECT("SettingsChkColorblind");
+    out_layout->rc_chk_animate_media = GET_RECT("SettingsChkAnimateMedia");
+
     out_layout->rc_card_safeguards = GET_RECT("SettingsCardSafe");
     out_layout->rc_safeguard_label = GET_RECT("SettingsSafeLabel");
     out_layout->rc_safeguard_combo = GET_RECT("SettingsSafeCombo");
@@ -786,6 +844,7 @@ bool zupather_clay_layout_settings(
 
     #undef GET_RECT
 
+    out_layout->cards_total_height = (out_layout->rc_card_safeguards.bottom - out_layout->rc_card_perf.top) + 16;
     out_layout->dialog_width = width;
     out_layout->dialog_height = out_layout->rc_btn_save.bottom + pad_bottom;
     return true;

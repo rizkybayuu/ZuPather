@@ -87,6 +87,11 @@ CanvasDragSnapshot g_canvas_drag_snap;
 bool        g_has_frog         = false;
 int         g_frog_gx          = DEFAULT_CANVAS_WIDTH / 2;
 int         g_frog_gy          = DEFAULT_CANVAS_HEIGHT / 2;
+float       g_frog_fx          = (float)(DEFAULT_CANVAS_WIDTH / 2);
+float       g_frog_fy          = (float)(DEFAULT_CANVAS_HEIGHT / 2);
+int         g_frog_sync_gx     = DEFAULT_CANVAS_WIDTH / 2;
+int         g_frog_sync_gy     = DEFAULT_CANVAS_HEIGHT / 2;
+bool        g_frog_has_subpixel = false;
 bool        g_placing_frog     = false;
 bool        g_frog_hovered     = false;
 bool        g_frog_selected    = false;
@@ -863,6 +868,8 @@ char g_ui_save_asset_sel[64]     = "";
 int  g_ui_save_asset_scroll_x    = 0;
 char g_ui_variants_sel[64]       = "";
 int  g_ui_variants_scroll        = 0;
+int  g_ui_settings_safeguard_idx = 0;
+int  g_ui_settings_scroll_y      = 0;
 
 /* Level Preview Assets (Adaptive Rolling Balls & Skull; 6 default, up to 256 from Zuma folder) */
 int         g_preview_ball_color_count                = DEFAULT_PREVIEW_BALL_COLORS;
@@ -964,6 +971,7 @@ bool  g_show_cutout        = true;
 bool  g_show_sprite        = true;
 bool  g_show_bgalpha       = true;
 bool  g_show_rolling_balls = false;
+bool  g_3d_rolling_balls   = false;
 bool  g_animate_media      = true;
 bool  g_colorblind_mode    = false;
 float g_zoom           = 1.0f;
@@ -2162,6 +2170,7 @@ void reload_all_game_assets(void) {
         g_ball_cb_indices[i] = i % COLORBLIND_SYMBOL_COUNT;
     }
     free_colorblind_symbols();
+    free_3d_rolling_ball_cache();
     g_preview_ball_color_count = DEFAULT_PREVIEW_BALL_COLORS;
 
     load_frog_sprite();
@@ -3723,6 +3732,7 @@ void load_level_preview_assets(void) {
             image_free(&g_skull_img);
             g_has_skull_img = false;
         }
+        free_3d_rolling_ball_cache();
         g_preview_ball_color_count = DEFAULT_PREVIEW_BALL_COLORS;
     }
 
@@ -5239,32 +5249,170 @@ void shift_all_canvas_objects(int dx, int dy) {
     }
 }
 
+void zupather_sync_subpixel_state(void) {
+    if (!g_frog_has_subpixel) {
+        g_frog_fx = (float)g_frog_gx;
+        g_frog_fy = (float)g_frog_gy;
+        g_frog_sync_gx = g_frog_gx;
+        g_frog_sync_gy = g_frog_gy;
+        g_frog_has_subpixel = true;
+    } else {
+        if (g_frog_sync_gx != g_frog_gx) {
+            g_frog_fx = (float)g_frog_gx;
+            g_frog_sync_gx = g_frog_gx;
+        }
+        if (g_frog_sync_gy != g_frog_gy) {
+            g_frog_fy = (float)g_frog_gy;
+            g_frog_sync_gy = g_frog_gy;
+        }
+    }
+
+    for (int i = 0; i < g_treasure_point_count; ++i) {
+        TreasurePoint *tp = &g_treasure_points[i];
+        if (!tp->has_subpixel) {
+            tp->fx = (float)tp->x;
+            tp->fy = (float)tp->y;
+            tp->sync_x = tp->x;
+            tp->sync_y = tp->y;
+            tp->has_subpixel = true;
+        } else {
+            if (tp->sync_x != tp->x) {
+                tp->fx = (float)tp->x;
+                tp->sync_x = tp->x;
+            }
+            if (tp->sync_y != tp->y) {
+                tp->fy = (float)tp->y;
+                tp->sync_y = tp->y;
+            }
+        }
+    }
+
+    for (int i = 0; i < g_cutout_count; ++i) {
+        LevelCutout *co = &g_cutouts[i];
+        if (!co->has_subpixel_pos) {
+            co->fx = (float)co->x;
+            co->fy = (float)co->y;
+            co->sync_x = co->x;
+            co->sync_y = co->y;
+            co->has_subpixel_pos = true;
+        } else {
+            if (co->sync_x != co->x) { co->fx = (float)co->x; co->sync_x = co->x; }
+            if (co->sync_y != co->y) { co->fy = (float)co->y; co->sync_y = co->y; }
+        }
+        if (co->has_img && co->img.width > 0 && co->img.height > 0) {
+            if (!co->has_subpixel_size) {
+                co->fw = (float)co->img.width;
+                co->fh = (float)co->img.height;
+                co->sync_w = co->img.width;
+                co->sync_h = co->img.height;
+                co->has_subpixel_size = true;
+            } else {
+                if (co->sync_w != co->img.width)  { co->fw = (float)co->img.width;  co->sync_w = co->img.width; }
+                if (co->sync_h != co->img.height) { co->fh = (float)co->img.height; co->sync_h = co->img.height; }
+            }
+        }
+    }
+
+    for (int i = 0; i < g_sprite_count; ++i) {
+        LevelSprite *sp = &g_sprites[i];
+        if (!sp->has_subpixel_pos) {
+            sp->fx = (float)sp->x;
+            sp->fy = (float)sp->y;
+            sp->sync_x = sp->x;
+            sp->sync_y = sp->y;
+            sp->has_subpixel_pos = true;
+        } else {
+            if (sp->sync_x != sp->x) { sp->fx = (float)sp->x; sp->sync_x = sp->x; }
+            if (sp->sync_y != sp->y) { sp->fy = (float)sp->y; sp->sync_y = sp->y; }
+        }
+        if (sp->has_img && sp->img.width > 0 && sp->img.height > 0) {
+            if (!sp->has_subpixel_size) {
+                sp->fw = (float)sp->img.width;
+                sp->fh = (float)sp->img.height;
+                sp->sync_w = sp->img.width;
+                sp->sync_h = sp->img.height;
+                sp->has_subpixel_size = true;
+            } else {
+                if (sp->sync_w != sp->img.width)  { sp->fw = (float)sp->img.width;  sp->sync_w = sp->img.width; }
+                if (sp->sync_h != sp->img.height) { sp->fh = (float)sp->img.height; sp->sync_h = sp->img.height; }
+            }
+        }
+    }
+
+    for (int i = 0; i < g_bg_alpha_count; ++i) {
+        LevelBackgroundAlpha *ba = &g_bg_alphas[i];
+        if (!ba->has_subpixel_pos) {
+            ba->fx = (float)ba->x;
+            ba->fy = (float)ba->y;
+            ba->sync_x = ba->x;
+            ba->sync_y = ba->y;
+            ba->has_subpixel_pos = true;
+        } else {
+            if (ba->sync_x != ba->x) { ba->fx = (float)ba->x; ba->sync_x = ba->x; }
+            if (ba->sync_y != ba->y) { ba->fy = (float)ba->y; ba->sync_y = ba->y; }
+        }
+        if (ba->has_img && ba->img.width > 0 && ba->img.height > 0) {
+            if (!ba->has_subpixel_size) {
+                ba->fw = (float)ba->img.width;
+                ba->fh = (float)ba->img.height;
+                ba->sync_w = ba->img.width;
+                ba->sync_h = ba->img.height;
+                ba->has_subpixel_size = true;
+            } else {
+                if (ba->sync_w != ba->img.width)  { ba->fw = (float)ba->img.width;  ba->sync_w = ba->img.width; }
+                if (ba->sync_h != ba->img.height) { ba->fh = (float)ba->img.height; ba->sync_h = ba->img.height; }
+            }
+        }
+    }
+}
+
+void zupather_reset_all_subpixel_state(void) {
+    g_frog_has_subpixel = false;
+    for (int i = 0; i < MAX_TREASURE_POINTS; ++i) {
+        g_treasure_points[i].has_subpixel = false;
+    }
+    for (int i = 0; i < MAX_CUTOUTS; ++i) {
+        g_cutouts[i].has_subpixel_pos = false;
+        g_cutouts[i].has_subpixel_size = false;
+    }
+    for (int i = 0; i < MAX_SPRITES; ++i) {
+        g_sprites[i].has_subpixel_pos = false;
+        g_sprites[i].has_subpixel_size = false;
+    }
+    for (int i = 0; i < MAX_BG_ALPHAS; ++i) {
+        g_bg_alphas[i].has_subpixel_pos = false;
+        g_bg_alphas[i].has_subpixel_size = false;
+    }
+    zupather_sync_subpixel_state();
+}
+
 void snapshot_canvas_drag_state(void) {
+    zupather_sync_subpixel_state();
     g_canvas_drag_snap.canvas_w = g_canvas_w;
     g_canvas_drag_snap.canvas_h = g_canvas_h;
-    g_canvas_drag_snap.frog_x = g_frog_gx;
-    g_canvas_drag_snap.frog_y = g_frog_gy;
+    g_canvas_drag_snap.frog_x = g_frog_fx;
+    g_canvas_drag_snap.frog_y = g_frog_fy;
     for (int i = 0; i < g_treasure_point_count; ++i) {
-        g_canvas_drag_snap.coin_x[i] = g_treasure_points[i].x;
-        g_canvas_drag_snap.coin_y[i] = g_treasure_points[i].y;
+        g_canvas_drag_snap.coin_x[i] = g_treasure_points[i].fx;
+        g_canvas_drag_snap.coin_y[i] = g_treasure_points[i].fy;
     }
     for (int i = 0; i < g_cutout_count; ++i) {
-        g_canvas_drag_snap.cutout_x[i] = g_cutouts[i].x;
-        g_canvas_drag_snap.cutout_y[i] = g_cutouts[i].y;
-        g_canvas_drag_snap.cutout_w[i] = g_cutouts[i].has_img ? g_cutouts[i].img.width : 0;
-        g_canvas_drag_snap.cutout_h[i] = g_cutouts[i].has_img ? g_cutouts[i].img.height : 0;
+        g_canvas_drag_snap.cutout_x[i] = g_cutouts[i].fx;
+        g_canvas_drag_snap.cutout_y[i] = g_cutouts[i].fy;
+        g_canvas_drag_snap.cutout_w[i] = g_cutouts[i].has_img ? g_cutouts[i].fw : 0.0f;
+        g_canvas_drag_snap.cutout_h[i] = g_cutouts[i].has_img ? g_cutouts[i].fh : 0.0f;
     }
     for (int i = 0; i < g_sprite_count; ++i) {
-        g_canvas_drag_snap.sprite_x[i] = g_sprites[i].x;
-        g_canvas_drag_snap.sprite_y[i] = g_sprites[i].y;
-        g_canvas_drag_snap.sprite_w[i] = g_sprites[i].has_img ? g_sprites[i].img.width : 0;
-        g_canvas_drag_snap.sprite_h[i] = g_sprites[i].has_img ? g_sprites[i].img.height : 0;
+        g_canvas_drag_snap.sprite_x[i] = g_sprites[i].fx;
+        g_canvas_drag_snap.sprite_y[i] = g_sprites[i].fy;
+        g_canvas_drag_snap.sprite_w[i] = g_sprites[i].has_img ? g_sprites[i].fw : 0.0f;
+        g_canvas_drag_snap.sprite_h[i] = g_sprites[i].has_img ? g_sprites[i].fh : 0.0f;
     }
     for (int i = 0; i < g_bg_alpha_count; ++i) {
-        g_canvas_drag_snap.bgalpha_x[i] = g_bg_alphas[i].x;
-        g_canvas_drag_snap.bgalpha_y[i] = g_bg_alphas[i].y;
-        g_canvas_drag_snap.bgalpha_w[i] = g_bg_alphas[i].has_img ? g_bg_alphas[i].img.width : 0;
-        g_canvas_drag_snap.bgalpha_h[i] = g_bg_alphas[i].has_img ? g_bg_alphas[i].img.height : 0;
+        g_canvas_drag_snap.bgalpha_x[i] = g_bg_alphas[i].fx;
+        g_canvas_drag_snap.bgalpha_y[i] = g_bg_alphas[i].fy;
+        g_canvas_drag_snap.bgalpha_w[i] = g_bg_alphas[i].has_img ? g_bg_alphas[i].fw : 0.0f;
+        g_canvas_drag_snap.bgalpha_h[i] = g_bg_alphas[i].has_img ? g_bg_alphas[i].fh : 0.0f;
     }
     g_canvas_drag_snap.pan_x = g_pan_x;
     g_canvas_drag_snap.pan_y = g_pan_y;
@@ -5309,21 +5457,41 @@ void apply_canvas_transform(int old_w, int old_h, int new_w, int new_h, float un
     /* 1. Elements (Frog & Coins) */
     if (g_cv_affect_element) {
         if (g_has_frog) {
-            g_frog_gx = (int)roundf((float)g_canvas_drag_snap.frog_x * sx);
-            g_frog_gy = (int)roundf((float)g_canvas_drag_snap.frog_y * sy);
+            g_frog_fx = g_canvas_drag_snap.frog_x * sx;
+            g_frog_fy = g_canvas_drag_snap.frog_y * sy;
+            g_frog_gx = (int)roundf(g_frog_fx);
+            g_frog_gy = (int)roundf(g_frog_fy);
+            g_frog_sync_gx = g_frog_gx;
+            g_frog_sync_gy = g_frog_gy;
+            g_frog_has_subpixel = true;
         }
         for (int i = 0; i < g_treasure_point_count; ++i) {
-            g_treasure_points[i].x = (int)roundf((float)g_canvas_drag_snap.coin_x[i] * sx);
-            g_treasure_points[i].y = (int)roundf((float)g_canvas_drag_snap.coin_y[i] * sy);
+            g_treasure_points[i].fx = g_canvas_drag_snap.coin_x[i] * sx;
+            g_treasure_points[i].fy = g_canvas_drag_snap.coin_y[i] * sy;
+            g_treasure_points[i].x = (int)roundf(g_treasure_points[i].fx);
+            g_treasure_points[i].y = (int)roundf(g_treasure_points[i].fy);
+            g_treasure_points[i].sync_x = g_treasure_points[i].x;
+            g_treasure_points[i].sync_y = g_treasure_points[i].y;
+            g_treasure_points[i].has_subpixel = true;
         }
     } else {
         if (g_has_frog) {
-            g_frog_gx = (int)roundf((float)g_canvas_drag_snap.frog_x + unchk_shift_x);
-            g_frog_gy = (int)roundf((float)g_canvas_drag_snap.frog_y + unchk_shift_y);
+            g_frog_fx = g_canvas_drag_snap.frog_x + unchk_shift_x;
+            g_frog_fy = g_canvas_drag_snap.frog_y + unchk_shift_y;
+            g_frog_gx = (int)roundf(g_frog_fx);
+            g_frog_gy = (int)roundf(g_frog_fy);
+            g_frog_sync_gx = g_frog_gx;
+            g_frog_sync_gy = g_frog_gy;
+            g_frog_has_subpixel = true;
         }
         for (int i = 0; i < g_treasure_point_count; ++i) {
-            g_treasure_points[i].x = (int)roundf((float)g_canvas_drag_snap.coin_x[i] + unchk_shift_x);
-            g_treasure_points[i].y = (int)roundf((float)g_canvas_drag_snap.coin_y[i] + unchk_shift_y);
+            g_treasure_points[i].fx = g_canvas_drag_snap.coin_x[i] + unchk_shift_x;
+            g_treasure_points[i].fy = g_canvas_drag_snap.coin_y[i] + unchk_shift_y;
+            g_treasure_points[i].x = (int)roundf(g_treasure_points[i].fx);
+            g_treasure_points[i].y = (int)roundf(g_treasure_points[i].fy);
+            g_treasure_points[i].sync_x = g_treasure_points[i].x;
+            g_treasure_points[i].sync_y = g_treasure_points[i].y;
+            g_treasure_points[i].has_subpixel = true;
         }
     }
 
@@ -5384,74 +5552,158 @@ void apply_canvas_transform(int old_w, int old_h, int new_w, int new_h, float un
     /* 3. Overlays (Cutouts, Sprites, BackgroundAlphas) */
     if (g_cv_affect_overlay) {
         for (int i = 0; i < g_cutout_count; ++i) {
-            g_cutouts[i].x = (int)roundf((float)g_canvas_drag_snap.cutout_x[i] * sx);
-            g_cutouts[i].y = (int)roundf((float)g_canvas_drag_snap.cutout_y[i] * sy);
-            if (is_resize && g_cutouts[i].has_img && g_canvas_drag_snap.cutout_w[i] > 0 && g_canvas_drag_snap.cutout_h[i] > 0) {
-                int nw = (int)roundf((float)g_canvas_drag_snap.cutout_w[i] * sx);
-                int nh = (int)roundf((float)g_canvas_drag_snap.cutout_h[i] * sy);
+            g_cutouts[i].fx = g_canvas_drag_snap.cutout_x[i] * sx;
+            g_cutouts[i].fy = g_canvas_drag_snap.cutout_y[i] * sy;
+            g_cutouts[i].x = (int)roundf(g_cutouts[i].fx);
+            g_cutouts[i].y = (int)roundf(g_cutouts[i].fy);
+            g_cutouts[i].sync_x = g_cutouts[i].x;
+            g_cutouts[i].sync_y = g_cutouts[i].y;
+            g_cutouts[i].has_subpixel_pos = true;
+            if (is_resize && g_cutouts[i].has_img && g_canvas_drag_snap.cutout_w[i] > 0.0f && g_canvas_drag_snap.cutout_h[i] > 0.0f) {
+                float nfw = g_canvas_drag_snap.cutout_w[i] * sx;
+                float nfh = g_canvas_drag_snap.cutout_h[i] * sy;
+                if (nfw < 1.0f) nfw = 1.0f;
+                if (nfh < 1.0f) nfh = 1.0f;
+                int nw = (int)roundf(nfw);
+                int nh = (int)roundf(nfh);
                 if (nw < 1) nw = 1;
                 if (nh < 1) nh = 1;
+                g_cutouts[i].fw = nfw;
+                g_cutouts[i].fh = nfh;
                 if (g_cutouts[i].img.width != nw || g_cutouts[i].img.height != nh) {
                     image_resize_in_place(&g_cutouts[i].img, nw, nh);
                     cutout_generate_masks(&g_cutouts[i]);
                 }
+                g_cutouts[i].sync_w = g_cutouts[i].img.width;
+                g_cutouts[i].sync_h = g_cutouts[i].img.height;
+                g_cutouts[i].has_subpixel_size = true;
             }
         }
         for (int i = 0; i < g_sprite_count; ++i) {
-            g_sprites[i].x = (int)roundf((float)g_canvas_drag_snap.sprite_x[i] * sx);
-            g_sprites[i].y = (int)roundf((float)g_canvas_drag_snap.sprite_y[i] * sy);
-            if (is_resize && g_sprites[i].has_img && g_canvas_drag_snap.sprite_w[i] > 0 && g_canvas_drag_snap.sprite_h[i] > 0) {
-                int nw = (int)roundf((float)g_canvas_drag_snap.sprite_w[i] * sx);
-                int nh = (int)roundf((float)g_canvas_drag_snap.sprite_h[i] * sy);
+            g_sprites[i].fx = g_canvas_drag_snap.sprite_x[i] * sx;
+            g_sprites[i].fy = g_canvas_drag_snap.sprite_y[i] * sy;
+            g_sprites[i].x = (int)roundf(g_sprites[i].fx);
+            g_sprites[i].y = (int)roundf(g_sprites[i].fy);
+            g_sprites[i].sync_x = g_sprites[i].x;
+            g_sprites[i].sync_y = g_sprites[i].y;
+            g_sprites[i].has_subpixel_pos = true;
+            if (is_resize && g_sprites[i].has_img && g_canvas_drag_snap.sprite_w[i] > 0.0f && g_canvas_drag_snap.sprite_h[i] > 0.0f) {
+                float nfw = g_canvas_drag_snap.sprite_w[i] * sx;
+                float nfh = g_canvas_drag_snap.sprite_h[i] * sy;
+                if (nfw < 1.0f) nfw = 1.0f;
+                if (nfh < 1.0f) nfh = 1.0f;
+                int nw = (int)roundf(nfw);
+                int nh = (int)roundf(nfh);
                 if (nw < 1) nw = 1;
                 if (nh < 1) nh = 1;
+                g_sprites[i].fw = nfw;
+                g_sprites[i].fh = nfh;
                 if (g_sprites[i].img.width != nw || g_sprites[i].img.height != nh) {
                     image_resize_in_place(&g_sprites[i].img, nw, nh);
                 }
+                g_sprites[i].sync_w = g_sprites[i].img.width;
+                g_sprites[i].sync_h = g_sprites[i].img.height;
+                g_sprites[i].has_subpixel_size = true;
             }
         }
         for (int i = 0; i < g_bg_alpha_count; ++i) {
-            g_bg_alphas[i].x = (int)roundf((float)g_canvas_drag_snap.bgalpha_x[i] * sx);
-            g_bg_alphas[i].y = (int)roundf((float)g_canvas_drag_snap.bgalpha_y[i] * sy);
-            if (is_resize && g_bg_alphas[i].has_img && g_canvas_drag_snap.bgalpha_w[i] > 0 && g_canvas_drag_snap.bgalpha_h[i] > 0) {
-                int nw = (int)roundf((float)g_canvas_drag_snap.bgalpha_w[i] * sx);
-                int nh = (int)roundf((float)g_canvas_drag_snap.bgalpha_h[i] * sy);
+            g_bg_alphas[i].fx = g_canvas_drag_snap.bgalpha_x[i] * sx;
+            g_bg_alphas[i].fy = g_canvas_drag_snap.bgalpha_y[i] * sy;
+            g_bg_alphas[i].x = (int)roundf(g_bg_alphas[i].fx);
+            g_bg_alphas[i].y = (int)roundf(g_bg_alphas[i].fy);
+            g_bg_alphas[i].sync_x = g_bg_alphas[i].x;
+            g_bg_alphas[i].sync_y = g_bg_alphas[i].y;
+            g_bg_alphas[i].has_subpixel_pos = true;
+            if (is_resize && g_bg_alphas[i].has_img && g_canvas_drag_snap.bgalpha_w[i] > 0.0f && g_canvas_drag_snap.bgalpha_h[i] > 0.0f) {
+                float nfw = g_canvas_drag_snap.bgalpha_w[i] * sx;
+                float nfh = g_canvas_drag_snap.bgalpha_h[i] * sy;
+                if (nfw < 1.0f) nfw = 1.0f;
+                if (nfh < 1.0f) nfh = 1.0f;
+                int nw = (int)roundf(nfw);
+                int nh = (int)roundf(nfh);
                 if (nw < 1) nw = 1;
                 if (nh < 1) nh = 1;
+                g_bg_alphas[i].fw = nfw;
+                g_bg_alphas[i].fh = nfh;
                 if (g_bg_alphas[i].img.width != nw || g_bg_alphas[i].img.height != nh) {
                     image_resize_in_place(&g_bg_alphas[i].img, nw, nh);
                     bgalpha_generate_masks(&g_bg_alphas[i]);
                 }
+                g_bg_alphas[i].sync_w = g_bg_alphas[i].img.width;
+                g_bg_alphas[i].sync_h = g_bg_alphas[i].img.height;
+                g_bg_alphas[i].has_subpixel_size = true;
             }
         }
     } else {
         for (int i = 0; i < g_cutout_count; ++i) {
-            g_cutouts[i].x = (int)roundf((float)g_canvas_drag_snap.cutout_x[i] + unchk_shift_x);
-            g_cutouts[i].y = (int)roundf((float)g_canvas_drag_snap.cutout_y[i] + unchk_shift_y);
-            if (is_resize && g_cutouts[i].has_img && g_canvas_drag_snap.cutout_w[i] > 0 && g_canvas_drag_snap.cutout_h[i] > 0) {
-                if (g_cutouts[i].img.width != g_canvas_drag_snap.cutout_w[i] || g_cutouts[i].img.height != g_canvas_drag_snap.cutout_h[i]) {
-                    image_resize_in_place(&g_cutouts[i].img, g_canvas_drag_snap.cutout_w[i], g_canvas_drag_snap.cutout_h[i]);
+            g_cutouts[i].fx = g_canvas_drag_snap.cutout_x[i] + unchk_shift_x;
+            g_cutouts[i].fy = g_canvas_drag_snap.cutout_y[i] + unchk_shift_y;
+            g_cutouts[i].x = (int)roundf(g_cutouts[i].fx);
+            g_cutouts[i].y = (int)roundf(g_cutouts[i].fy);
+            g_cutouts[i].sync_x = g_cutouts[i].x;
+            g_cutouts[i].sync_y = g_cutouts[i].y;
+            g_cutouts[i].has_subpixel_pos = true;
+            if (is_resize && g_cutouts[i].has_img && g_canvas_drag_snap.cutout_w[i] > 0.0f && g_canvas_drag_snap.cutout_h[i] > 0.0f) {
+                int nw = (int)roundf(g_canvas_drag_snap.cutout_w[i]);
+                int nh = (int)roundf(g_canvas_drag_snap.cutout_h[i]);
+                if (nw < 1) nw = 1;
+                if (nh < 1) nh = 1;
+                g_cutouts[i].fw = g_canvas_drag_snap.cutout_w[i];
+                g_cutouts[i].fh = g_canvas_drag_snap.cutout_h[i];
+                if (g_cutouts[i].img.width != nw || g_cutouts[i].img.height != nh) {
+                    image_resize_in_place(&g_cutouts[i].img, nw, nh);
                     cutout_generate_masks(&g_cutouts[i]);
                 }
+                g_cutouts[i].sync_w = g_cutouts[i].img.width;
+                g_cutouts[i].sync_h = g_cutouts[i].img.height;
+                g_cutouts[i].has_subpixel_size = true;
             }
         }
         for (int i = 0; i < g_sprite_count; ++i) {
-            g_sprites[i].x = (int)roundf((float)g_canvas_drag_snap.sprite_x[i] + unchk_shift_x);
-            g_sprites[i].y = (int)roundf((float)g_canvas_drag_snap.sprite_y[i] + unchk_shift_y);
-            if (is_resize && g_sprites[i].has_img && g_canvas_drag_snap.sprite_w[i] > 0 && g_canvas_drag_snap.sprite_h[i] > 0) {
-                if (g_sprites[i].img.width != g_canvas_drag_snap.sprite_w[i] || g_sprites[i].img.height != g_canvas_drag_snap.sprite_h[i]) {
-                    image_resize_in_place(&g_sprites[i].img, g_canvas_drag_snap.sprite_w[i], g_canvas_drag_snap.sprite_h[i]);
+            g_sprites[i].fx = g_canvas_drag_snap.sprite_x[i] + unchk_shift_x;
+            g_sprites[i].fy = g_canvas_drag_snap.sprite_y[i] + unchk_shift_y;
+            g_sprites[i].x = (int)roundf(g_sprites[i].fx);
+            g_sprites[i].y = (int)roundf(g_sprites[i].fy);
+            g_sprites[i].sync_x = g_sprites[i].x;
+            g_sprites[i].sync_y = g_sprites[i].y;
+            g_sprites[i].has_subpixel_pos = true;
+            if (is_resize && g_sprites[i].has_img && g_canvas_drag_snap.sprite_w[i] > 0.0f && g_canvas_drag_snap.sprite_h[i] > 0.0f) {
+                int nw = (int)roundf(g_canvas_drag_snap.sprite_w[i]);
+                int nh = (int)roundf(g_canvas_drag_snap.sprite_h[i]);
+                if (nw < 1) nw = 1;
+                if (nh < 1) nh = 1;
+                g_sprites[i].fw = g_canvas_drag_snap.sprite_w[i];
+                g_sprites[i].fh = g_canvas_drag_snap.sprite_h[i];
+                if (g_sprites[i].img.width != nw || g_sprites[i].img.height != nh) {
+                    image_resize_in_place(&g_sprites[i].img, nw, nh);
                 }
+                g_sprites[i].sync_w = g_sprites[i].img.width;
+                g_sprites[i].sync_h = g_sprites[i].img.height;
+                g_sprites[i].has_subpixel_size = true;
             }
         }
         for (int i = 0; i < g_bg_alpha_count; ++i) {
-            g_bg_alphas[i].x = (int)roundf((float)g_canvas_drag_snap.bgalpha_x[i] + unchk_shift_x);
-            g_bg_alphas[i].y = (int)roundf((float)g_canvas_drag_snap.bgalpha_y[i] + unchk_shift_y);
-            if (is_resize && g_bg_alphas[i].has_img && g_canvas_drag_snap.bgalpha_w[i] > 0 && g_canvas_drag_snap.bgalpha_h[i] > 0) {
-                if (g_bg_alphas[i].img.width != g_canvas_drag_snap.bgalpha_w[i] || g_bg_alphas[i].img.height != g_canvas_drag_snap.bgalpha_h[i]) {
-                    image_resize_in_place(&g_bg_alphas[i].img, g_canvas_drag_snap.bgalpha_w[i], g_canvas_drag_snap.bgalpha_h[i]);
+            g_bg_alphas[i].fx = g_canvas_drag_snap.bgalpha_x[i] + unchk_shift_x;
+            g_bg_alphas[i].fy = g_canvas_drag_snap.bgalpha_y[i] + unchk_shift_y;
+            g_bg_alphas[i].x = (int)roundf(g_bg_alphas[i].fx);
+            g_bg_alphas[i].y = (int)roundf(g_bg_alphas[i].fy);
+            g_bg_alphas[i].sync_x = g_bg_alphas[i].x;
+            g_bg_alphas[i].sync_y = g_bg_alphas[i].y;
+            g_bg_alphas[i].has_subpixel_pos = true;
+            if (is_resize && g_bg_alphas[i].has_img && g_canvas_drag_snap.bgalpha_w[i] > 0.0f && g_canvas_drag_snap.bgalpha_h[i] > 0.0f) {
+                int nw = (int)roundf(g_canvas_drag_snap.bgalpha_w[i]);
+                int nh = (int)roundf(g_canvas_drag_snap.bgalpha_h[i]);
+                if (nw < 1) nw = 1;
+                if (nh < 1) nh = 1;
+                g_bg_alphas[i].fw = g_canvas_drag_snap.bgalpha_w[i];
+                g_bg_alphas[i].fh = g_canvas_drag_snap.bgalpha_h[i];
+                if (g_bg_alphas[i].img.width != nw || g_bg_alphas[i].img.height != nh) {
+                    image_resize_in_place(&g_bg_alphas[i].img, nw, nh);
                     bgalpha_generate_masks(&g_bg_alphas[i]);
                 }
+                g_bg_alphas[i].sync_w = g_bg_alphas[i].img.width;
+                g_bg_alphas[i].sync_h = g_bg_alphas[i].img.height;
+                g_bg_alphas[i].has_subpixel_size = true;
             }
         }
     }
@@ -5792,6 +6044,7 @@ void load_zuma_config(void) {
     int bgalpha_val= GetPrivateProfileIntA("Preferences", "ShowBgAlpha",1, ini_path);
     int anim_val   = GetPrivateProfileIntA("Preferences", "AnimateMedia",1, ini_path);
     int cb_val     = GetPrivateProfileIntA("Preferences", "ColorblindMode",0, ini_path);
+    int b3d_val    = GetPrivateProfileIntA("Preferences", "RollingBalls3D",0, ini_path);
     g_show_curve   = (curve_val != 0);
     g_show_skull   = (skull_val != 0);
     g_show_frog    = (frog_val != 0);
@@ -5801,6 +6054,7 @@ void load_zuma_config(void) {
     g_show_bgalpha = (bgalpha_val != 0);
     g_animate_media = (anim_val != 0);
     g_colorblind_mode = (cb_val != 0);
+    g_3d_rolling_balls = (b3d_val != 0);
     g_show_rolling_balls = false;
 
     /* Load Use Zuma Assets preference (default 1 / checked) */
@@ -5873,6 +6127,11 @@ void load_zuma_config(void) {
     g_ui_variants_scroll = (int)GetPrivateProfileIntA("UIState", "VariantsScrollTop", 0, ini_path);
     if (g_ui_variants_scroll < 0) g_ui_variants_scroll = 0;
 
+    g_ui_settings_safeguard_idx = (int)GetPrivateProfileIntA("UIState", "SettingsSafeguardIdx", 0, ini_path);
+    if (g_ui_settings_safeguard_idx < 0 || g_ui_settings_safeguard_idx >= 11) g_ui_settings_safeguard_idx = 0;
+    g_ui_settings_scroll_y = (int)GetPrivateProfileIntA("UIState", "SettingsScrollY", 0, ini_path);
+    if (g_ui_settings_scroll_y < 0) g_ui_settings_scroll_y = 0;
+
     int hv = 0;
     hv = (int)GetPrivateProfileIntA("UIState", "HudGuideScrollY", 0, ini_path);        g_hud_guide_scroll_y         = (hv > 0) ? hv : 0;
     hv = (int)GetPrivateProfileIntA("UIState", "HudAttrScrollY", 0, ini_path);         g_hud_attr_scroll_y          = (hv > 0) ? hv : 0;
@@ -5906,6 +6165,7 @@ void save_zuma_config(void) {
     WritePrivateProfileStringA("Preferences", "ShowBgAlpha", g_show_bgalpha ? "1" : "0", ini_path);
     WritePrivateProfileStringA("Preferences", "AnimateMedia", g_animate_media ? "1" : "0", ini_path);
     WritePrivateProfileStringA("Preferences", "ColorblindMode", g_colorblind_mode ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("Preferences", "RollingBalls3D", g_3d_rolling_balls ? "1" : "0", ini_path);
     WritePrivateProfileStringA("Preferences", "UseZumaAssets", g_use_zuma_assets ? "1" : "0", ini_path);
     char auto_upd_buf[16];
     snprintf(auto_upd_buf, sizeof(auto_upd_buf), "%d", (int)g_auto_update_mode);
@@ -5952,6 +6212,8 @@ void save_zuma_config(void) {
     snprintf(ubuf, sizeof(ubuf), "%d", g_ui_save_asset_scroll_x);  WritePrivateProfileStringA("UIState", "SaveCanvasAssetScrollX", ubuf, ini_path);
     WritePrivateProfileStringA("UIState", "VariantsSelected", g_ui_variants_sel, ini_path);
     snprintf(ubuf, sizeof(ubuf), "%d", g_ui_variants_scroll);      WritePrivateProfileStringA("UIState", "VariantsScrollTop", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_ui_settings_safeguard_idx); WritePrivateProfileStringA("UIState", "SettingsSafeguardIdx", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_ui_settings_scroll_y);      WritePrivateProfileStringA("UIState", "SettingsScrollY", ubuf, ini_path);
     snprintf(ubuf, sizeof(ubuf), "%d", g_hud_guide_scroll_y);         WritePrivateProfileStringA("UIState", "HudGuideScrollY", ubuf, ini_path);
     snprintf(ubuf, sizeof(ubuf), "%d", g_hud_attr_scroll_y);          WritePrivateProfileStringA("UIState", "HudAttrScrollY", ubuf, ini_path);
     snprintf(ubuf, sizeof(ubuf), "%d", g_hud_overlay_guide_scroll_y); WritePrivateProfileStringA("UIState", "HudOverlayGuideScrollY", ubuf, ini_path);
@@ -7013,6 +7275,258 @@ void load_colorblind_symbols(void) {
     }
     if (sdc) ReleaseDC(NULL, sdc);
     image_free(&raw_sym);
+}
+
+static CanvasImage g_ball_shadow_img;
+static bool        g_has_ball_shadow_img = false;
+static CanvasImage g_ball_3d_fallback_imgs[MAX_PREVIEW_BALL_COLORS];
+static bool        g_has_ball_3d_fallback_imgs[MAX_PREVIEW_BALL_COLORS] = { false };
+
+void free_3d_rolling_ball_cache(void) {
+    if (g_has_ball_shadow_img) {
+        image_free(&g_ball_shadow_img);
+        g_has_ball_shadow_img = false;
+    }
+    for (int i = 0; i < MAX_PREVIEW_BALL_COLORS; ++i) {
+        if (g_has_ball_3d_fallback_imgs[i]) {
+            image_free(&g_ball_3d_fallback_imgs[i]);
+            g_has_ball_3d_fallback_imgs[i] = false;
+        }
+    }
+}
+
+const CanvasImage *get_3d_ball_shadow_img(void) {
+    if (g_has_ball_shadow_img && g_ball_shadow_img.bits && g_ball_shadow_img.hbm) {
+        return &g_ball_shadow_img;
+    }
+
+    if (g_use_zuma_assets) {
+        char custom_dir[MAX_PATH] = {0};
+        char images_dir[MAX_PATH] = {0};
+        const char *dirs[2];
+        int nd = 0;
+        if (get_zuma_sub_dir("imagescustomres", custom_dir, sizeof(custom_dir))) dirs[nd++] = custom_dir;
+        if (get_zuma_images_dir(images_dir, sizeof(images_dir))) dirs[nd++] = images_dir;
+        static const char *exts[4] = { ".gif", ".png", ".jpg", ".webp" };
+        for (int d = 0; d < nd && !g_has_ball_shadow_img; ++d) {
+            for (int e = 0; e < 4 && !g_has_ball_shadow_img; ++e) {
+                char pbuf[MAX_PATH];
+                snprintf(pbuf, sizeof(pbuf), "%s\\_ballalpha%s", dirs[d], exts[e]);
+                if (GetFileAttributesA(pbuf) == INVALID_FILE_ATTRIBUTES) continue;
+                CanvasImage alpha_img;
+                memset(&alpha_img, 0, sizeof(alpha_img));
+                if (image_load_from_file(pbuf, &alpha_img) && alpha_img.bits && alpha_img.width > 0 && alpha_img.height > 0) {
+                    int sw = alpha_img.width;
+                    int sh = alpha_img.height;
+                    BITMAPINFO bmi;
+                    memset(&bmi, 0, sizeof(bmi));
+                    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+                    bmi.bmiHeader.biWidth = sw;
+                    bmi.bmiHeader.biHeight = -sh;
+                    bmi.bmiHeader.biPlanes = 1;
+                    bmi.bmiHeader.biBitCount = 32;
+                    bmi.bmiHeader.biCompression = BI_RGB;
+                    void *nbits = NULL;
+                    HDC sdc = GetDC(NULL);
+                    HDC mdc = CreateCompatibleDC(sdc);
+                    HBITMAP nhbm = mdc ? CreateDIBSection(mdc, &bmi, DIB_RGB_COLORS, &nbits, NULL, 0) : NULL;
+                    if (mdc && nhbm && nbits) {
+                        SelectObject(mdc, nhbm);
+                        const uint32_t *src = (const uint32_t *)alpha_img.bits;
+                        uint32_t *dst = (uint32_t *)nbits;
+                        int total = sw * sh;
+                        for (int idx = 0; idx < total; ++idx) {
+                            uint32_t px = src[idx];
+                            uint32_t luma = ((px >> 16) & 0xFFu);
+                            uint32_t a = (luma * 96u + 127u) / 255u;
+                            dst[idx] = (a << 24); /* Black premul PBGRA (R=G=B=0) */
+                        }
+                        memset(&g_ball_shadow_img, 0, sizeof(g_ball_shadow_img));
+                        g_ball_shadow_img.hbm = nhbm;
+                        g_ball_shadow_img.hdc_mem = mdc;
+                        g_ball_shadow_img.bits = nbits;
+                        g_ball_shadow_img.width = sw;
+                        g_ball_shadow_img.height = sh;
+                        g_ball_shadow_img.orig_width = sw;
+                        g_ball_shadow_img.orig_height = sh;
+                        g_has_ball_shadow_img = true;
+                    } else {
+                        if (nhbm) DeleteObject(nhbm);
+                        if (mdc) DeleteDC(mdc);
+                    }
+                    if (sdc) ReleaseDC(NULL, sdc);
+                    image_free(&alpha_img);
+                }
+            }
+        }
+    }
+
+    if (!g_has_ball_shadow_img) {
+        /* Procedural 32x32 IMAGE_BALL_SHADOW silhouette (alpha 0x60 = 96 matching Zuma.exe) */
+        const int sw = 32, sh = 32;
+        BITMAPINFO bmi;
+        memset(&bmi, 0, sizeof(bmi));
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = sw;
+        bmi.bmiHeader.biHeight = -sh;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void *nbits = NULL;
+        HDC sdc = GetDC(NULL);
+        HDC mdc = CreateCompatibleDC(sdc);
+        HBITMAP nhbm = mdc ? CreateDIBSection(mdc, &bmi, DIB_RGB_COLORS, &nbits, NULL, 0) : NULL;
+        if (mdc && nhbm && nbits) {
+            SelectObject(mdc, nhbm);
+            uint32_t *dst = (uint32_t *)nbits;
+            float cx = 15.5f, cy = 15.5f;
+            float rad = 15.2f;
+            for (int y = 0; y < sh; ++y) {
+                for (int x = 0; x < sw; ++x) {
+                    float dx = ((float)x - cx) / rad;
+                    float dy = ((float)y - cy) / rad;
+                    float dist = sqrtf(dx * dx + dy * dy);
+                    float edge = (dist >= 1.0f) ? 0.0f : (dist <= 0.80f ? 1.0f : (1.0f - dist) / 0.20f);
+                    uint32_t a = zp_cb_clamp_u8(edge * 96.0f);
+                    dst[y * sw + x] = (a << 24);
+                }
+            }
+            memset(&g_ball_shadow_img, 0, sizeof(g_ball_shadow_img));
+            g_ball_shadow_img.hbm = nhbm;
+            g_ball_shadow_img.hdc_mem = mdc;
+            g_ball_shadow_img.bits = nbits;
+            g_ball_shadow_img.width = sw;
+            g_ball_shadow_img.height = sh;
+            g_ball_shadow_img.orig_width = sw;
+            g_ball_shadow_img.orig_height = sh;
+            g_has_ball_shadow_img = true;
+        } else {
+            if (nhbm) DeleteObject(nhbm);
+            if (mdc) DeleteDC(mdc);
+        }
+        if (sdc) ReleaseDC(NULL, sdc);
+    }
+
+    return g_has_ball_shadow_img ? &g_ball_shadow_img : NULL;
+}
+
+const CanvasImage *get_3d_rolling_ball_strip(int color_idx, int *out_rows) {
+    if (out_rows) *out_rows = 1;
+    if (color_idx < 0 || color_idx >= g_preview_ball_color_count || color_idx >= MAX_PREVIEW_BALL_COLORS) {
+        return NULL;
+    }
+    if (!g_has_ball_imgs[color_idx] || !g_ball_imgs[color_idx].bits ||
+        g_ball_imgs[color_idx].width <= 0 || g_ball_imgs[color_idx].height <= 0) {
+        return NULL;
+    }
+
+    const CanvasImage *src_img = &g_ball_imgs[color_idx];
+    int native_rows = (g_ball_rows[color_idx] > 1)
+        ? g_ball_rows[color_idx]
+        : ((src_img->height > src_img->width && src_img->width > 0) ? (src_img->height / src_img->width) : 1);
+    if (native_rows > 1) {
+        if (out_rows) *out_rows = native_rows;
+        return src_img;
+    }
+
+    if (g_has_ball_3d_fallback_imgs[color_idx] && g_ball_3d_fallback_imgs[color_idx].bits) {
+        if (out_rows) *out_rows = 50;
+        return &g_ball_3d_fallback_imgs[color_idx];
+    }
+
+    /* Synthesize a 50-row rolling sphere strip for standalone single-frame fallback PNGs */
+    const int n_rows = 50;
+    int bw = src_img->width;
+    int bh = src_img->height;
+    int strip_h = bh * n_rows;
+
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = bw;
+    bmi.bmiHeader.biHeight = -strip_h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *nbits = NULL;
+    HDC sdc = GetDC(NULL);
+    HDC mdc = CreateCompatibleDC(sdc);
+    HBITMAP nhbm = mdc ? CreateDIBSection(mdc, &bmi, DIB_RGB_COLORS, &nbits, NULL, 0) : NULL;
+    if (!mdc || !nhbm || !nbits) {
+        if (nhbm) DeleteObject(nhbm);
+        if (mdc) DeleteDC(mdc);
+        if (sdc) ReleaseDC(NULL, sdc);
+        return src_img;
+    }
+    SelectObject(mdc, nhbm);
+
+    const uint32_t *src_px = (const uint32_t *)src_img->bits;
+    uint32_t *dst_px = (uint32_t *)nbits;
+    float cx = (float)(bw - 1) * 0.5f;
+    float cy = (float)(bh - 1) * 0.5f;
+    float rad = ((float)((bw < bh) ? bw : bh)) * 0.47f;
+    if (rad < 2.0f) rad = 2.0f;
+
+    for (int r_idx = 0; r_idx < n_rows; ++r_idx) {
+        float roll_ang = (float)r_idx * (2.0f * 3.14159265f / (float)n_rows);
+        float cr = cosf(roll_ang);
+        float sr = sinf(roll_ang);
+        uint32_t *row_dst = dst_px + (size_t)r_idx * (size_t)bh * (size_t)bw;
+
+        for (int y = 0; y < bh; ++y) {
+            float ny = ((float)y - cy) / rad;
+            for (int x = 0; x < bw; ++x) {
+                uint32_t spx = src_px[y * bw + x];
+                uint32_t a = (spx >> 24) & 0xFFu;
+                if (a == 0u) {
+                    row_dst[y * bw + x] = 0u;
+                    continue;
+                }
+                float nx = ((float)x - cx) / rad;
+                float r2 = nx * nx + ny * ny;
+                if (r2 >= 1.0f) {
+                    row_dst[y * bw + x] = spx;
+                    continue;
+                }
+
+                float nz = sqrtf(1.0f - r2);
+                /* Rotate surface normal around X-axis so surface texture rolls toward +Y (path tangent) */
+                float ry = ny * cr - nz * sr;
+                float rz = ny * sr + nz * cr;
+                float lat = atan2f(ry, rz);
+                float lon = atan2f(nx, hypotf(ry, rz));
+                float swirl = 0.60f * sinf(3.0f * lat + 1.5f * sinf(2.0f * lon))
+                            + 0.40f * cosf(4.0f * lat - 1.5f * lon + 0.7f * (float)color_idx);
+                float mod = 1.0f + 0.14f * swirl;
+
+                /* Un-premultiply, apply rolling band modulation, re-premultiply (preserves source PNG lighting) */
+                float inv_a = 255.0f / (float)a;
+                float pr = ((float)((spx >> 16) & 0xFFu)) * inv_a * mod;
+                float pg = ((float)((spx >>  8) & 0xFFu)) * inv_a * mod;
+                float pb = ((float)( spx        & 0xFFu)) * inv_a * mod;
+
+                float af = (float)a / 255.0f;
+                uint32_t or_u = zp_cb_clamp_u8(zp_cb_clamp_01(pr / 255.0f) * 255.0f * af);
+                uint32_t og_u = zp_cb_clamp_u8(zp_cb_clamp_01(pg / 255.0f) * 255.0f * af);
+                uint32_t ob_u = zp_cb_clamp_u8(zp_cb_clamp_01(pb / 255.0f) * 255.0f * af);
+                row_dst[y * bw + x] = (a << 24) | (or_u << 16) | (og_u << 8) | ob_u;
+            }
+        }
+    }
+
+    if (sdc) ReleaseDC(NULL, sdc);
+    memset(&g_ball_3d_fallback_imgs[color_idx], 0, sizeof(CanvasImage));
+    g_ball_3d_fallback_imgs[color_idx].hbm = nhbm;
+    g_ball_3d_fallback_imgs[color_idx].hdc_mem = mdc;
+    g_ball_3d_fallback_imgs[color_idx].bits = nbits;
+    g_ball_3d_fallback_imgs[color_idx].width = bw;
+    g_ball_3d_fallback_imgs[color_idx].height = strip_h;
+    g_ball_3d_fallback_imgs[color_idx].orig_width = bw;
+    g_ball_3d_fallback_imgs[color_idx].orig_height = strip_h;
+    g_has_ball_3d_fallback_imgs[color_idx] = true;
+    if (out_rows) *out_rows = n_rows;
+    return &g_ball_3d_fallback_imgs[color_idx];
 }
 
 bool zupather_is_custom_asset_path(const char *path) {

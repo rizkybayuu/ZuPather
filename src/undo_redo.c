@@ -52,6 +52,8 @@ typedef struct {
     char source_filepath[MAX_PATH];
     char when_expr[128];
     bool selected;
+    float fx, fy, fw, fh;
+    bool has_subpixel_pos, has_subpixel_size;
 } UndoCutoutSnapshot;
 
 typedef struct {
@@ -67,6 +69,8 @@ typedef struct {
     char  source_filepath[MAX_PATH];
     char  when_expr[128];
     bool  selected;
+    float fx, fy, fw, fh;
+    bool  has_subpixel_pos, has_subpixel_size;
 } UndoSpriteSnapshot;
 
 typedef struct {
@@ -81,6 +85,8 @@ typedef struct {
     char source_filepath[MAX_PATH];
     char when_expr[128];
     bool selected;
+    float fx, fy, fw, fh;
+    bool has_subpixel_pos, has_subpixel_size;
 } UndoBgAlphaSnapshot;
 
 typedef struct {
@@ -107,10 +113,13 @@ typedef struct {
     char bg_display_name[64];
 
     /* Frog Element */
-    bool has_frog;
-    int  frog_gx;
-    int  frog_gy;
-    bool frog_selected;
+    bool  has_frog;
+    int   frog_gx;
+    int   frog_gy;
+    float frog_fx;
+    float frog_fy;
+    bool  frog_has_subpixel;
+    bool  frog_selected;
 
     /* Coins (Treasure Points) */
     int  treasure_point_count;
@@ -164,6 +173,7 @@ static void free_snapshot_memory(UndoMemorySnapshot *snap) {
 
 /* Capture current application state into a snapshot */
 static void capture_current_state(UndoMemorySnapshot *snap, const char *action_name) {
+    zupather_sync_subpixel_state();
     memset(snap, 0, sizeof(UndoMemorySnapshot));
     strncpy(snap->action_name, action_name ? action_name : "Action", sizeof(snap->action_name) - 1);
     snap->serial = s_next_serial++;
@@ -193,6 +203,9 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
     snap->has_frog = g_has_frog;
     snap->frog_gx  = g_frog_gx;
     snap->frog_gy  = g_frog_gy;
+    snap->frog_fx  = g_frog_fx;
+    snap->frog_fy  = g_frog_fy;
+    snap->frog_has_subpixel = g_frog_has_subpixel;
     snap->frog_selected = g_frog_selected;
 
     /* 4. Coins (Treasure Points) */
@@ -208,6 +221,12 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
         snap->cutouts[i].y = g_cutouts[i].y;
         snap->cutouts[i].w = g_cutouts[i].has_img ? g_cutouts[i].img.width : 0;
         snap->cutouts[i].h = g_cutouts[i].has_img ? g_cutouts[i].img.height : 0;
+        snap->cutouts[i].fx = g_cutouts[i].fx;
+        snap->cutouts[i].fy = g_cutouts[i].fy;
+        snap->cutouts[i].fw = g_cutouts[i].fw;
+        snap->cutouts[i].fh = g_cutouts[i].fh;
+        snap->cutouts[i].has_subpixel_pos = g_cutouts[i].has_subpixel_pos;
+        snap->cutouts[i].has_subpixel_size = g_cutouts[i].has_subpixel_size;
         snap->cutouts[i].pri = g_cutouts[i].pri;
         snap->cutouts[i].xml_order = g_cutouts[i].xml_order;
         snap->cutouts[i].blend_mode = g_cutouts[i].blend_mode;
@@ -224,6 +243,12 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
         snap->sprites[i].y = g_sprites[i].y;
         snap->sprites[i].w = g_sprites[i].has_img ? g_sprites[i].img.width : 0;
         snap->sprites[i].h = g_sprites[i].has_img ? g_sprites[i].img.height : 0;
+        snap->sprites[i].fx = g_sprites[i].fx;
+        snap->sprites[i].fy = g_sprites[i].fy;
+        snap->sprites[i].fw = g_sprites[i].fw;
+        snap->sprites[i].fh = g_sprites[i].fh;
+        snap->sprites[i].has_subpixel_pos = g_sprites[i].has_subpixel_pos;
+        snap->sprites[i].has_subpixel_size = g_sprites[i].has_subpixel_size;
         snap->sprites[i].pri = g_sprites[i].pri;
         snap->sprites[i].xml_order = g_sprites[i].xml_order;
         snap->sprites[i].blend_mode = g_sprites[i].blend_mode;
@@ -241,6 +266,12 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
         snap->bg_alphas[i].y = g_bg_alphas[i].y;
         snap->bg_alphas[i].w = g_bg_alphas[i].has_img ? g_bg_alphas[i].img.width : 0;
         snap->bg_alphas[i].h = g_bg_alphas[i].has_img ? g_bg_alphas[i].img.height : 0;
+        snap->bg_alphas[i].fx = g_bg_alphas[i].fx;
+        snap->bg_alphas[i].fy = g_bg_alphas[i].fy;
+        snap->bg_alphas[i].fw = g_bg_alphas[i].fw;
+        snap->bg_alphas[i].fh = g_bg_alphas[i].fh;
+        snap->bg_alphas[i].has_subpixel_pos = g_bg_alphas[i].has_subpixel_pos;
+        snap->bg_alphas[i].has_subpixel_size = g_bg_alphas[i].has_subpixel_size;
         snap->bg_alphas[i].pri = g_bg_alphas[i].pri;
         snap->bg_alphas[i].vx = g_bg_alphas[i].vx;
         snap->bg_alphas[i].vy = g_bg_alphas[i].vy;
@@ -380,6 +411,11 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
     g_has_frog = snap->has_frog;
     g_frog_gx  = snap->frog_gx;
     g_frog_gy  = snap->frog_gy;
+    g_frog_fx  = snap->frog_has_subpixel ? snap->frog_fx : (float)snap->frog_gx;
+    g_frog_fy  = snap->frog_has_subpixel ? snap->frog_fy : (float)snap->frog_gy;
+    g_frog_sync_gx = g_frog_gx;
+    g_frog_sync_gy = g_frog_gy;
+    g_frog_has_subpixel = true;
     g_frog_selected = snap->frog_selected;
     if (g_has_frog && !g_has_frog_img) {
         load_frog_sprite();
@@ -419,6 +455,18 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
                 image_resize_in_place(&co->img, snap->cutouts[i].w, snap->cutouts[i].h);
             }
         }
+        co->fx = snap->cutouts[i].has_subpixel_pos ? snap->cutouts[i].fx : (float)co->x;
+        co->fy = snap->cutouts[i].has_subpixel_pos ? snap->cutouts[i].fy : (float)co->y;
+        co->sync_x = co->x;
+        co->sync_y = co->y;
+        co->has_subpixel_pos = true;
+        if (co->has_img) {
+            co->fw = snap->cutouts[i].has_subpixel_size ? snap->cutouts[i].fw : (float)co->img.width;
+            co->fh = snap->cutouts[i].has_subpixel_size ? snap->cutouts[i].fh : (float)co->img.height;
+            co->sync_w = co->img.width;
+            co->sync_h = co->img.height;
+            co->has_subpixel_size = true;
+        }
         cutout_generate_masks(co);
     }
 
@@ -448,6 +496,18 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
                 image_resize_in_place(&sp->img, snap->sprites[i].w, snap->sprites[i].h);
             }
         }
+        sp->fx = snap->sprites[i].has_subpixel_pos ? snap->sprites[i].fx : (float)sp->x;
+        sp->fy = snap->sprites[i].has_subpixel_pos ? snap->sprites[i].fy : (float)sp->y;
+        sp->sync_x = sp->x;
+        sp->sync_y = sp->y;
+        sp->has_subpixel_pos = true;
+        if (sp->has_img) {
+            sp->fw = snap->sprites[i].has_subpixel_size ? snap->sprites[i].fw : (float)sp->img.width;
+            sp->fh = snap->sprites[i].has_subpixel_size ? snap->sprites[i].fh : (float)sp->img.height;
+            sp->sync_w = sp->img.width;
+            sp->sync_h = sp->img.height;
+            sp->has_subpixel_size = true;
+        }
     }
 
     /* 7. Restore Background Alphas */
@@ -474,6 +534,18 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
             if (ba->img.width != snap->bg_alphas[i].w || ba->img.height != snap->bg_alphas[i].h) {
                 image_resize_in_place(&ba->img, snap->bg_alphas[i].w, snap->bg_alphas[i].h);
             }
+        }
+        ba->fx = snap->bg_alphas[i].has_subpixel_pos ? snap->bg_alphas[i].fx : (float)ba->x;
+        ba->fy = snap->bg_alphas[i].has_subpixel_pos ? snap->bg_alphas[i].fy : (float)ba->y;
+        ba->sync_x = ba->x;
+        ba->sync_y = ba->y;
+        ba->has_subpixel_pos = true;
+        if (ba->has_img) {
+            ba->fw = snap->bg_alphas[i].has_subpixel_size ? snap->bg_alphas[i].fw : (float)ba->img.width;
+            ba->fh = snap->bg_alphas[i].has_subpixel_size ? snap->bg_alphas[i].fh : (float)ba->img.height;
+            ba->sync_w = ba->img.width;
+            ba->sync_h = ba->img.height;
+            ba->has_subpixel_size = true;
         }
         bgalpha_generate_masks(ba);
     }

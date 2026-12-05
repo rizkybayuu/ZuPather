@@ -12,8 +12,8 @@
 /* Unified Top-Right HUD Category & Control Y-Offsets */
 #define CURVE_HUD_VIEWS_HDR_Y    26
 #define CURVE_HUD_VIEW_ROW_H     20
-#define CURVE_HUD_VIEWS_SEP_Y    106
-#define CURVE_HUD_TOOLS_TOP_Y    114
+#define CURVE_HUD_VIEWS_SEP_Y    126
+#define CURVE_HUD_TOOLS_TOP_Y    134
 #define CURVE_CLAMP_SLIDER_X0    16
 #define CURVE_CLAMP_SLIDER_X1    (HUD_RIGHT_PANEL_W - 16)
 
@@ -33,8 +33,8 @@ bool get_curve_diff_clay_layout(ZupatherClayCurveDiffLayout *out_layout);
 
 #define MAP_ATTR_VIEWS_HDR_Y     26
 #define MAP_ATTR_VIEW_ROW_H      20
-#define MAP_ATTR_VIEWS_SEP_Y     126
-#define MAP_ATTR_BALLSPEED_Y     134
+#define MAP_ATTR_VIEWS_SEP_Y     146
+#define MAP_ATTR_BALLSPEED_Y     154
 
 int get_guide_content_height(void);
 int get_guide_hud_max_scroll(int work_h);
@@ -97,6 +97,7 @@ typedef enum {
     MAP_ATTR_HIT_NONE = 0,
     MAP_ATTR_HIT_VIEW_GRID,
     MAP_ATTR_HIT_VIEW_ROLLING_BALLS,
+    MAP_ATTR_HIT_VIEW_3D_BALLS,
     MAP_ATTR_HIT_VIEW_COLORBLIND,
     MAP_ATTR_HIT_VIEW_ANIMATE_MEDIA,
     MAP_ATTR_HIT_CHECK_SKULLROT,

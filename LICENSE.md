@@ -173,6 +173,16 @@ All third-party open-source components and open fonts utilized by *ZuPather* ret
 - **License**: [zlib License](https://www.zlib.net/zlib_license.html)
 - **Role in ZuPather**: Standard deflate decompression and archive extraction used across PNG/Affinity stream parsing and self-updating tooling.
 
+### Community Artwork & Colorblind Symbol Sheet (`_baSymbol.jpg`)
+- **Author**: **JCB (Jacob / [JCB Game Studios](https://www.youtube.com/channel/UCBM_XH5JYb8zZi8RMLl6ysg))**
+- **Covered Assets**: Colorblind overlay symbol sheet (`assets/media/_baSymbol.jpg`) and handcrafted extra sphere sprites (`assets/media/baBall*.png`: Black, Cream, Cyan, Navy, Orange, plus companion ball set).
+- **Terms**: Contributed strictly under mutual agreement for free, non-commercial *ZuCompleluxe* and *ZuPather* community distribution and software preservation; remains the intellectual property of its author and is **not** licensed for third-party commercial exploitation or closed-source resale.
+
+### BearSSL (v0.6)
+- **Copyright**: Copyright (c) 2016 Thomas Pornin
+- **License**: [MIT License](third_party/bearssl/LICENSE.txt)
+- **Role in ZuPather**: Embedded self-contained TLS 1.2 HTTPS client (`third_party/bearssl/`, `compat/windows/win32_tls12_http.c`) enabling GitHub/GitLab Auto-Update checks and downloads on Windows XP SP3 and unpatched Windows 7.
+
 ### Reverse Engineering Specifications
 - Documents in `docs/` contain independent technical descriptions derived from clean-room static and dynamic analysis of binary formats (`.dat`, `CURV`, `levels.xml`) conducted strictly for the purpose of software interoperability.
 

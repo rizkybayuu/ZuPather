@@ -1325,6 +1325,7 @@ static LRESULT CALLBACK NewCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, L
                 g_frog_hovered = false;
                 load_frog_sprite();
                 set_canvas_size(g_hwnd_main, nw, nh);
+                zupather_reset_all_subpixel_state();
 
                 /* Reset vector curve paths */
                 for (int p = 0; p < g_path_count; ++p) {
@@ -1681,6 +1682,7 @@ static WNDPROC g_orig_save_chk_proc = NULL;
 static WNDPROC g_orig_save_combo_proc = NULL;
 static WNDPROC g_orig_save_combo_diff_proc = NULL;
 static void format_calc_ram_str(uint64_t bytes, char *out_buf, size_t sz);
+static void format_calc_time_str(double sec, char *out_buf, size_t sz);
 
 static bool canvas_has_extravar_features(void) {
     if (g_level_variant_count > 0) return true;
@@ -1821,7 +1823,7 @@ static void draw_dialog_themed_checkbox(HWND hwnd, HDC hdc, bool is_checked, boo
     SetTextColor(hdc, text_col);
     HFONT font = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     HFONT old_font = (HFONT)SelectObject(hdc, font);
-    DrawTextA(hdc, text, -1, &rc_text, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+    DrawTextA(hdc, text, -1, &rc_text, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
     SelectObject(hdc, old_font);
 }
 
@@ -2019,7 +2021,7 @@ static LRESULT CALLBACK SaveThemedComboSubclassProc(HWND hwnd, UINT msg, WPARAM 
             HFONT hfont = is_dev ? (g_font_primary_bold ? g_font_primary_bold : (HFONT)GetStockObject(DEFAULT_GUI_FONT))
                                  : (g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT));
             HFONT old_font = (HFONT)SelectObject(hdc, hfont);
-            DrawTextA(hdc, text, -1, &rc_text, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+            DrawTextA(hdc, text, -1, &rc_text, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
             SelectObject(hdc, old_font);
 
             EndPaint(hwnd, &ps);
@@ -2111,19 +2113,11 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
 
             if (anim_report.count > 0) {
                 char ram_str[96];
-                char used_str[32], max_str[32];
+                char used_str[32];
                 format_calc_ram_str(anim_report.total_capped_ram_bytes, used_str, sizeof(used_str));
-                format_calc_ram_str(anim_report.ram_budget_bytes, max_str, sizeof(max_str));
+                snprintf(ram_str, sizeof(ram_str), "Streaming RAM: ~%s", used_str);
 
-                if (anim_report.exceeds_budget) {
-                    char orig_str[32];
-                    format_calc_ram_str(anim_report.total_orig_ram_bytes, orig_str, sizeof(orig_str));
-                    snprintf(ram_str, sizeof(ram_str), "RAM: %s -> %s (Balanced)", orig_str, used_str);
-                } else {
-                    snprintf(ram_str, sizeof(ram_str), "Animation RAM: %s / %s Pool", used_str, max_str);
-                }
-
-                SetTextColor(mem_dc, anim_report.exceeds_budget ? (anim_report.total_capped_ram_bytes >= anim_report.ram_budget_bytes ? RGB(235, 140, 40) : th->text_accent_blue) : ((g_current_theme == THEME_DARK) ? RGB(80, 200, 120) : RGB(25, 140, 60)));
+                SetTextColor(mem_dc, (g_current_theme == THEME_DARK) ? RGB(80, 200, 120) : RGB(25, 140, 60));
                 SelectObject(mem_dc, g_font_primary_bold);
                 DrawTextA(mem_dc, ram_str, -1, &clay.rc_ram, DT_SINGLELINE | DT_RIGHT | DT_TOP);
             }
@@ -2372,21 +2366,13 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 }
 
                 if (matched_st) {
-                    char ram_buf[32];
+                    char ram_buf[32], dur_buf[32];
                     format_calc_ram_str(matched_st->capped_ram_bytes, ram_buf, sizeof(ram_buf));
-                    if (matched_st->is_capped) {
-                        char orig_ram_buf[32];
-                        format_calc_ram_str(matched_st->orig_ram_bytes, orig_ram_buf, sizeof(orig_ram_buf));
-                        snprintf(detail_str, sizeof(detail_str), "%s (%s) | %dx%d px | %s%s -> %s | RAM: ~%s (Balanced from ~%s, %d fr)",
-                                 it->label, it->id_name, matched_st->target_w, matched_st->target_h,
-                                 it->orig_ext, it->is_video ? " (Video)" : "", exp_txt,
-                                 ram_buf, orig_ram_buf, matched_st->capped_frames);
-                    } else {
-                        snprintf(detail_str, sizeof(detail_str), "%s (%s) | %dx%d px | %s%s -> %s | RAM: ~%s (100%% Full Duration, %d fr)",
-                                 it->label, it->id_name, matched_st->target_w, matched_st->target_h,
-                                 it->orig_ext, it->is_video ? " (Video)" : "", exp_txt,
-                                 ram_buf, matched_st->capped_frames);
-                    }
+                    format_calc_time_str(matched_st->orig_duration_sec, dur_buf, sizeof(dur_buf));
+                    snprintf(detail_str, sizeof(detail_str), "%s (%s) | %dx%d px | %s%s -> %s | Streaming RAM: ~%s (%s, %d fr)",
+                             it->label, it->id_name, matched_st->target_w, matched_st->target_h,
+                             it->orig_ext, it->is_video ? " (Video)" : "", exp_txt,
+                             ram_buf, dur_buf, matched_st->orig_frames);
                 } else {
                     snprintf(detail_str, sizeof(detail_str), "%s (%s) | %dx%d px | %s%s -> %s",
                              it->label, it->id_name, it->width, it->height,
@@ -2800,7 +2786,7 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
 
                 RECT rc_t = dis->rcItem;
                 rc_t.left += 8;
-                DrawTextA(dis->hDC, item_text, -1, &rc_t, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                DrawTextA(dis->hDC, item_text, -1, &rc_t, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
                 SelectObject(dis->hDC, old_f);
                 return TRUE;
             }
@@ -2997,9 +2983,9 @@ static LRESULT CALLBACK SaveCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                     if (!show_webp_patch_warning_ex(hwnd, true)) {
                         break;
                     }
-                    if (!check_and_show_webp_limit_warning(hwnd, &g_save_dlg_data->plan, true)) {
-                        break;
-                    }
+                }
+                for (int k = 0; k < g_save_dlg_data->plan.count; ++k) {
+                    g_save_dlg_data->plan.items[k].max_export_frames = 0;
                 }
 
                 /* Check safeguards: Teleport (+1.00), Clump Trap (-1.00 / 0.0 px), and Extended Loose (> 40.7 px) */
@@ -3287,7 +3273,7 @@ static LRESULT CALLBACK SaveProgressModalProc(HWND hwnd, UINT msg, WPARAM wParam
             const char *msg_str = (g_saving_modal_state && g_saving_modal_state->status_text[0])
                 ? g_saving_modal_state->status_text
                 : "Please wait while assets and paths are being saved...";
-            DrawTextA(mem_dc, msg_str, -1, &clay.rc_status, DT_WORDBREAK | DT_LEFT);
+            DrawTextA(mem_dc, msg_str, -1, &clay.rc_status, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
 
             /* Progress Bar */
             RECT rc_bar = clay.rc_bar;
@@ -3633,7 +3619,7 @@ static LRESULT CALLBACK OpenProgressModalProc(HWND hwnd, UINT msg, WPARAM wParam
             const char *msg_str = (g_opening_modal_state && g_opening_modal_state->status_text[0])
                 ? g_opening_modal_state->status_text
                 : "Please wait while canvas assets are loading...";
-            DrawTextA(mem_dc, msg_str, -1, &clay.rc_status, DT_WORDBREAK | DT_LEFT);
+            DrawTextA(mem_dc, msg_str, -1, &clay.rc_status, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
 
             /* Progress Bar */
             RECT rc_bar = clay.rc_bar;
@@ -5086,21 +5072,21 @@ static LRESULT CALLBACK OpenCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 char buf_name[160];
                 snprintf(buf_name, sizeof(buf_name), "Canvas: %s", g_open_dlg_data->selected_name);
                 RECT rc_t1 = {rc_card.left + 16, rc_card.top + 14, rc_card.right - 16, rc_card.top + 34};
-                DrawTextA(mem_dc, buf_name, -1, &rc_t1, DT_SINGLELINE | DT_LEFT | DT_TOP);
+                DrawTextA(mem_dc, buf_name, -1, &rc_t1, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
 
                 SelectObject(mem_dc, g_font_primary_regular);
                 SetTextColor(mem_dc, th->text_primary);
                 char buf_title[160];
                 snprintf(buf_title, sizeof(buf_title), "Title: %s", g_open_dlg_data->selected_title[0] ? g_open_dlg_data->selected_title : g_open_dlg_data->selected_name);
                 RECT rc_t_title = {rc_card.left + 16, rc_card.top + 36, rc_card.right - 16, rc_card.top + 56};
-                DrawTextA(mem_dc, buf_title, -1, &rc_t_title, DT_SINGLELINE | DT_LEFT | DT_TOP);
+                DrawTextA(mem_dc, buf_title, -1, &rc_t_title, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
 
                 SetTextColor(mem_dc, th->text_secondary);
 
                 char buf_dim[160];
                 snprintf(buf_dim, sizeof(buf_dim), "Dimensions: %d x %d px", g_open_dlg_data->selected_w, g_open_dlg_data->selected_h);
                 RECT rc_t2 = {rc_card.left + 16, rc_card.top + 58, rc_card.right - 16, rc_card.top + 78};
-                DrawTextA(mem_dc, buf_dim, -1, &rc_t2, DT_SINGLELINE | DT_LEFT | DT_TOP);
+                DrawTextA(mem_dc, buf_dim, -1, &rc_t2, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
 
                 char buf_img[256];
                 if (g_open_dlg_data->selected_img[0]) {
@@ -5109,7 +5095,7 @@ static LRESULT CALLBACK OpenCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                     snprintf(buf_img, sizeof(buf_img), "Image: None (Blank Canvas)");
                 }
                 RECT rc_t3 = {rc_card.left + 16, rc_card.top + 80, rc_card.right - 16, rc_card.top + 100};
-                DrawTextA(mem_dc, buf_img, -1, &rc_t3, DT_SINGLELINE | DT_LEFT | DT_TOP);
+                DrawTextA(mem_dc, buf_img, -1, &rc_t3, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
 
                 char buf_xml[160];
                 if (g_open_dlg_data->selected_has_xml) {
@@ -5120,7 +5106,7 @@ static LRESULT CALLBACK OpenCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                     SetTextColor(mem_dc, th->text_accent_blue);
                 }
                 RECT rc_t4 = {rc_card.left + 16, rc_card.top + 102, rc_card.right - 16, rc_card.top + 122};
-                DrawTextA(mem_dc, buf_xml, -1, &rc_t4, DT_SINGLELINE | DT_LEFT | DT_TOP);
+                DrawTextA(mem_dc, buf_xml, -1, &rc_t4, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
 
                 char buf_coins[160];
                 if (g_open_dlg_data->selected_coins_count > 0) {
@@ -5130,15 +5116,15 @@ static LRESULT CALLBACK OpenCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                 }
                 SetTextColor(mem_dc, th->text_secondary);
                 RECT rc_t_coins = {rc_card.left + 16, rc_card.top + 124, rc_card.right - 16, rc_card.top + 144};
-                DrawTextA(mem_dc, buf_coins, -1, &rc_t_coins, DT_SINGLELINE | DT_LEFT | DT_TOP);
+                DrawTextA(mem_dc, buf_coins, -1, &rc_t_coins, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
 
                 SetTextColor(mem_dc, th->text_dim);
                 RECT rc_t5_lbl = {rc_card.left + 16, rc_card.top + 148, rc_card.right - 16, rc_card.top + 166};
-                DrawTextA(mem_dc, "Folder Location:", -1, &rc_t5_lbl, DT_SINGLELINE | DT_LEFT | DT_TOP);
+                DrawTextA(mem_dc, "Folder Location:", -1, &rc_t5_lbl, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
 
                 SelectObject(mem_dc, g_font_mono_regular);
                 RECT rc_t5 = {rc_card.left + 16, rc_card.top + 168, rc_card.right - 16, rc_card.bottom - 16};
-                DrawTextA(mem_dc, g_open_dlg_data->selected_folder, -1, &rc_t5, DT_WORDBREAK | DT_LEFT | DT_TOP);
+                DrawTextA(mem_dc, g_open_dlg_data->selected_folder, -1, &rc_t5, DT_WORDBREAK | DT_LEFT | DT_TOP | DT_NOPREFIX);
             } else {
                 SetTextColor(mem_dc, th->text_dim);
                 SelectObject(mem_dc, g_font_primary_regular);
@@ -5323,6 +5309,7 @@ static LRESULT CALLBACK OpenCanvasModalProc(HWND hwnd, UINT msg, WPARAM wParam, 
                             g_frog_gx = DEFAULT_CANVAS_WIDTH / 2;
                             g_frog_gy = DEFAULT_CANVAS_HEIGHT / 2;
                             g_treasure_point_count = 0;
+                            zupather_reset_all_subpixel_state();
                             for (int i = 0; i < g_cutout_count; ++i) free_cutout(&g_cutouts[i]);
                             g_cutout_count = 0;
                             for (int i = 0; i < g_sprite_count; ++i) free_sprite(&g_sprites[i]);
@@ -6242,12 +6229,11 @@ void show_video_load_warning(HWND hwnd_parent) {
     const char *header = "Video Animation File Loaded";
     const char *body =
         "1. Audio in video files is NOT loaded or saved (only visual video frames are processed).\n\n"
-        "2. Vanilla Zuma Deluxe does NOT support video or WebP files. In-game animation playback is exclusively supported in Zuma.exe patched with \"ZuCompleluxe\" (modules\\zumawebp.dll) or in the \"Zuma Compleluxe\" mod.\n\n"
-        "3. ZuCompleluxe is hosted on GitHub and will be released to the public alongside the official release of the \"Zuma Compleluxe\" mod, which is currently in active development.\n\n"
-        "4. When saving the canvas project, video media will be exported as Animated WebP (.webp).\n\n"
-        "5. The video will play in a continuous loop on the canvas.";
+        "2. Vanilla Zuma Deluxe does NOT support video or WebP files. In-game disk-streaming playback is supported in Zuma.exe patched with \"ZuCompleluxe\" (bin\\modules\\zumawebploader.dll & zumawebpplayer.dll) and in \"Zuma Compleluxe\".\n\n"
+        "3. When saving the canvas project, video media will be exported as full-duration Animated WebP (.webp).\n\n"
+        "4. The video will play in a continuous loop on the canvas.";
 
-    show_themed_notice_dialog_ex(hwnd_parent, title, header, body, 580, 410, false);
+    show_themed_notice_dialog_ex(hwnd_parent, title, header, body, 580, 390, false);
 }
 
 bool show_webp_patch_warning_ex(HWND hwnd_parent, bool allow_cancel) {
@@ -6257,9 +6243,9 @@ bool show_webp_patch_warning_ex(HWND hwnd_parent, bool allow_cancel) {
     const char *title = "WebP Compatibility - ZuCompleluxe";
     const char *header = "Animated WebP Compatibility Notice";
     const char *body =
-        "WebP format (specifically Animated WebP) is supported in Zuma.exe patched with the \"ZuCompleluxe\" framework (modules\\zumawebp.dll) and in the upcoming \"Zuma Compleluxe\" mod.\n\n"
+        "WebP format (specifically Animated WebP) is supported in Zuma.exe patched with the \"ZuCompleluxe\" framework (bin\\modules\\zumawebploader.dll & zumawebpplayer.dll) and in \"Zuma Compleluxe\".\n\n"
         "Original vanilla Zuma Deluxe only supports standard formats (.jpg, .png, .gif) and does not natively read WebP images.\n\n"
-        "To run WebP assets in-game, please ensure your Zuma Deluxe game executable is patched with ZuCompleluxe. ZuCompleluxe will be released on GitHub alongside the official launch of the Zuma Compleluxe mod.";
+        "ZuCompleluxe streams Animated WebP frames directly from disk with constant low RAM usage regardless of animation length. Please ensure your target game is patched with ZuCompleluxe to play WebP assets in-game.";
 
     bool chk_sess = false, chk_perm = false;
     bool res = show_themed_notice_dialog_with_checkbox(hwnd_parent, title, header, body, 560, 0, allow_cancel, &chk_sess, &chk_perm);
@@ -6286,7 +6272,7 @@ bool show_animation_flatten_warning(HWND hwnd_parent, const char *asset_names, b
         "The following media assets contain multiple animation frames or video streams, but the selected export format is a static image (*.png / *.jpg / *.gif):\n\n"
         "%s\n"
         "Animation will NOT play in-game, and only the first still frame will be exported as the static replacement image.\n\n"
-        "If you wish to preserve in-game animation, select the *.webp format and use Zuma.exe patched with ZuCompleluxe (modules\\zumawebp.dll) or the Zuma Compleluxe mod.",
+        "If you wish to preserve in-game animation, select the *.webp format and use Zuma.exe patched with ZuCompleluxe (bin\\modules\\zumawebploader.dll & zumawebpplayer.dll).",
         (asset_names && asset_names[0]) ? asset_names : "- Background Image\n"
     );
 
@@ -6486,16 +6472,6 @@ static void format_calc_time_str(double sec, char *out_buf, size_t sz) {
     }
 }
 
-static void format_calc_number_str(int num, char *out_buf, size_t sz) {
-    if (num >= 1000000) {
-        snprintf(out_buf, sz, "%d,%03d,%03d", num / 1000000, (num % 1000000) / 1000, num % 1000);
-    } else if (num >= 1000) {
-        snprintf(out_buf, sz, "%d,%03d", num / 1000, num % 1000);
-    } else {
-        snprintf(out_buf, sz, "%d", num);
-    }
-}
-
 static void format_calc_ram_str(uint64_t bytes, char *out_buf, size_t sz) {
     double mb = (double)bytes / (1024.0 * 1024.0);
     if (mb >= 1000.0) {
@@ -6512,10 +6488,9 @@ static void format_calc_ram_str(uint64_t bytes, char *out_buf, size_t sz) {
 void calculate_canvas_animation_budget(const SaveCanvasAssetPlan *plan, CanvasAnimationBudgetReport *report) {
     if (!report) return;
     memset(report, 0, sizeof(*report));
-    report->ram_budget_bytes = CANVAS_MAX_SAFE_ANIMATION_RAM_BYTES;
+    report->ram_budget_bytes = 0;
+    report->exceeds_budget = false;
     if (!plan || plan->count <= 0) return;
-
-    int bg_index_in_report = -1;
 
     for (int i = 0; i < plan->count; ++i) {
         const SaveCanvasAssetItem *it = &plan->items[i];
@@ -6539,7 +6514,7 @@ void calculate_canvas_animation_budget(const SaveCanvasAssetPlan *plan, CanvasAn
                 fps = 30;
                 dur_sec = (double)total_frames / (double)fps;
             }
-        } else {
+        } else if (!image_get_animation_timing(it->img_ref, &dur_sec, &fps, &total_frames)) {
             total_frames = it->frame_count > 0 ? it->frame_count : 1;
             fps = 30;
             dur_sec = (double)total_frames / (double)fps;
@@ -6576,212 +6551,22 @@ void calculate_canvas_animation_budget(const SaveCanvasAssetPlan *plan, CanvasAn
             st->orig_fps = (fps > 0) ? fps : 30;
             st->orig_frames = total_frames;
             st->orig_duration_sec = dur_sec;
-            st->ram_per_frame = (uint64_t)target_w * (uint64_t)target_h * 4ULL;
-            st->orig_ram_bytes = st->ram_per_frame * (uint64_t)total_frames;
+
+            /* ZuCompleluxe RIFF ANMF streaming RAM: ~3 canvas surfaces + 20 B/frame index + stream overhead */
+            uint64_t surface_bytes = (uint64_t)target_w * (uint64_t)target_h * 4ULL;
+            uint64_t stream_ram = (surface_bytes * 3ULL) + ((uint64_t)total_frames * 20ULL) + (128ULL * 1024ULL);
+            st->ram_per_frame = surface_bytes;
+            st->orig_ram_bytes = stream_ram;
             st->capped_frames = total_frames;
             st->capped_duration_sec = dur_sec;
-            st->capped_ram_bytes = st->orig_ram_bytes;
+            st->capped_ram_bytes = stream_ram;
             st->is_capped = false;
-
-            if (it->type == SAVE_ASSET_BACKGROUND) {
-                bg_index_in_report = report->count;
-            }
 
             report->total_orig_ram_bytes += st->orig_ram_bytes;
             report->total_capped_ram_bytes += st->capped_ram_bytes;
             report->count++;
         }
     }
-
-    if (report->count <= 0) return;
-
-    /* 2. Check if total memory fits within safe pool */
-    if (report->total_orig_ram_bytes <= report->ram_budget_bytes) {
-        report->exceeds_budget = false;
-        return;
-    }
-
-    report->exceeds_budget = true;
-
-    /* 3. Weighted Proportional Allocation */
-    uint64_t bg_budget = 0;
-    uint64_t overlays_budget = 0;
-
-    if (bg_index_in_report >= 0) {
-        if (report->count == 1) {
-            bg_budget = report->ram_budget_bytes;
-            overlays_budget = 0;
-        } else {
-            bg_budget = (report->ram_budget_bytes * 55ULL) / 100ULL; /* 55% for Background */
-            overlays_budget = report->ram_budget_bytes - bg_budget;  /* 45% for Overlays */
-        }
-    } else {
-        bg_budget = 0;
-        overlays_budget = report->ram_budget_bytes; /* 100% for Overlays */
-    }
-
-    /* Cap Background if needed */
-    if (bg_index_in_report >= 0) {
-        CanvasAnimationAssetStat *bg_st = &report->assets[bg_index_in_report];
-        if (bg_st->orig_ram_bytes > bg_budget && bg_st->ram_per_frame > 0) {
-            int max_f = (int)(bg_budget / bg_st->ram_per_frame);
-            int min_f = (bg_st->orig_fps * 3); /* Guarantee at least 3 seconds loop */
-            if (min_f < 60) min_f = 60;
-            if (max_f < min_f) max_f = min_f;
-            if (max_f > bg_st->orig_frames) max_f = bg_st->orig_frames;
-
-            bg_st->capped_frames = max_f;
-            bg_st->capped_ram_bytes = (uint64_t)max_f * bg_st->ram_per_frame;
-            bg_st->capped_duration_sec = (double)max_f / (double)bg_st->orig_fps;
-            bg_st->is_capped = (bg_st->capped_frames < bg_st->orig_frames);
-        }
-    }
-
-    /* Cap Overlays: Preserve small sprites (< 20 MB RAM) at 100% full duration */
-    if (overlays_budget > 0) {
-        uint64_t preserved_overlays_ram = 0;
-        uint64_t heavy_overlays_orig_ram = 0;
-        int heavy_count = 0;
-
-        for (int i = 0; i < report->count; ++i) {
-            if (i == bg_index_in_report) continue;
-            CanvasAnimationAssetStat *st = &report->assets[i];
-            /* If overlay is light (< 20 MB), keep 100% */
-            if (st->orig_ram_bytes <= 20ULL * 1024ULL * 1024ULL) {
-                preserved_overlays_ram += st->orig_ram_bytes;
-            } else {
-                heavy_overlays_orig_ram += st->orig_ram_bytes;
-                heavy_count++;
-            }
-        }
-
-        uint64_t remaining_overlays_budget = (overlays_budget > preserved_overlays_ram)
-                                             ? (overlays_budget - preserved_overlays_ram) : (20ULL * 1024ULL * 1024ULL);
-
-        if (heavy_count > 0 && heavy_overlays_orig_ram > 0) {
-            for (int i = 0; i < report->count; ++i) {
-                if (i == bg_index_in_report) continue;
-                CanvasAnimationAssetStat *st = &report->assets[i];
-                if (st->orig_ram_bytes > 20ULL * 1024ULL * 1024ULL) {
-                    /* Allocate share proportionally */
-                    double ratio = (double)st->orig_ram_bytes / (double)heavy_overlays_orig_ram;
-                    uint64_t item_budget = (uint64_t)(ratio * (double)remaining_overlays_budget);
-                    if (st->ram_per_frame > 0) {
-                        int max_f = (int)(item_budget / st->ram_per_frame);
-                        int min_f = (st->orig_fps * 2); /* Guarantee at least 2 seconds loop */
-                        if (min_f < 60) min_f = 60;
-                        if (max_f < min_f) max_f = min_f;
-                        if (max_f > st->orig_frames) max_f = st->orig_frames;
-
-                        st->capped_frames = max_f;
-                        st->capped_ram_bytes = (uint64_t)max_f * st->ram_per_frame;
-                        st->capped_duration_sec = (double)max_f / (double)st->orig_fps;
-                        st->is_capped = (st->capped_frames < st->orig_frames);
-                    }
-                }
-            }
-        }
-    }
-
-    /* Recalculate total capped RAM */
-    report->total_capped_ram_bytes = 0;
-    for (int i = 0; i < report->count; ++i) {
-        report->total_capped_ram_bytes += report->assets[i].capped_ram_bytes;
-    }
-}
-
-bool check_and_show_webp_limit_warning(HWND hwnd_parent, SaveCanvasAssetPlan *plan, bool allow_cancel) {
-    if (!plan || plan->count <= 0) return true;
-
-    CanvasAnimationBudgetReport report;
-    calculate_canvas_animation_budget(plan, &report);
-
-    if (!report.exceeds_budget) {
-        /* No capping needed - set max_export_frames to 0 (uncapped) for all */
-        for (int i = 0; i < plan->count; ++i) {
-            plan->items[i].max_export_frames = 0;
-        }
-        return true;
-    }
-
-    char orig_total_str[32], capped_total_str[32], budget_str[32];
-    format_calc_ram_str(report.total_orig_ram_bytes, orig_total_str, sizeof(orig_total_str));
-    format_calc_ram_str(report.total_capped_ram_bytes, capped_total_str, sizeof(capped_total_str));
-    format_calc_ram_str(report.ram_budget_bytes, budget_str, sizeof(budget_str));
-
-    char body[3584];
-    char list_buf[2560] = {0};
-
-    for (int k = 0; k < report.count; ++k) {
-        CanvasAnimationAssetStat *st = &report.assets[k];
-        char orig_dur_str[32], cap_dur_str[32];
-        char orig_frames_str[32], cap_frames_str[32];
-        char orig_ram_str[32], cap_ram_str[32];
-
-        format_calc_time_str(st->orig_duration_sec, orig_dur_str, sizeof(orig_dur_str));
-        format_calc_time_str(st->capped_duration_sec, cap_dur_str, sizeof(cap_dur_str));
-        format_calc_number_str(st->orig_frames, orig_frames_str, sizeof(orig_frames_str));
-        format_calc_number_str(st->capped_frames, cap_frames_str, sizeof(cap_frames_str));
-        format_calc_ram_str(st->orig_ram_bytes, orig_ram_str, sizeof(orig_ram_str));
-        format_calc_ram_str(st->capped_ram_bytes, cap_ram_str, sizeof(cap_ram_str));
-
-        char item_line[384];
-        if (st->is_capped) {
-            snprintf(item_line, sizeof(item_line),
-                "- %s (%s, %dx%d px) - %s:\n"
-                "   - Original : %s @ %d FPS (~%s frames, %s RAM)\n"
-                "   - Capped   : %s @ %d FPS (%s frames looping, %s RAM)\n\n",
-                st->label, st->id_name, st->target_w, st->target_h, st->filename,
-                orig_dur_str, st->orig_fps, orig_frames_str, orig_ram_str,
-                cap_dur_str, st->orig_fps, cap_frames_str, cap_ram_str
-            );
-        } else {
-            snprintf(item_line, sizeof(item_line),
-                "- %s (%s, %dx%d px) - %s:\n"
-                "   - 100%% Full Duration Preserved: %s @ %d FPS (%s frames, %s RAM)\n\n",
-                st->label, st->id_name, st->target_w, st->target_h, st->filename,
-                orig_dur_str, st->orig_fps, orig_frames_str, orig_ram_str
-            );
-        }
-        strncat(list_buf, item_line, sizeof(list_buf) - strlen(list_buf) - 1);
-    }
-
-    snprintf(body, sizeof(body),
-        "The combined animation assets in this canvas require ~%s of RAM, which exceeds the safe budget for Zuma Deluxe's 32-bit engine (%s max pool).\n\n"
-        "Multi-Asset Safe Balancing:\n"
-        "%s"
-        "Total Optimized RAM: %s / %s Safe Pool.\n\n"
-        "Technical Notice:\n"
-        "Zuma Deluxe is a 32-bit application with a strict 2 GB address space. WebP animation frames are decoded uncompressed in system memory. ZuPather dynamically balances memory across all active animations to prevent Out of Memory crashes while preserving small sprites at full duration.",
-        orig_total_str, budget_str, list_buf, capped_total_str, budget_str
-    );
-
-    int dlg_w = 660;
-    int dlg_h = 420 + report.count * 44;
-    if (dlg_h > 620) dlg_h = 620;
-
-    bool proceed = show_themed_notice_dialog_ex(
-        hwnd_parent,
-        "WebP Memory Budget Limit Notice",
-        "Canvas Animation Memory Limit Exceeded",
-        body,
-        dlg_w,
-        dlg_h,
-        allow_cancel
-    );
-
-    if (proceed) {
-        /* User agreed to apply safe caps! Write capped_frames to plan */
-        for (int k = 0; k < report.count; ++k) {
-            CanvasAnimationAssetStat *st = &report.assets[k];
-            if (st->plan_index >= 0 && st->plan_index < plan->count) {
-                plan->items[st->plan_index].max_export_frames = st->capped_frames;
-            }
-        }
-        return true;
-    }
-
-    return false;
 }
 
 /* ========================================================================= */
@@ -13111,7 +12896,7 @@ static LRESULT CALLBACK ManageLevelsModalProc(HWND hwnd, UINT msg, WPARAM wParam
 
             SetTextColor(mem_dc, th->text_secondary);
             SelectObject(mem_dc, g_font_primary_regular);
-            DrawTextA(mem_dc, "Bridge Zuma Deluxe maps with ZuPather canvas projects (Import & Export)", -1, &clay.rc_header_sub, DT_SINGLELINE | DT_LEFT | DT_TOP);
+            DrawTextA(mem_dc, "Bridge Zuma Deluxe maps with ZuPather canvas projects (Import & Export)", -1, &clay.rc_header_sub, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
 
             /* 2. Top Card: Zuma Folder Configuration (Clay Layout) */
             COLORREF card_bg_col = (g_current_theme == THEME_DARK) ? RGB(30, 34, 42) : RGB(246, 248, 251);
@@ -13145,7 +12930,7 @@ static LRESULT CALLBACK ManageLevelsModalProc(HWND hwnd, UINT msg, WPARAM wParam
                 SelectObject(mem_dc, g_font_primary_bold);
                 char buf_ok[512];
                 snprintf(buf_ok, sizeof(buf_ok), "Linked: %s", g_zuma_levels_dir);
-                DrawTextA(mem_dc, buf_ok, -1, &clay.rc_folder_status, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_END_ELLIPSIS);
+                DrawTextA(mem_dc, buf_ok, -1, &clay.rc_folder_status, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_END_ELLIPSIS | DT_NOPREFIX);
 
                 SetTextColor(mem_dc, th->text_secondary);
                 SelectObject(mem_dc, g_font_primary_regular);
@@ -13969,9 +13754,13 @@ void show_splash_screen_dialog(HWND parent_hwnd) {
 /* ========================================================================= */
 
 #define SETTINGS_SAFEGUARD_COUNT 11
+#define SETTINGS_HEADER_H        54
+#define SETTINGS_FOOTER_H        48
+#define SETTINGS_DIALOG_W        544
 
 typedef struct {
     HWND hwnd_dlg;
+    HWND hwnd_scroll_view;
     HWND hwnd_chk_direct_blit;
     HWND hwnd_chk_hud_cache;
     HWND hwnd_chk_smooth_scroll;
@@ -13981,6 +13770,17 @@ typedef struct {
     HWND hwnd_combo_theme;
     HWND hwnd_combo_auto_update;
     HWND hwnd_chk_show_grid;
+    HWND hwnd_chk_rolling_balls;
+    HWND hwnd_chk_3d_balls;
+    HWND hwnd_chk_show_curve;
+    HWND hwnd_chk_show_skull;
+    HWND hwnd_chk_show_frog;
+    HWND hwnd_chk_show_coin;
+    HWND hwnd_chk_show_cutout;
+    HWND hwnd_chk_show_sprite;
+    HWND hwnd_chk_show_bgalpha;
+    HWND hwnd_chk_colorblind;
+    HWND hwnd_chk_animate_media;
     HWND hwnd_chk_use_zuma_assets;
     HWND hwnd_btn_change_zuma;
     HWND hwnd_combo_safeguard;
@@ -13998,12 +13798,31 @@ typedef struct {
     AppThemePreference theme_pref_val;
     AutoUpdateMode auto_update_mode_val;
     bool show_grid;
+    bool show_rolling_balls;
+    bool rolling_balls_3d;
+    bool show_curve;
+    bool show_skull;
+    bool show_frog;
+    bool show_coin;
+    bool show_cutout;
+    bool show_sprite;
+    bool show_bgalpha;
+    bool colorblind_mode;
+    bool animate_media;
     bool use_zuma_assets;
 
     bool warn_session[SETTINGS_SAFEGUARD_COUNT];
     bool warn_perm[SETTINGS_SAFEGUARD_COUNT];
     int  cur_safeguard_idx;
 
+    int  scroll_y;
+    int  max_scroll;
+    int  view_w;
+    int  view_h;
+    int  cards_content_h;
+    bool is_dragging_scroll;
+    int  drag_scroll_mouse_y;
+    int  drag_scroll_start_y;
     bool is_done;
 } SettingsModalData;
 
@@ -14369,6 +14188,355 @@ static void settings_refresh_safeguards_ui(HWND hwnd, SettingsModalData *data) {
     }
 }
 
+static void settings_compute_clay_in_view(const SettingsModalData *data, ZupatherClaySettingsLayout *clay, int *out_dy) {
+    int cw = (data && data->view_w > 0) ? data->view_w : SETTINGS_DIALOG_W;
+    int layout_w = cw - ((data && data->max_scroll > 0) ? 8 : 0);
+    zupather_clay_layout_settings(layout_w, 0, clay);
+    int dy = 8 - clay->rc_card_perf.top - (data ? data->scroll_y : 0);
+    if (out_dy) *out_dy = dy;
+}
+
+static bool settings_get_scroll_geometry(const SettingsModalData *data, int *out_track_x, int *out_track_y, int *out_track_h, int *out_thumb_y, int *out_thumb_h) {
+    if (!data || data->max_scroll <= 0 || data->cards_content_h <= 0 || data->view_h <= 40) return false;
+    int track_x = data->view_w - 8;
+    int track_y = 6;
+    int track_h = data->view_h - 12;
+    if (track_h <= 20) return false;
+    float vis_ratio = (float)data->view_h / (float)data->cards_content_h;
+    int thumb_h = (int)roundf((float)track_h * vis_ratio);
+    if (thumb_h < 28) thumb_h = 28;
+    if (thumb_h > track_h) thumb_h = track_h;
+    float scroll_ratio = (float)data->scroll_y / (float)data->max_scroll;
+    if (scroll_ratio < 0.0f) scroll_ratio = 0.0f;
+    if (scroll_ratio > 1.0f) scroll_ratio = 1.0f;
+    int thumb_y = track_y + (int)roundf(scroll_ratio * (float)(track_h - thumb_h));
+    if (out_track_x) *out_track_x = track_x;
+    if (out_track_y) *out_track_y = track_y;
+    if (out_track_h) *out_track_h = track_h;
+    if (out_thumb_y) *out_thumb_y = thumb_y;
+    if (out_thumb_h) *out_thumb_h = thumb_h;
+    return true;
+}
+
+static void settings_reposition_scroll_children(SettingsModalData *data) {
+    if (!data || !data->hwnd_scroll_view) return;
+    ZupatherClaySettingsLayout clay;
+    int dy = 0;
+    settings_compute_clay_in_view(data, &clay, &dy);
+
+    #define MOVE_CHILD(hw, rc) do { \
+        if (hw) SetWindowPos((hw), NULL, (rc).left, (rc).top + dy, (rc).right - (rc).left, (rc).bottom - (rc).top, SWP_NOZORDER | SWP_NOACTIVATE); \
+    } while (0)
+    #define MOVE_COMBO(hw, rc) do { \
+        if (hw) SetWindowPos((hw), NULL, (rc).left, (rc).top + dy, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE); \
+    } while (0)
+
+    MOVE_CHILD(data->hwnd_chk_direct_blit, clay.rc_chk_direct_blit);
+    MOVE_CHILD(data->hwnd_chk_hud_cache, clay.rc_chk_hud_cache);
+    MOVE_CHILD(data->hwnd_chk_smooth_scroll, clay.rc_chk_smooth_scroll);
+
+    if (data->hwnd_edit_undo_limit) {
+        int box_h = clay.rc_edit_undo_limit.bottom - clay.rc_edit_undo_limit.top;
+        int edit_y = clay.rc_edit_undo_limit.top + (box_h - 16) / 2 + dy;
+        SetWindowPos(data->hwnd_edit_undo_limit, NULL, clay.rc_edit_undo_limit.left + 3, edit_y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    MOVE_COMBO(data->hwnd_combo_theme, clay.rc_combo_theme);
+    MOVE_COMBO(data->hwnd_combo_auto_update, clay.rc_combo_auto_update);
+    MOVE_CHILD(data->hwnd_chk_use_zuma_assets, clay.rc_chk_use_zuma_assets);
+    MOVE_CHILD(data->hwnd_btn_change_zuma, clay.rc_btn_change_zuma);
+
+    MOVE_CHILD(data->hwnd_chk_show_grid, clay.rc_chk_show_grid);
+    MOVE_CHILD(data->hwnd_chk_rolling_balls, clay.rc_chk_rolling_balls);
+    MOVE_CHILD(data->hwnd_chk_3d_balls, clay.rc_chk_3d_balls);
+    MOVE_CHILD(data->hwnd_chk_show_curve, clay.rc_chk_show_curve);
+    MOVE_CHILD(data->hwnd_chk_show_skull, clay.rc_chk_show_skull);
+    MOVE_CHILD(data->hwnd_chk_show_frog, clay.rc_chk_show_frog);
+    MOVE_CHILD(data->hwnd_chk_show_coin, clay.rc_chk_show_coin);
+    MOVE_CHILD(data->hwnd_chk_show_cutout, clay.rc_chk_show_cutout);
+    MOVE_CHILD(data->hwnd_chk_show_sprite, clay.rc_chk_show_sprite);
+    MOVE_CHILD(data->hwnd_chk_show_bgalpha, clay.rc_chk_show_bgalpha);
+    MOVE_CHILD(data->hwnd_chk_colorblind, clay.rc_chk_colorblind);
+    MOVE_CHILD(data->hwnd_chk_animate_media, clay.rc_chk_animate_media);
+
+    MOVE_COMBO(data->hwnd_combo_safeguard, clay.rc_safeguard_combo);
+    MOVE_CHILD(data->hwnd_chk_mute_session, clay.rc_safeguard_chk_session);
+    MOVE_CHILD(data->hwnd_chk_mute_perm, clay.rc_safeguard_chk_perm);
+    MOVE_CHILD(data->hwnd_btn_reset_all_warn, clay.rc_safeguard_btn_reset_all);
+
+    #undef MOVE_CHILD
+    #undef MOVE_COMBO
+}
+
+static void settings_invalidate_scroll_children(const SettingsModalData *data) {
+    if (!data) return;
+    HWND ctrls[] = {
+        data->hwnd_chk_direct_blit,
+        data->hwnd_chk_hud_cache,
+        data->hwnd_chk_smooth_scroll,
+        data->hwnd_edit_undo_limit,
+        data->hwnd_combo_theme,
+        data->hwnd_combo_auto_update,
+        data->hwnd_chk_show_grid,
+        data->hwnd_chk_rolling_balls,
+        data->hwnd_chk_3d_balls,
+        data->hwnd_chk_show_curve,
+        data->hwnd_chk_show_skull,
+        data->hwnd_chk_show_frog,
+        data->hwnd_chk_show_coin,
+        data->hwnd_chk_show_cutout,
+        data->hwnd_chk_show_sprite,
+        data->hwnd_chk_show_bgalpha,
+        data->hwnd_chk_colorblind,
+        data->hwnd_chk_animate_media,
+        data->hwnd_chk_use_zuma_assets,
+        data->hwnd_btn_change_zuma,
+        data->hwnd_combo_safeguard,
+        data->hwnd_chk_mute_session,
+        data->hwnd_chk_mute_perm,
+        data->hwnd_btn_reset_all_warn
+    };
+    for (size_t i = 0; i < sizeof(ctrls) / sizeof(ctrls[0]); ++i) {
+        if (ctrls[i] && IsWindow(ctrls[i])) {
+            InvalidateRect(ctrls[i], NULL, TRUE);
+        }
+    }
+}
+
+static LRESULT CALLBACK SettingsScrollViewWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    SettingsModalData *data = (SettingsModalData*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
+    const ThemeColors *th = get_theme();
+    bool is_dark = (g_current_theme == THEME_DARK);
+
+    switch (msg) {
+        case WM_ERASEBKGND:
+            return 1;
+
+        case WM_CTLCOLORLISTBOX:
+        case WM_CTLCOLOREDIT:
+        case WM_CTLCOLORSTATIC:
+        case WM_MEASUREITEM:
+        case WM_DRAWITEM:
+        case WM_COMMAND:
+        case WM_MOUSEWHEEL: {
+            HWND dlg = GetParent(hwnd);
+            if (dlg) return SendMessageA(dlg, msg, wParam, lParam);
+            break;
+        }
+
+        case WM_LBUTTONDOWN: {
+            SetFocus(hwnd);
+            if (data && data->max_scroll > 0) {
+                int mx = GET_X_LPARAM(lParam);
+                int my = GET_Y_LPARAM(lParam);
+                int tx = 0, ty = 0, th_s = 0, thumb_y = 0, thumb_h = 0;
+                if (settings_get_scroll_geometry(data, &tx, &ty, &th_s, &thumb_y, &thumb_h) &&
+                    mx >= tx - 6 && mx <= data->view_w && my >= ty && my <= ty + th_s) {
+                    if (my < thumb_y || my > thumb_y + thumb_h) {
+                        int travel = th_s - thumb_h;
+                        if (travel > 0) {
+                            float ratio = (float)(my - ty - thumb_h / 2) / (float)travel;
+                            if (ratio < 0.0f) ratio = 0.0f;
+                            if (ratio > 1.0f) ratio = 1.0f;
+                            data->scroll_y = (int)roundf(ratio * (float)data->max_scroll);
+                            g_ui_settings_scroll_y = data->scroll_y;
+                            settings_reposition_scroll_children(data);
+                            settings_get_scroll_geometry(data, &tx, &ty, &th_s, &thumb_y, &thumb_h);
+                        }
+                    }
+                    data->is_dragging_scroll = true;
+                    data->drag_scroll_mouse_y = my;
+                    data->drag_scroll_start_y = data->scroll_y;
+                    SetCapture(hwnd);
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    return 0;
+                }
+            }
+            return 0;
+        }
+
+        case WM_MOUSEMOVE: {
+            if (data && data->is_dragging_scroll && data->max_scroll > 0) {
+                int my = GET_Y_LPARAM(lParam);
+                int tx = 0, ty = 0, th_s = 0, thumb_y = 0, thumb_h = 0;
+                if (settings_get_scroll_geometry(data, &tx, &ty, &th_s, &thumb_y, &thumb_h)) {
+                    int travel = th_s - thumb_h;
+                    if (travel > 0) {
+                        int dy_m = my - data->drag_scroll_mouse_y;
+                        int new_s = data->drag_scroll_start_y + (int)roundf((float)dy_m * (float)data->max_scroll / (float)travel);
+                        if (new_s < 0) new_s = 0;
+                        if (new_s > data->max_scroll) new_s = data->max_scroll;
+                        if (new_s != data->scroll_y) {
+                            data->scroll_y = new_s;
+                            g_ui_settings_scroll_y = new_s;
+                            settings_reposition_scroll_children(data);
+                            InvalidateRect(hwnd, NULL, FALSE);
+                        }
+                    }
+                }
+                return 0;
+            }
+            break;
+        }
+
+        case WM_LBUTTONUP: {
+            if (data && data->is_dragging_scroll) {
+                data->is_dragging_scroll = false;
+                if (GetCapture() == hwnd) ReleaseCapture();
+                InvalidateRect(hwnd, NULL, FALSE);
+                return 0;
+            }
+            break;
+        }
+
+        case WM_PAINT: {
+            PAINTSTRUCT ps;
+            HDC hdc = BeginPaint(hwnd, &ps);
+            RECT rc;
+            GetClientRect(hwnd, &rc);
+            if (!data || rc.right <= 0 || rc.bottom <= 0) {
+                EndPaint(hwnd, &ps);
+                return 0;
+            }
+
+            ZupatherClaySettingsLayout clay;
+            int dy = 0;
+            settings_compute_clay_in_view(data, &clay, &dy);
+
+            HDC mem_dc = CreateCompatibleDC(hdc);
+            HBITMAP mem_bm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
+            HBITMAP old_bm = (HBITMAP)SelectObject(mem_dc, mem_bm);
+
+            HBRUSH bg_br = CreateSolidBrush(th->bar_bg);
+            FillRect(mem_dc, &rc, bg_br);
+            DeleteObject(bg_br);
+            SetBkMode(mem_dc, TRANSPARENT);
+
+            #define SHIFT_RC(r) { (r).left, (r).top + dy, (r).right, (r).bottom + dy }
+
+            /* Card 1: PERFORMANCE */
+            draw_settings_card(mem_dc, clay.rc_card_perf.left, clay.rc_card_perf.top + dy,
+                               clay.rc_card_perf.right - clay.rc_card_perf.left,
+                               clay.rc_card_perf.bottom - clay.rc_card_perf.top,
+                               "PERFORMANCE & GPU ACCELERATION", th, is_dark);
+            SelectObject(mem_dc, g_font_primary_regular);
+            SetTextColor(mem_dc, th->text_dim);
+            RECT rc_d1 = SHIFT_RC(clay.rc_desc_direct_blit);
+            RECT rc_d2 = SHIFT_RC(clay.rc_desc_hud_cache);
+            RECT rc_d3 = SHIFT_RC(clay.rc_desc_smooth_scroll);
+            DrawTextA(mem_dc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &rc_d1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+            DrawTextA(mem_dc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &rc_d2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+            DrawTextA(mem_dc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &rc_d3, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+
+            /* Card 2: ACTION HISTORY */
+            draw_settings_card(mem_dc, clay.rc_card_history.left, clay.rc_card_history.top + dy,
+                               clay.rc_card_history.right - clay.rc_card_history.left,
+                               clay.rc_card_history.bottom - clay.rc_card_history.top,
+                               "ACTION HISTORY", th, is_dark);
+            SetTextColor(mem_dc, th->text_primary);
+            SelectObject(mem_dc, g_font_primary_regular);
+            RECT rc_lu = SHIFT_RC(clay.rc_lbl_undo_limit);
+            DrawTextA(mem_dc, "Snapshot History Limit:", -1, &rc_lu, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            RECT rc_edit_box = SHIFT_RC(clay.rc_edit_undo_limit);
+            bool is_edit_focus = (GetFocus() == data->hwnd_edit_undo_limit);
+            COLORREF box_bg = is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255);
+            COLORREF box_border = is_edit_focus ? (is_dark ? RGB(56, 189, 248) : RGB(37, 99, 235))
+                                                : (is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194));
+            HBRUSH br_edit_box = CreateSolidBrush(box_bg);
+            HPEN pen_edit_box = CreatePen(PS_SOLID, 1, box_border);
+            HBRUSH old_br_box = (HBRUSH)SelectObject(mem_dc, br_edit_box);
+            HPEN old_pen_box = (HPEN)SelectObject(mem_dc, pen_edit_box);
+            RoundRect(mem_dc, rc_edit_box.left, rc_edit_box.top, rc_edit_box.right, rc_edit_box.bottom, 4, 4);
+            SelectObject(mem_dc, old_pen_box);
+            SelectObject(mem_dc, old_br_box);
+            DeleteObject(pen_edit_box);
+            DeleteObject(br_edit_box);
+
+            SetTextColor(mem_dc, th->text_secondary);
+            RECT rc_uu = SHIFT_RC(clay.rc_unit_undo_limit);
+            DrawTextA(mem_dc, "actions", -1, &rc_uu, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            SetTextColor(mem_dc, th->text_dim);
+            RECT rc_du = SHIFT_RC(clay.rc_desc_undo_limit);
+            DrawTextA(mem_dc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &rc_du, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+
+            /* Card 3: WORKSPACE & ENVIRONMENT */
+            draw_settings_card(mem_dc, clay.rc_card_workspace.left, clay.rc_card_workspace.top + dy,
+                               clay.rc_card_workspace.right - clay.rc_card_workspace.left,
+                               clay.rc_card_workspace.bottom - clay.rc_card_workspace.top,
+                               "WORKSPACE & ENVIRONMENT", th, is_dark);
+            SetTextColor(mem_dc, th->text_primary);
+            SelectObject(mem_dc, g_font_primary_regular);
+            RECT rc_lt = SHIFT_RC(clay.rc_lbl_theme);
+            RECT rc_la = SHIFT_RC(clay.rc_lbl_auto_update);
+            RECT rc_lz = SHIFT_RC(clay.rc_lbl_zuma_dir);
+            DrawTextA(mem_dc, "Theme:", -1, &rc_lt, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Auto-Update:", -1, &rc_la, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Zuma Folder:", -1, &rc_lz, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+            char zuma_disp[MAX_PATH];
+            if (g_has_zuma_dir && g_zuma_levels_dir[0]) {
+                snprintf(zuma_disp, sizeof(zuma_disp), "%s", g_zuma_levels_dir);
+            } else {
+                snprintf(zuma_disp, sizeof(zuma_disp), "(No Zuma folder configured)");
+            }
+            SetTextColor(mem_dc, (g_has_zuma_dir && g_zuma_levels_dir[0]) ? th->text_accent_green : th->text_secondary);
+            SelectObject(mem_dc, g_font_mono_regular);
+            RECT rc_tz = SHIFT_RC(clay.rc_txt_zuma_dir);
+            DrawTextA(mem_dc, zuma_disp, -1, &rc_tz, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS | DT_NOPREFIX);
+
+            /* Card 4: VIEWS & LAYER VISIBILITY */
+            draw_settings_card(mem_dc, clay.rc_card_views.left, clay.rc_card_views.top + dy,
+                               clay.rc_card_views.right - clay.rc_card_views.left,
+                               clay.rc_card_views.bottom - clay.rc_card_views.top,
+                               "VIEWS & LAYER VISIBILITY", th, is_dark);
+
+            /* Card 5: NOTIFICATIONS & SAFEGUARDS */
+            draw_settings_card(mem_dc, clay.rc_card_safeguards.left, clay.rc_card_safeguards.top + dy,
+                               clay.rc_card_safeguards.right - clay.rc_card_safeguards.left,
+                               clay.rc_card_safeguards.bottom - clay.rc_card_safeguards.top,
+                               "NOTIFICATIONS & SAFEGUARDS", th, is_dark);
+            SetTextColor(mem_dc, th->text_primary);
+            SelectObject(mem_dc, g_font_primary_regular);
+            RECT rc_sl = SHIFT_RC(clay.rc_safeguard_label);
+            DrawTextA(mem_dc, "Safeguard Rule:", -1, &rc_sl, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+
+            #undef SHIFT_RC
+
+            /* Custom slim vertical scrollbar when content exceeds viewport */
+            int tx = 0, ty = 0, th_s = 0, thumb_y = 0, thumb_h = 0;
+            if (settings_get_scroll_geometry(data, &tx, &ty, &th_s, &thumb_y, &thumb_h)) {
+                COLORREF track_col = is_dark ? RGB(38, 44, 58) : RGB(218, 224, 235);
+                HBRUSH tr_br = CreateSolidBrush(track_col);
+                RECT rc_sb = { tx, ty, tx + 4, ty + th_s };
+                FillRect(mem_dc, &rc_sb, tr_br);
+                DeleteObject(tr_br);
+
+                COLORREF thumb_col = is_dark
+                    ? (data->is_dragging_scroll ? RGB(170, 178, 195) : RGB(90, 96, 110))
+                    : (data->is_dragging_scroll ? RGB(95, 102, 115) : RGB(175, 180, 190));
+                HBRUSH th_br = CreateSolidBrush(thumb_col);
+                HPEN th_pen = CreatePen(PS_SOLID, 1, thumb_col);
+                HPEN old_tp = (HPEN)SelectObject(mem_dc, th_pen);
+                HBRUSH old_tb = (HBRUSH)SelectObject(mem_dc, th_br);
+                RoundRect(mem_dc, tx, thumb_y, tx + 4, thumb_y + thumb_h, 4, 4);
+                SelectObject(mem_dc, old_tb);
+                SelectObject(mem_dc, old_tp);
+                DeleteObject(th_br);
+                DeleteObject(th_pen);
+            }
+
+            BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
+            SelectObject(mem_dc, old_bm);
+            DeleteObject(mem_bm);
+            DeleteDC(mem_dc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+    }
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
+}
+
 static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     const ThemeColors *th = get_theme();
     SettingsModalData *data = (SettingsModalData*)GetWindowLongPtrA(hwnd, GWLP_USERDATA);
@@ -14383,25 +14551,56 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             data->hwnd_dlg = hwnd;
             HINSTANCE hinst = GetModuleHandle(NULL);
 
-            ZupatherClaySettingsLayout clay;
-            zupather_clay_layout_settings(528, 0, &clay);
+            RECT rc_cli;
+            GetClientRect(hwnd, &rc_cli);
+            int cli_w = (rc_cli.right > 0) ? rc_cli.right : SETTINGS_DIALOG_W;
+            int cli_h = (rc_cli.bottom > 0) ? rc_cli.bottom : 640;
+            data->view_w = cli_w;
+            data->view_h = cli_h - SETTINGS_HEADER_H - SETTINGS_FOOTER_H;
+            if (data->view_h < 200) data->view_h = 200;
 
-            #define MAKE_CHK(id, text, rect, bool_ptr) \
+            ZupatherClaySettingsLayout clay_probe;
+            zupather_clay_layout_settings(cli_w, 0, &clay_probe);
+            data->cards_content_h = clay_probe.cards_total_height;
+            data->max_scroll = (data->cards_content_h > data->view_h) ? (data->cards_content_h - data->view_h) : 0;
+            if (data->scroll_y < 0) data->scroll_y = 0;
+            if (data->scroll_y > data->max_scroll) data->scroll_y = data->max_scroll;
+
+            data->hwnd_scroll_view = CreateWindowA(
+                "ZuPatherSettingsScrollView", "",
+                WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
+                0, SETTINGS_HEADER_H, data->view_w, data->view_h,
+                hwnd, (HMENU)5859, hinst, NULL
+            );
+            HWND card_parent = data->hwnd_scroll_view ? data->hwnd_scroll_view : hwnd;
+            if (data->hwnd_scroll_view) {
+                SetWindowLongPtrA(data->hwnd_scroll_view, GWLP_USERDATA, (LONG_PTR)data);
+            }
+
+            ZupatherClaySettingsLayout clay;
+            int dy = 0;
+            settings_compute_clay_in_view(data, &clay, &dy);
+
+            #define MAKE_CHK(out_hw, id, text, rect, bool_ptr) \
                 do { \
                     HWND chk = CreateWindowA("BUTTON", text, WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP, \
-                                            (rect).left, (rect).top, (rect).right - (rect).left, (rect).bottom - (rect).top, \
-                                            hwnd, (HMENU)(UINT_PTR)(id), hinst, NULL); \
+                                            (rect).left, (rect).top + dy, (rect).right - (rect).left, (rect).bottom - (rect).top, \
+                                            card_parent, (HMENU)(UINT_PTR)(id), hinst, NULL); \
                     SendMessage(chk, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE); \
                     SetWindowLongPtrA(chk, GWLP_USERDATA, (LONG_PTR)(bool_ptr)); \
                     s_orig_settings_chk_proc = (WNDPROC)SetWindowLongPtrA(chk, GWLP_WNDPROC, (LONG_PTR)SettingsChkSubclassProc); \
+                    if (out_hw) *(out_hw) = chk; \
                 } while (0)
 
             /* Section 1: Performance Checkboxes (Clay Layout) */
-            MAKE_CHK(ID_SETTINGS_CHK_DIRECT_BLIT, "Direct Blit (Bypass CPU AlphaBlend on opaque HUDs)",
+            MAKE_CHK(&data->hwnd_chk_direct_blit, ID_SETTINGS_CHK_DIRECT_BLIT,
+                     "Direct Blit (Bypass CPU AlphaBlend on opaque HUDs)",
                      clay.rc_chk_direct_blit, &data->chk_direct_blit);
-            MAKE_CHK(ID_SETTINGS_CHK_HUD_CACHE, "Offscreen HUD Surface Caching (60+ FPS Viewport)",
+            MAKE_CHK(&data->hwnd_chk_hud_cache, ID_SETTINGS_CHK_HUD_CACHE,
+                     "Offscreen HUD Surface Caching (60+ FPS Viewport)",
                      clay.rc_chk_hud_cache, &data->chk_hud_cache);
-            MAKE_CHK(ID_SETTINGS_CHK_SMOOTH_SCROLL, "Smooth Mouse Wheel & Precision Event Coalescing",
+            MAKE_CHK(&data->hwnd_chk_smooth_scroll, ID_SETTINGS_CHK_SMOOTH_SCROLL,
+                     "Smooth Mouse Wheel & Precision Event Coalescing",
                      clay.rc_chk_smooth_scroll, &data->chk_smooth_scroll);
 
             /* Section 2: Action History Edit Box (Clay Layout) */
@@ -14412,13 +14611,13 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             int edit_w = box_w - 6;
             int edit_h = 16;
             int edit_x = clay.rc_edit_undo_limit.left + 3;
-            int edit_y = clay.rc_edit_undo_limit.top + (box_h - edit_h) / 2;
+            int edit_y = clay.rc_edit_undo_limit.top + (box_h - edit_h) / 2 + dy;
             data->hwnd_edit_undo_limit = CreateWindowExA(
                 0, "EDIT", "64",
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_NUMBER | ES_CENTER,
                 edit_x, edit_y,
                 edit_w, edit_h,
-                hwnd, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
+                card_parent, (HMENU)ID_SETTINGS_EDIT_UNDO_LIMIT, hinst, NULL
             );
             SendMessage(data->hwnd_edit_undo_limit, WM_SETFONT, (WPARAM)(g_font_primary_bold ? g_font_primary_bold : g_font_primary_regular), TRUE);
             SendMessage(data->hwnd_edit_undo_limit, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELONG(2, 2));
@@ -14432,9 +14631,9 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             data->hwnd_combo_theme = CreateWindowA(
                 "COMBOBOX", "",
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
-                clay.rc_combo_theme.left, clay.rc_combo_theme.top,
+                clay.rc_combo_theme.left, clay.rc_combo_theme.top + dy,
                 clay.rc_combo_theme.right - clay.rc_combo_theme.left, 120,
-                hwnd, (HMENU)ID_SETTINGS_COMBO_THEME, hinst, NULL
+                card_parent, (HMENU)ID_SETTINGS_COMBO_THEME, hinst, NULL
             );
             SendMessage(data->hwnd_combo_theme, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             s_orig_settings_combo_proc = (WNDPROC)SetWindowLongPtrA(data->hwnd_combo_theme, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
@@ -14453,9 +14652,9 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             data->hwnd_combo_auto_update = CreateWindowA(
                 "COMBOBOX", "",
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
-                clay.rc_combo_auto_update.left, clay.rc_combo_auto_update.top,
+                clay.rc_combo_auto_update.left, clay.rc_combo_auto_update.top + dy,
                 clay.rc_combo_auto_update.right - clay.rc_combo_auto_update.left, 120,
-                hwnd, (HMENU)ID_SETTINGS_COMBO_AUTO_UPDATE, hinst, NULL
+                card_parent, (HMENU)ID_SETTINGS_COMBO_AUTO_UPDATE, hinst, NULL
             );
             SendMessage(data->hwnd_combo_auto_update, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             SetWindowLongPtrA(data->hwnd_combo_auto_update, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
@@ -14469,71 +14668,94 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             SendMessage(data->hwnd_combo_auto_update, CB_SETCURSEL, sel_upd, 0);
             apply_control_dark_mode(data->hwnd_combo_auto_update, is_dark);
 
-            MAKE_CHK(ID_SETTINGS_CHK_SHOW_GRID, "Show Canvas Coordinate Grid by Default",
-                     clay.rc_chk_show_grid, &data->show_grid);
-
-            MAKE_CHK(ID_SETTINGS_CHK_USE_ZUMA_ASSETS, "Use Assets from Linked Zuma Folder",
+            MAKE_CHK(&data->hwnd_chk_use_zuma_assets, ID_SETTINGS_CHK_USE_ZUMA_ASSETS,
+                     "Use Assets from Linked Zuma Folder",
                      clay.rc_chk_use_zuma_assets, &data->use_zuma_assets);
 
             data->hwnd_btn_change_zuma = CreateWindowA(
                 "BUTTON", "Change...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                clay.rc_btn_change_zuma.left, clay.rc_btn_change_zuma.top,
+                clay.rc_btn_change_zuma.left, clay.rc_btn_change_zuma.top + dy,
                 clay.rc_btn_change_zuma.right - clay.rc_btn_change_zuma.left,
                 clay.rc_btn_change_zuma.bottom - clay.rc_btn_change_zuma.top,
-                hwnd, (HMENU)ID_SETTINGS_BTN_CHANGE_ZUMA, hinst, NULL
+                card_parent, (HMENU)ID_SETTINGS_BTN_CHANGE_ZUMA, hinst, NULL
             );
 
-            /* Section 4: Safeguard Warnings Selector Matrix (Clay Layout: 100% Symmetrical 10px:10px:10px) */
+            /* Section 4: Views & Layer Visibility (Full 1:1 View Menu Parity) */
+            MAKE_CHK(&data->hwnd_chk_show_grid, ID_SETTINGS_CHK_SHOW_GRID,
+                     "Show Coordinate Grid", clay.rc_chk_show_grid, &data->show_grid);
+            MAKE_CHK(&data->hwnd_chk_rolling_balls, ID_SETTINGS_CHK_ROLLING_BALLS,
+                     "Show Rolling Balls", clay.rc_chk_rolling_balls, &data->show_rolling_balls);
+            if (!g_has_canvas && data->hwnd_chk_rolling_balls) {
+                EnableWindow(data->hwnd_chk_rolling_balls, FALSE);
+            }
+            MAKE_CHK(&data->hwnd_chk_3d_balls, ID_SETTINGS_CHK_3D_BALLS,
+                     "3D Rolling Balls", clay.rc_chk_3d_balls, &data->rolling_balls_3d);
+            MAKE_CHK(&data->hwnd_chk_show_curve, ID_SETTINGS_CHK_SHOW_CURVE,
+                     "Show Curve", clay.rc_chk_show_curve, &data->show_curve);
+            MAKE_CHK(&data->hwnd_chk_show_skull, ID_SETTINGS_CHK_SHOW_SKULL,
+                     "Show Skull", clay.rc_chk_show_skull, &data->show_skull);
+            MAKE_CHK(&data->hwnd_chk_show_frog, ID_SETTINGS_CHK_SHOW_FROG,
+                     "Show Frog", clay.rc_chk_show_frog, &data->show_frog);
+            MAKE_CHK(&data->hwnd_chk_show_coin, ID_SETTINGS_CHK_SHOW_COIN,
+                     "Show Coin", clay.rc_chk_show_coin, &data->show_coin);
+            MAKE_CHK(&data->hwnd_chk_show_cutout, ID_SETTINGS_CHK_SHOW_CUTOUT,
+                     "Show Cutout", clay.rc_chk_show_cutout, &data->show_cutout);
+            MAKE_CHK(&data->hwnd_chk_show_sprite, ID_SETTINGS_CHK_SHOW_SPRITE,
+                     "Show Sprite", clay.rc_chk_show_sprite, &data->show_sprite);
+            MAKE_CHK(&data->hwnd_chk_show_bgalpha, ID_SETTINGS_CHK_SHOW_BGALPHA,
+                     "Show BackgroundAlpha", clay.rc_chk_show_bgalpha, &data->show_bgalpha);
+            MAKE_CHK(&data->hwnd_chk_colorblind, ID_SETTINGS_CHK_COLORBLIND,
+                     "Colorblind Mode", clay.rc_chk_colorblind, &data->colorblind_mode);
+            MAKE_CHK(&data->hwnd_chk_animate_media, ID_SETTINGS_CHK_ANIMATE_MEDIA,
+                     "Animate WebP & Spritesheet", clay.rc_chk_animate_media, &data->animate_media);
+
+            /* Section 5: Safeguard Warnings Selector Matrix */
             data->hwnd_combo_safeguard = CreateWindowA(
                 "COMBOBOX", "",
                 WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
-                clay.rc_safeguard_combo.left, clay.rc_safeguard_combo.top,
+                clay.rc_safeguard_combo.left, clay.rc_safeguard_combo.top + dy,
                 clay.rc_safeguard_combo.right - clay.rc_safeguard_combo.left, 240,
-                hwnd, (HMENU)ID_SETTINGS_COMBO_SAFEGUARD_RULE, hinst, NULL
+                card_parent, (HMENU)ID_SETTINGS_COMBO_SAFEGUARD_RULE, hinst, NULL
             );
             SendMessage(data->hwnd_combo_safeguard, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
             SetWindowLongPtrA(data->hwnd_combo_safeguard, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
             SendMessage(data->hwnd_combo_safeguard, CB_SETDROPPEDWIDTH, 380, 0);
             apply_control_dark_mode(data->hwnd_combo_safeguard, is_dark);
 
-            MAKE_CHK(ID_SETTINGS_CHK_MUTE_SESSION, "Mute this session",
+            MAKE_CHK(&data->hwnd_chk_mute_session, ID_SETTINGS_CHK_MUTE_SESSION, "Mute this session",
                      clay.rc_safeguard_chk_session, &data->warn_session[data->cur_safeguard_idx]);
-            data->hwnd_chk_mute_session = GetDlgItem(hwnd, ID_SETTINGS_CHK_MUTE_SESSION);
 
-            MAKE_CHK(ID_SETTINGS_CHK_MUTE_PERM, "Mute permanently",
+            MAKE_CHK(&data->hwnd_chk_mute_perm, ID_SETTINGS_CHK_MUTE_PERM, "Mute permanently",
                      clay.rc_safeguard_chk_perm, &data->warn_perm[data->cur_safeguard_idx]);
-            data->hwnd_chk_mute_perm = GetDlgItem(hwnd, ID_SETTINGS_CHK_MUTE_PERM);
 
             data->hwnd_btn_reset_all_warn = CreateWindowA(
                 "BUTTON", "Reset All", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                clay.rc_safeguard_btn_reset_all.left, clay.rc_safeguard_btn_reset_all.top,
+                clay.rc_safeguard_btn_reset_all.left, clay.rc_safeguard_btn_reset_all.top + dy,
                 clay.rc_safeguard_btn_reset_all.right - clay.rc_safeguard_btn_reset_all.left,
                 clay.rc_safeguard_btn_reset_all.bottom - clay.rc_safeguard_btn_reset_all.top,
-                hwnd, (HMENU)ID_SETTINGS_BTN_RESET_ALL_WARN, hinst, NULL
+                card_parent, (HMENU)ID_SETTINGS_BTN_RESET_ALL_WARN, hinst, NULL
             );
 
             settings_refresh_safeguards_ui(hwnd, data);
 
-            /* Bottom Action Buttons (Clay Layout) */
+            /* Pinned Bottom Action Buttons (Direct Children of Dialog HWND) */
+            int foot_y = cli_h - 38;
+            int reset_w = clay.rc_btn_reset_defaults.right - clay.rc_btn_reset_defaults.left;
+            int cancel_w = clay.rc_btn_cancel.right - clay.rc_btn_cancel.left;
+            int save_w = clay.rc_btn_save.right - clay.rc_btn_save.left;
             data->hwnd_btn_reset = CreateWindowA(
                 "BUTTON", "Reset Defaults", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                clay.rc_btn_reset_defaults.left, clay.rc_btn_reset_defaults.top,
-                clay.rc_btn_reset_defaults.right - clay.rc_btn_reset_defaults.left,
-                clay.rc_btn_reset_defaults.bottom - clay.rc_btn_reset_defaults.top,
+                18, foot_y, reset_w, 28,
                 hwnd, (HMENU)ID_SETTINGS_BTN_RESET, hinst, NULL
             );
             data->hwnd_btn_cancel = CreateWindowA(
                 "BUTTON", "Cancel", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                clay.rc_btn_cancel.left, clay.rc_btn_cancel.top,
-                clay.rc_btn_cancel.right - clay.rc_btn_cancel.left,
-                clay.rc_btn_cancel.bottom - clay.rc_btn_cancel.top,
+                cli_w - 18 - save_w - 10 - cancel_w, foot_y, cancel_w, 28,
                 hwnd, (HMENU)ID_SETTINGS_BTN_CANCEL, hinst, NULL
             );
             data->hwnd_btn_save = CreateWindowA(
                 "BUTTON", "Save & Apply", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
-                clay.rc_btn_save.left, clay.rc_btn_save.top,
-                clay.rc_btn_save.right - clay.rc_btn_save.left,
-                clay.rc_btn_save.bottom - clay.rc_btn_save.top,
+                cli_w - 18 - save_w, foot_y, save_w, 28,
                 hwnd, (HMENU)ID_SETTINGS_BTN_SAVE, hinst, NULL
             );
 
@@ -14592,9 +14814,6 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             RECT rc;
             GetClientRect(hwnd, &rc);
 
-            ZupatherClaySettingsLayout clay;
-            zupather_clay_layout_settings(rc.right, 0, &clay);
-
             HDC mem_dc = CreateCompatibleDC(hdc);
             HBITMAP mem_bm = CreateCompatibleBitmap(hdc, rc.right, rc.bottom);
             HBITMAP old_bm = (HBITMAP)SelectObject(mem_dc, mem_bm);
@@ -14606,86 +14825,26 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
             SetBkMode(mem_dc, TRANSPARENT);
 
-            /* 2. Header Banner (Clay Layout) */
+            /* 2. Pinned Header Banner */
+            RECT rc_hdr_t = { 18, 10, rc.right - 18, 28 };
             SetTextColor(mem_dc, th->text_primary);
             SelectObject(mem_dc, g_font_primary_bold);
-            DrawTextA(mem_dc, "Settings & Preferences", -1, &clay.rc_header_title, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Settings & Preferences", -1, &rc_hdr_t, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
+            RECT rc_hdr_s = { 18, 30, rc.right - 18, 46 };
             SetTextColor(mem_dc, th->text_secondary);
             SelectObject(mem_dc, g_font_primary_regular);
-            DrawTextA(mem_dc, "Configure viewport optimizations, action history, and workspace.", -1, &clay.rc_header_sub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextA(mem_dc, "Configure viewport, layer visibility, history, workspace, and safeguards.", -1, &rc_hdr_s, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            /* 3. Card 1: PERFORMANCE (Clay Layout) */
-            draw_settings_card(mem_dc, clay.rc_card_perf.left, clay.rc_card_perf.top,
-                               clay.rc_card_perf.right - clay.rc_card_perf.left,
-                               clay.rc_card_perf.bottom - clay.rc_card_perf.top,
-                               "PERFORMANCE & GPU ACCELERATION", th, is_dark);
-            SelectObject(mem_dc, g_font_primary_regular);
-            SetTextColor(mem_dc, th->text_dim);
-            DrawTextA(mem_dc, "Hardware block transfer (BitBlt). Eliminates CPU blend loops on opaque HUDs.", -1, &clay.rc_desc_direct_blit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
-            DrawTextA(mem_dc, "Caches rendered HUD surfaces for zero-lag 60+ FPS zoom & scroll.", -1, &clay.rc_desc_hud_cache, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
-            DrawTextA(mem_dc, "Smoothly handles high-frequency wheel ticks on gaming and precision mice.", -1, &clay.rc_desc_smooth_scroll, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
-
-            /* 4. Card 2: ACTION HISTORY (Clay Layout) */
-            draw_settings_card(mem_dc, clay.rc_card_history.left, clay.rc_card_history.top,
-                               clay.rc_card_history.right - clay.rc_card_history.left,
-                               clay.rc_card_history.bottom - clay.rc_card_history.top,
-                               "ACTION HISTORY", th, is_dark);
-            SetTextColor(mem_dc, th->text_primary);
-            SelectObject(mem_dc, g_font_primary_regular);
-            DrawTextA(mem_dc, "Snapshot History Limit:", -1, &clay.rc_lbl_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-            /* Themed container box for Snapshot History Limit Edit Control */
-            RECT rc_edit_box = clay.rc_edit_undo_limit;
-            bool is_edit_focus = (GetFocus() == data->hwnd_edit_undo_limit);
-            COLORREF box_bg = is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255);
-            COLORREF box_border = is_edit_focus ? (is_dark ? RGB(56, 189, 248) : RGB(37, 99, 235))
-                                                : (is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194));
-            HBRUSH br_edit_box = CreateSolidBrush(box_bg);
-            HPEN pen_edit_box = CreatePen(PS_SOLID, 1, box_border);
-            HBRUSH old_br_box = (HBRUSH)SelectObject(mem_dc, br_edit_box);
-            HPEN old_pen_box = (HPEN)SelectObject(mem_dc, pen_edit_box);
-            RoundRect(mem_dc, rc_edit_box.left, rc_edit_box.top, rc_edit_box.right, rc_edit_box.bottom, 4, 4);
-            SelectObject(mem_dc, old_pen_box);
-            SelectObject(mem_dc, old_br_box);
-            DeleteObject(pen_edit_box);
-            DeleteObject(br_edit_box);
-
-            SetTextColor(mem_dc, th->text_secondary);
-            DrawTextA(mem_dc, "actions", -1, &clay.rc_unit_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-            SetTextColor(mem_dc, th->text_dim);
-            DrawTextA(mem_dc, "Maximum undo/redo states retained in memory (zero disk cache).", -1, &clay.rc_desc_undo_limit, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
-
-            /* 5. Card 3: WORKSPACE & ENVIRONMENT (Clay Layout) */
-            draw_settings_card(mem_dc, clay.rc_card_workspace.left, clay.rc_card_workspace.top,
-                               clay.rc_card_workspace.right - clay.rc_card_workspace.left,
-                               clay.rc_card_workspace.bottom - clay.rc_card_workspace.top,
-                               "WORKSPACE & ENVIRONMENT", th, is_dark);
-            SetTextColor(mem_dc, th->text_primary);
-            SelectObject(mem_dc, g_font_primary_regular);
-            DrawTextA(mem_dc, "Theme:", -1, &clay.rc_lbl_theme, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-            DrawTextA(mem_dc, "Auto-Update:", -1, &clay.rc_lbl_auto_update, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-            DrawTextA(mem_dc, "Zuma Folder:", -1, &clay.rc_lbl_zuma_dir, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-
-            char zuma_disp[MAX_PATH];
-            if (g_has_zuma_dir && g_zuma_levels_dir[0]) {
-                snprintf(zuma_disp, sizeof(zuma_disp), "%s", g_zuma_levels_dir);
-            } else {
-                snprintf(zuma_disp, sizeof(zuma_disp), "(No Zuma folder configured)");
-            }
-            SetTextColor(mem_dc, (g_has_zuma_dir && g_zuma_levels_dir[0]) ? th->text_accent_green : th->text_secondary);
-            SelectObject(mem_dc, g_font_mono_regular);
-            DrawTextA(mem_dc, zuma_disp, -1, &clay.rc_txt_zuma_dir, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS);
-
-            /* 6. Card 4: NOTIFICATIONS & SAFEGUARDS (Clay Layout: 100% Symmetrical 10px:10px:10px) */
-            draw_settings_card(mem_dc, clay.rc_card_safeguards.left, clay.rc_card_safeguards.top,
-                               clay.rc_card_safeguards.right - clay.rc_card_safeguards.left,
-                               clay.rc_card_safeguards.bottom - clay.rc_card_safeguards.top,
-                               "NOTIFICATIONS & SAFEGUARDS", th, is_dark);
-            SetTextColor(mem_dc, th->text_primary);
-            SelectObject(mem_dc, g_font_primary_regular);
-            DrawTextA(mem_dc, "Safeguard Rule:", -1, &clay.rc_safeguard_label, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX | DT_NOCLIP);
+            COLORREF sep_col = is_dark ? RGB(55, 62, 75) : RGB(215, 220, 230);
+            HPEN sep_pen = CreatePen(PS_SOLID, 1, sep_col);
+            HPEN old_sp = (HPEN)SelectObject(mem_dc, sep_pen);
+            MoveToEx(mem_dc, 0, SETTINGS_HEADER_H - 1, NULL);
+            LineTo(mem_dc, rc.right, SETTINGS_HEADER_H - 1);
+            MoveToEx(mem_dc, 0, rc.bottom - SETTINGS_FOOTER_H, NULL);
+            LineTo(mem_dc, rc.right, rc.bottom - SETTINGS_FOOTER_H);
+            SelectObject(mem_dc, old_sp);
+            DeleteObject(sep_pen);
 
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, old_bm);
@@ -14795,31 +14954,55 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
         case WM_MOUSEWHEEL: {
             if (data) {
                 POINT pt_scr = { (short)LOWORD(lParam), (short)HIWORD(lParam) };
-                HWND combos[3] = {
-                    data->hwnd_combo_theme,
-                    data->hwnd_combo_auto_update,
-                    data->hwnd_combo_safeguard
-                };
-                for (int i = 0; i < 3; ++i) {
-                    HWND c = combos[i];
-                    if (c && SendMessageA(c, CB_GETDROPPEDSTATE, 0, 0) != 0) {
-                        break; /* Do not steal wheel while a dropdown list is open */
+                RECT rc_sv_scr = {0};
+                bool in_sv = true;
+                if (data->hwnd_scroll_view && GetWindowRect(data->hwnd_scroll_view, &rc_sv_scr)) {
+                    in_sv = (PtInRect(&rc_sv_scr, pt_scr) != 0);
+                }
+                if (in_sv) {
+                    HWND combos[3] = {
+                        data->hwnd_combo_theme,
+                        data->hwnd_combo_auto_update,
+                        data->hwnd_combo_safeguard
+                    };
+                    for (int i = 0; i < 3; ++i) {
+                        HWND c = combos[i];
+                        if (c && SendMessageA(c, CB_GETDROPPEDSTATE, 0, 0) != 0) {
+                            break; /* Do not steal wheel while a dropdown list is open */
+                        }
+                        if (c && IsWindowVisible(c) && IsWindowEnabled(c)) {
+                            RECT rc_c;
+                            GetWindowRect(c, &rc_c);
+                            if (PtInRect(&rc_c, pt_scr)) {
+                                SendMessageA(c, WM_MOUSEWHEEL, wParam, lParam);
+                                return 0;
+                            }
+                        }
                     }
-                    if (c && IsWindowVisible(c) && IsWindowEnabled(c)) {
-                        RECT rc_c;
-                        GetWindowRect(c, &rc_c);
-                        if (PtInRect(&rc_c, pt_scr)) {
-                            SendMessageA(c, WM_MOUSEWHEEL, wParam, lParam);
+                    if (data->hwnd_edit_undo_limit && IsWindowVisible(data->hwnd_edit_undo_limit) &&
+                        IsWindowEnabled(data->hwnd_edit_undo_limit)) {
+                        RECT rc_e;
+                        GetWindowRect(data->hwnd_edit_undo_limit, &rc_e);
+                        if (PtInRect(&rc_e, pt_scr)) {
+                            SendMessageA(data->hwnd_edit_undo_limit, WM_MOUSEWHEEL, wParam, lParam);
                             return 0;
                         }
                     }
                 }
-                if (data->hwnd_edit_undo_limit && IsWindowVisible(data->hwnd_edit_undo_limit) &&
-                    IsWindowEnabled(data->hwnd_edit_undo_limit)) {
-                    RECT rc_e;
-                    GetWindowRect(data->hwnd_edit_undo_limit, &rc_e);
-                    if (PtInRect(&rc_e, pt_scr)) {
-                        SendMessageA(data->hwnd_edit_undo_limit, WM_MOUSEWHEEL, wParam, lParam);
+                if (data->max_scroll > 0 && data->hwnd_scroll_view) {
+                    int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+                    if (delta != 0) {
+                        int step = -(delta * 44) / 120;
+                        if (step == 0) step = (delta > 0) ? -12 : 12;
+                        int new_s = data->scroll_y + step;
+                        if (new_s < 0) new_s = 0;
+                        if (new_s > data->max_scroll) new_s = data->max_scroll;
+                        if (new_s != data->scroll_y) {
+                            data->scroll_y = new_s;
+                            g_ui_settings_scroll_y = new_s;
+                            settings_reposition_scroll_children(data);
+                            InvalidateRect(data->hwnd_scroll_view, NULL, FALSE);
+                        }
                         return 0;
                     }
                 }
@@ -14829,12 +15012,36 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_COMMAND: {
             int cmd = LOWORD(wParam);
+            if (cmd == ID_SETTINGS_CHK_COLORBLIND && data) {
+                if (data->colorblind_mode && !g_colorblind_mode && !data->warn_session[9] && !data->warn_perm[9]) {
+                    g_suppress_warn_colorblind_session = data->warn_session[9];
+                    g_suppress_warn_colorblind_perm    = data->warn_perm[9];
+                    if (!show_colorblind_warning_dialog(hwnd)) {
+                        data->colorblind_mode = false;
+                        if (data->hwnd_chk_colorblind) {
+                            SendMessage(data->hwnd_chk_colorblind, BM_SETCHECK, BST_UNCHECKED, 0);
+                            InvalidateRect(data->hwnd_chk_colorblind, NULL, TRUE);
+                        }
+                    } else {
+                        data->warn_session[9] = g_suppress_warn_colorblind_session;
+                        data->warn_perm[9]    = g_suppress_warn_colorblind_perm;
+                        settings_refresh_safeguards_ui(hwnd, data);
+                    }
+                }
+#if defined(__APPLE__) || defined(__linux__)
+                if (data->hwnd_scroll_view) InvalidateRect(data->hwnd_scroll_view, NULL, FALSE);
+                InvalidateRect(hwnd, NULL, FALSE);
+#endif
+                return 0;
+            }
 #if defined(__APPLE__) || defined(__linux__)
             if ((cmd == ID_SETTINGS_CHK_DIRECT_BLIT ||
                  cmd == ID_SETTINGS_CHK_HUD_CACHE ||
                  cmd == ID_SETTINGS_CHK_SMOOTH_SCROLL ||
                  cmd == ID_SETTINGS_CHK_SHOW_GRID ||
-                 cmd == ID_SETTINGS_CHK_USE_ZUMA_ASSETS) && data) {
+                 cmd == ID_SETTINGS_CHK_USE_ZUMA_ASSETS ||
+                 (cmd >= ID_SETTINGS_CHK_SHOW_CURVE && cmd <= ID_SETTINGS_CHK_3D_BALLS)) && data) {
+                if (data->hwnd_scroll_view) InvalidateRect(data->hwnd_scroll_view, NULL, FALSE);
                 InvalidateRect(hwnd, NULL, FALSE);
                 return 0;
             }
@@ -14866,6 +15073,8 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                         apply_control_dark_mode(data->hwnd_combo_safeguard, new_dark);
                         apply_control_dark_mode(data->hwnd_edit_undo_limit, new_dark);
                         update_window_theme_attributes(hwnd, new_dark);
+                        if (data->hwnd_scroll_view) InvalidateRect(data->hwnd_scroll_view, NULL, TRUE);
+                        settings_invalidate_scroll_children(data);
                         InvalidateRect(hwnd, NULL, TRUE);
                     }
                 }
@@ -14882,6 +15091,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     int sel = (int)SendMessage(data->hwnd_combo_safeguard, CB_GETCURSEL, 0, 0);
                     if (sel >= 0 && sel < SETTINGS_SAFEGUARD_COUNT) {
                         data->cur_safeguard_idx = sel;
+                        g_ui_settings_safeguard_idx = sel;
                         bool is_perm = data->warn_perm[sel];
                         bool is_sess = data->warn_session[sel] || is_perm;
                         data->warn_session[sel] = is_sess;
@@ -14949,6 +15159,17 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     data->chk_hud_cache = true;
                     data->chk_smooth_scroll = true;
                     data->show_grid = true;
+                    data->show_rolling_balls = false;
+                    data->rolling_balls_3d = false;
+                    data->show_curve = true;
+                    data->show_skull = true;
+                    data->show_frog = true;
+                    data->show_coin = true;
+                    data->show_cutout = true;
+                    data->show_sprite = true;
+                    data->show_bgalpha = true;
+                    data->colorblind_mode = false;
+                    data->animate_media = true;
                     data->use_zuma_assets = true;
                     data->theme_pref_val = THEME_PREF_SYSTEM;
                     if (data->hwnd_combo_theme) {
@@ -14966,8 +15187,12 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                         data->warn_session[i] = false;
                         data->warn_perm[i] = false;
                     }
+                    data->cur_safeguard_idx = 0;
+                    g_ui_settings_safeguard_idx = 0;
                     settings_refresh_safeguards_ui(hwnd, data);
 
+                    if (data->hwnd_scroll_view) InvalidateRect(data->hwnd_scroll_view, NULL, TRUE);
+                    settings_invalidate_scroll_children(data);
                     InvalidateRect(hwnd, NULL, TRUE);
                 }
             } else if (cmd == ID_SETTINGS_BTN_CANCEL) {
@@ -14987,6 +15212,30 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     g_perf_hud_cache = data->chk_hud_cache;
                     g_perf_smooth_scroll = data->chk_smooth_scroll;
                     g_show_grid = data->show_grid;
+                    g_show_curve = data->show_curve;
+                    g_show_skull = data->show_skull;
+                    g_show_frog = data->show_frog;
+                    g_show_coin = data->show_coin;
+                    g_show_cutout = data->show_cutout;
+                    g_show_sprite = data->show_sprite;
+                    g_show_bgalpha = data->show_bgalpha;
+                    g_animate_media = data->animate_media;
+                    g_colorblind_mode = data->colorblind_mode;
+                    g_3d_rolling_balls = data->rolling_balls_3d;
+                    if (g_colorblind_mode) {
+                        load_colorblind_symbols();
+                    }
+                    if (g_has_canvas && g_show_rolling_balls != data->show_rolling_balls) {
+                        g_show_rolling_balls = data->show_rolling_balls;
+                        sync_level_preview_state();
+                        if (g_show_rolling_balls) {
+                            g_preview_anim_distance = 0.0f;
+                            g_preview_elapsed_ms = 0;
+                            load_level_preview_assets();
+                        }
+                    }
+                    zupather_deselect_hidden_objects();
+                    hibernate_hidden_or_paused_media(g_animate_media, !g_animate_media);
 
                     bool old_use_assets = g_use_zuma_assets;
                     g_use_zuma_assets = data->use_zuma_assets;
@@ -15036,6 +15285,9 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     g_suppress_warn_zrdiff_session        = data->warn_session[10];
                     g_suppress_warn_zrdiff_perm           = data->warn_perm[10];
 
+                    g_ui_settings_safeguard_idx = data->cur_safeguard_idx;
+                    g_ui_settings_scroll_y      = data->scroll_y;
+
                     invalidate_hud_cache();
                     save_zuma_config();
 
@@ -15044,6 +15296,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                         InvalidateRect(parent, NULL, TRUE);
                         UpdateWindow(parent);
                     }
+                    update_status_bar();
 
                     data->is_done = true;
                 }
@@ -15073,12 +15326,41 @@ void show_settings_dialog(HWND parent_hwnd) {
         wc.lpszClassName = "ZuPatherSettingsModal";
         wc.hCursor       = LoadCursor(NULL, IDC_ARROW);
         RegisterClassA(&wc);
+
+        WNDCLASSA wc_sv;
+        memset(&wc_sv, 0, sizeof(wc_sv));
+        wc_sv.style         = CS_DBLCLKS;
+        wc_sv.lpfnWndProc   = SettingsScrollViewWndProc;
+        wc_sv.hInstance     = hinst;
+        wc_sv.lpszClassName = "ZuPatherSettingsScrollView";
+        wc_sv.hCursor       = LoadCursor(NULL, IDC_ARROW);
+        RegisterClassA(&wc_sv);
         s_settings_class_registered = true;
     }
 
     ZupatherClaySettingsLayout clay_calc;
-    zupather_clay_layout_settings(528, 0, &clay_calc);
-    RECT rc_dlg = { 0, 0, clay_calc.dialog_width, clay_calc.dialog_height };
+    zupather_clay_layout_settings(SETTINGS_DIALOG_W, 0, &clay_calc);
+    int full_h = SETTINGS_HEADER_H + clay_calc.cards_total_height + SETTINGS_FOOTER_H;
+
+    int work_h = GetSystemMetrics(SM_CYSCREEN);
+    HMONITOR hmon = MonitorFromWindow((parent_hwnd && IsWindow(parent_hwnd)) ? parent_hwnd : GetDesktopWindow(),
+                                      MONITOR_DEFAULTTONEAREST);
+    if (hmon) {
+        MONITORINFO mi;
+        memset(&mi, 0, sizeof(mi));
+        mi.cbSize = sizeof(mi);
+        if (GetMonitorInfoA(hmon, &mi)) {
+            int mh = mi.rcWork.bottom - mi.rcWork.top;
+            if (mh > 200) work_h = mh;
+        }
+    }
+    if (work_h <= 200) work_h = 720;
+    int max_cli_h = work_h - 64;
+    if (max_cli_h > 700) max_cli_h = 700;
+    if (max_cli_h < 420) max_cli_h = 420;
+    int cli_h = (full_h < max_cli_h) ? full_h : max_cli_h;
+
+    RECT rc_dlg = { 0, 0, SETTINGS_DIALOG_W, cli_h };
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
     int dlg_w = rc_dlg.right - rc_dlg.left;
     int dlg_h = rc_dlg.bottom - rc_dlg.top;
@@ -15102,6 +15384,17 @@ void show_settings_dialog(HWND parent_hwnd) {
     data.theme_pref_val = g_theme_preference;
     data.auto_update_mode_val = g_auto_update_mode;
     data.show_grid = g_show_grid;
+    data.show_rolling_balls = g_has_canvas ? g_show_rolling_balls : false;
+    data.rolling_balls_3d = g_3d_rolling_balls;
+    data.show_curve = g_show_curve;
+    data.show_skull = g_show_skull;
+    data.show_frog = g_show_frog;
+    data.show_coin = g_show_coin;
+    data.show_cutout = g_show_cutout;
+    data.show_sprite = g_show_sprite;
+    data.show_bgalpha = g_show_bgalpha;
+    data.colorblind_mode = g_colorblind_mode;
+    data.animate_media = g_animate_media;
     data.use_zuma_assets = g_use_zuma_assets;
 
     data.warn_session[0] = g_suppress_warn_teleport_session;
@@ -15130,7 +15423,9 @@ void show_settings_dialog(HWND parent_hwnd) {
     for (int i = 0; i < SETTINGS_SAFEGUARD_COUNT; ++i) {
         if (data.warn_perm[i]) data.warn_session[i] = true;
     }
-    data.cur_safeguard_idx = 3; /* Multi-Track Curve Warning (4+ Paths) */
+    data.cur_safeguard_idx = (g_ui_settings_safeguard_idx >= 0 && g_ui_settings_safeguard_idx < SETTINGS_SAFEGUARD_COUNT)
+                             ? g_ui_settings_safeguard_idx : 0;
+    data.scroll_y = (g_ui_settings_scroll_y >= 0) ? g_ui_settings_scroll_y : 0;
     data.is_done = false;
 
     HWND prev_modal = g_active_modal_dlg;
@@ -15175,6 +15470,13 @@ void show_settings_dialog(HWND parent_hwnd) {
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
+
+    /* Persist selected Safeguard Rule & scroll offset across closes (Save, Cancel, or Esc) */
+    if (data.cur_safeguard_idx >= 0 && data.cur_safeguard_idx < SETTINGS_SAFEGUARD_COUNT) {
+        g_ui_settings_safeguard_idx = data.cur_safeguard_idx;
+    }
+    g_ui_settings_scroll_y = (data.scroll_y >= 0) ? data.scroll_y : 0;
+    save_zuma_config();
 
     g_active_modal_dlg = prev_modal;
     if (parent_hwnd && IsWindow(parent_hwnd)) {
@@ -18716,7 +19018,7 @@ static const ShortcutEntry s_sc_card_entries[6][16] = {
         { "Toggle HUD Tool Panels",    "F2" },
         { "Activate Canvas Mode",      K_CTRL "M" },
         { "Change Background Image",   K_CTRL "B" },
-        { "Remove Background Image",   K_CTRL K_ALT "B" }
+        { "Remove Background Image",   K_CTRL "Shift + R" }
     },
     /* Card 1: VIEWPORT & SELECTION (11 items) */
     {
@@ -18764,19 +19066,20 @@ static const ShortcutEntry s_sc_card_entries[6][16] = {
         { "Map Manager",               K_CTRL "Shift + M" },
         { "Layout Editor",             K_CTRL "Shift + L" }
     },
-    /* Card 4: VIEWS & LAYERS (11 items) */
+    /* Card 4: VIEWS & LAYERS (12 items) */
     {
         { "Show Coordinate Grid",      K_CTRL "G" },
         { "Show Rolling Balls",        K_CTRL "L" },
-        { "Colorblind Mode (v0.7.3+)", K_CTRL K_ALT "C" },
-        { "Animate WebP & Spritesheet",K_CTRL K_ALT "A" },
-        { "Show Bezier Curve Track",   K_CTRL K_ALT "U" },
-        { "Show Curve Skulls",         K_CTRL K_ALT "K" },
-        { "Show Frog Shooter",         K_CTRL K_ALT "F" },
-        { "Show Treasure Coins",       K_CTRL K_ALT "T" },
-        { "Show Cutout Overlays",      K_CTRL K_ALT "X" },
-        { "Show Sprite Overlays",      K_CTRL K_ALT "S" },
-        { "Show BackgroundAlpha",      K_CTRL K_ALT "G" }
+        { "3D Rolling Balls",          K_CTRL "Shift + D" },
+        { "Colorblind Mode (v0.7.3+)", K_CTRL "Shift + N" },
+        { "Animate WebP & Spritesheet",K_CTRL "Shift + A" },
+        { "Show Bezier Curve Track",   K_CTRL "Shift + V" },
+        { "Show Curve Skulls",         K_CTRL "Shift + K" },
+        { "Show Frog Shooter",         K_CTRL "Shift + F" },
+        { "Show Treasure Coins",       K_CTRL "Shift + T" },
+        { "Show Cutout Overlays",      K_CTRL "Shift + X" },
+        { "Show Sprite Overlays",      K_CTRL "Shift + P" },
+        { "Show BackgroundAlpha",      K_CTRL "Shift + G" }
     },
     /* Card 5: VARIANTS (WHEN) (3 items) */
     {
@@ -18786,7 +19089,7 @@ static const ShortcutEntry s_sc_card_entries[6][16] = {
     }
 };
 
-static const int s_sc_card_row_counts[6] = { 14, 11, 14, 12, 11, 3 };
+static const int s_sc_card_row_counts[6] = { 14, 11, 14, 12, 12, 3 };
 static const char *s_sc_card_titles[6] = {
     "GENERAL & CANVAS",
     "VIEWPORT & SELECTION",

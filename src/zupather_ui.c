@@ -14,6 +14,8 @@
 static WNDPROC g_orig_edit_proc = NULL;
 static WNDPROC g_orig_status_proc = NULL;
 static WNDPROC g_orig_tb_btn_proc = NULL;
+static bool s_drag_canvas_ctrl_pending = false;
+static bool s_drag_canvas_moved        = false;
 static char s_status_part_text[4][256] = {
     "No active canvas | Ctrl+N: New Canvas | Ctrl+O: Open Canvas | Ctrl+Shift+M: Map Manager",
     "---",
@@ -810,6 +812,9 @@ static void step_canvas_dim_wheel(HWND main_wnd, bool is_height, int dir, bool s
     if (g_edit_w)    SetWindowTextA(g_edit_w, bw);
     if (g_edit_h)    SetWindowTextA(g_edit_h, bh);
     g_in_canvas_edit_sync = false;
+    undo_snapshot_capture("Resize Canvas");
+    invalidate_hud_cache();
+    update_window_title();
     InvalidateRect(main_wnd, NULL, FALSE);
     update_status_bar();
 }
@@ -1344,9 +1349,9 @@ static LRESULT CALLBACK StatusBarSubclassProc(HWND hwnd, UINT msg, WPARAM wParam
                 if (i == 0) {
                     text_rc.left += 8;
                     text_rc.right -= 6;
-                    DrawTextA(mem_dc, s_status_part_text[0], -1, &text_rc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+                    DrawTextA(mem_dc, s_status_part_text[0], -1, &text_rc, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
                 } else {
-                    DrawTextA(mem_dc, s_status_part_text[i], -1, &text_rc, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+                    DrawTextA(mem_dc, s_status_part_text[i], -1, &text_rc, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
                 }
             }
 
@@ -1397,7 +1402,7 @@ static HACCEL create_app_accelerators(void) {
         { FCONTROL | FVIRTKEY, 'Q', ID_MENU_FILE_CLOSE },
         { FCONTROL | FVIRTKEY, 'H', ID_MENU_HELP_SHORTCUTS },
         { FCONTROL | FVIRTKEY, 'B', ID_MENU_CANVAS_CHANGE_IMG },
-        { FCONTROL | FALT | FVIRTKEY, 'B', ID_MENU_CANVAS_REMOVE_IMG },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'R', ID_MENU_CANVAS_REMOVE_IMG },
         { FCONTROL | FVIRTKEY, 'M', ID_BTN_CANVAS },
         { FCONTROL | FSHIFT | FVIRTKEY, 'L', ID_MENU_FILE_MANAGE_LAYOUT },
         { FCONTROL | FSHIFT | FVIRTKEY, 'M', ID_MENU_FILE_MANAGE_LEVELS },
@@ -1422,15 +1427,16 @@ static HACCEL create_app_accelerators(void) {
         { FCONTROL | FVIRTKEY, 'G', ID_MENU_VIEW_GRID },
         { FCONTROL | FVIRTKEY, VK_OEM_COMMA, ID_MENU_SETTINGS_PREFERENCES },
         { FCONTROL | FVIRTKEY, 'L', ID_MENU_VIEW_ROLLING_BALLS },
-        { FCONTROL | FALT | FVIRTKEY, 'C', ID_MENU_VIEW_COLORBLIND },
-        { FCONTROL | FALT | FVIRTKEY, 'A', ID_MENU_VIEW_ANIMATE_MEDIA },
-        { FCONTROL | FALT | FVIRTKEY, 'U', ID_MENU_VIEW_CURVE },
-        { FCONTROL | FALT | FVIRTKEY, 'K', ID_MENU_VIEW_SKULL },
-        { FCONTROL | FALT | FVIRTKEY, 'F', ID_MENU_VIEW_FROG },
-        { FCONTROL | FALT | FVIRTKEY, 'T', ID_MENU_VIEW_COIN },
-        { FCONTROL | FALT | FVIRTKEY, 'X', ID_MENU_VIEW_CUTOUT },
-        { FCONTROL | FALT | FVIRTKEY, 'S', ID_MENU_VIEW_SPRITE },
-        { FCONTROL | FALT | FVIRTKEY, 'G', ID_MENU_VIEW_BGALPHA },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'D', ID_MENU_VIEW_3D_BALLS },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'N', ID_MENU_VIEW_COLORBLIND },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'A', ID_MENU_VIEW_ANIMATE_MEDIA },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'V', ID_MENU_VIEW_CURVE },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'K', ID_MENU_VIEW_SKULL },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'F', ID_MENU_VIEW_FROG },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'T', ID_MENU_VIEW_COIN },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'X', ID_MENU_VIEW_CUTOUT },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'P', ID_MENU_VIEW_SPRITE },
+        { FCONTROL | FSHIFT | FVIRTKEY, 'G', ID_MENU_VIEW_BGALPHA },
         { FALT | FVIRTKEY, '0', ID_MENU_VIEW_VAR_TOGGLE },
         { FALT | FVIRTKEY, '1', ID_MENU_VIEW_VAR_BASE + 0 },
         { FALT | FVIRTKEY, '2', ID_MENU_VIEW_VAR_BASE + 1 },
@@ -2010,7 +2016,7 @@ static void measure_custom_menu_item(LPMEASUREITEMSTRUCT mis, HWND hwnd) {
         return;
     }
 
-    HFONT font_to_use = (v->is_bold && g_font_primary_bold) ? g_font_primary_bold : g_font_primary_regular;
+    HFONT font_to_use = g_font_primary_bold ? g_font_primary_bold : g_font_primary_regular;
     HFONT old_f = (HFONT)SelectObject(hdc, font_to_use);
 
     char clean_name[128];
@@ -2182,9 +2188,16 @@ static void draw_custom_menu_item(LPDRAWITEMSTRUCT dis) {
     }
     SetTextColor(hdc, col_name);
 
+    SIZE sz_sc = { 0, 0 };
+    if (v->shortcut[0]) {
+        SelectObject(hdc, g_font_mono_regular ? g_font_mono_regular : font_name);
+        GetTextExtentPoint32A(hdc, v->shortcut, (int)strlen(v->shortcut), &sz_sc);
+        SelectObject(hdc, font_name);
+    }
+
     RECT rc_name = rc;
     rc_name.left += 22;
-    rc_name.right -= (v->shortcut[0] ? 75 : (v->hsubmenu ? 18 : 10));
+    rc_name.right = rc.right - (v->hsubmenu ? 18 : 10) - (v->shortcut[0] ? (sz_sc.cx + 12) : 0);
     DrawTextA(hdc, v->name, -1, &rc_name, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
     /* 6. Item Shortcut (JetBrains Mono) */
@@ -2269,16 +2282,17 @@ void create_main_menu(HWND hwnd) {
     add_custom_menu_item(hview, MF_SEPARATOR, 0, NULL);
     add_custom_menu_item(hview, MF_STRING | (g_show_grid   ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_GRID,          "Show &Grid\tCtrl+G");
     add_custom_menu_item(hview, MF_STRING | (g_show_rolling_balls ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_ROLLING_BALLS, "Show &Rolling Balls\tCtrl+L");
-    add_custom_menu_item(hview, MF_STRING | (g_colorblind_mode ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_COLORBLIND, "Color&blind Mode\tCtrl+Alt+C");
-    add_custom_menu_item(hview, MF_STRING | (g_animate_media ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_ANIMATE_MEDIA, "&Animate WebP && Spritesheet\tCtrl+Alt+A");
+    add_custom_menu_item(hview, MF_STRING | (g_3d_rolling_balls ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_3D_BALLS, "&3D Rolling Balls\tCtrl+Shift+D");
+    add_custom_menu_item(hview, MF_STRING | (g_colorblind_mode ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_COLORBLIND, "Color&blind Mode\tCtrl+Shift+N");
+    add_custom_menu_item(hview, MF_STRING | (g_animate_media ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_ANIMATE_MEDIA, "&Animate WebP && Spritesheet\tCtrl+Shift+A");
     add_custom_menu_item(hview, MF_SEPARATOR, 0, NULL);
-    add_custom_menu_item(hview, MF_STRING | (g_show_curve  ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_CURVE,         "Show C&urve\tCtrl+Alt+U");
-    add_custom_menu_item(hview, MF_STRING | (g_show_skull  ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_SKULL,         "Show S&kull\tCtrl+Alt+K");
-    add_custom_menu_item(hview, MF_STRING | (g_show_frog   ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_FROG,          "Show &Frog\tCtrl+Alt+F");
-    add_custom_menu_item(hview, MF_STRING | (g_show_coin   ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_COIN,          "Show Coi&n\tCtrl+Alt+T");
-    add_custom_menu_item(hview, MF_STRING | (g_show_cutout ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_CUTOUT,        "Show Cu&tout\tCtrl+Alt+X");
-    add_custom_menu_item(hview, MF_STRING | (g_show_sprite ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_SPRITE,        "Show &Sprite\tCtrl+Alt+S");
-    add_custom_menu_item(hview, MF_STRING | (g_show_bgalpha ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_BGALPHA,      "Show &BackgroundAlpha\tCtrl+Alt+G");
+    add_custom_menu_item(hview, MF_STRING | (g_show_curve  ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_CURVE,         "Show C&urve\tCtrl+Shift+V");
+    add_custom_menu_item(hview, MF_STRING | (g_show_skull  ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_SKULL,         "Show S&kull\tCtrl+Shift+K");
+    add_custom_menu_item(hview, MF_STRING | (g_show_frog   ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_FROG,          "Show &Frog\tCtrl+Shift+F");
+    add_custom_menu_item(hview, MF_STRING | (g_show_coin   ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_COIN,          "Show Coi&n\tCtrl+Shift+T");
+    add_custom_menu_item(hview, MF_STRING | (g_show_cutout ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_CUTOUT,        "Show Cu&tout\tCtrl+Shift+X");
+    add_custom_menu_item(hview, MF_STRING | (g_show_sprite ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_SPRITE,        "Show &Sprite\tCtrl+Shift+P");
+    add_custom_menu_item(hview, MF_STRING | (g_show_bgalpha ? MF_CHECKED : MF_UNCHECKED), ID_MENU_VIEW_BGALPHA,      "Show &BackgroundAlpha\tCtrl+Shift+G");
 
     HMENU hvars = CreatePopupMenu();
     {
@@ -2345,7 +2359,7 @@ void create_main_menu(HWND hwnd) {
     /* 4 Level Authoring Modes: Canvas, Element, Curve, and Overlay (Satu Rumpun & Setara) */
     add_custom_menu_item(hcanvas, MF_STRING | (g_mode_canvas ? MF_CHECKED : MF_UNCHECKED), ID_MENU_CANVAS_MODE, "Canvas &Mode...\tCtrl+M");
     add_custom_menu_item(hcanvas, MF_STRING, ID_MENU_CANVAS_CHANGE_IMG, "   &Add/Change Background...\tCtrl+B");
-    add_custom_menu_item(hcanvas, MF_STRING, ID_MENU_CANVAS_REMOVE_IMG, "   &Remove Background\tCtrl+Alt+B");
+    add_custom_menu_item(hcanvas, MF_STRING, ID_MENU_CANVAS_REMOVE_IMG, "   &Remove Background\tCtrl+Shift+R");
     add_custom_menu_item(hcanvas, MF_STRING | (g_canvas_w == 640 && g_canvas_h == 480 ? MF_CHECKED : MF_UNCHECKED),
                 ID_MENU_CANVAS_640_480, "   &640 x 480 (Classic Zuma)");
     add_custom_menu_item(hcanvas, MF_STRING | (g_canvas_w == 800 && g_canvas_h == 600 ? MF_CHECKED : MF_UNCHECKED),
@@ -2437,7 +2451,7 @@ static bool is_realtime_anim_active(void) {
     return false;
 }
 
-static void hibernate_hidden_or_paused_media(bool animate_enabled, bool reset_to_frame0) {
+void hibernate_hidden_or_paused_media(bool animate_enabled, bool reset_to_frame0) {
     if (!animate_enabled && g_has_bg_image && g_canvas_img.is_animated) {
         image_hibernate_webp(&g_canvas_img, reset_to_frame0);
     }
@@ -2674,6 +2688,7 @@ static void close_active_canvas_project(HWND hwnd) {
     g_level_variant_count = 0;
     g_hidden_preview_var_count = 0;
     g_has_canvas = false;
+    zupather_reset_all_subpixel_state();
 
     g_mode_canvas = false;
     g_mode_element = false;
@@ -3487,6 +3502,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     HMENU hmenu = GetMenu(hwnd);
                     if (hmenu) {
                         CheckMenuItem(hmenu, ID_MENU_VIEW_GRID, g_show_grid ? MF_CHECKED : MF_UNCHECKED);
+                        DrawMenuBar(hwnd);
+                    }
+                    InvalidateRect(hwnd, NULL, FALSE);
+                    update_status_bar();
+                    SetFocus(hwnd);
+                    break;
+                }
+
+                case ID_MENU_VIEW_3D_BALLS: {
+                    g_3d_rolling_balls = !g_3d_rolling_balls;
+                    save_zuma_config();
+                    invalidate_hud_cache();
+                    HMENU hmenu = GetMenu(hwnd);
+                    if (hmenu) {
+                        CheckMenuItem(hmenu, ID_MENU_VIEW_3D_BALLS, g_3d_rolling_balls ? MF_CHECKED : MF_UNCHECKED);
                         DrawMenuBar(hwnd);
                     }
                     InvalidateRect(hwnd, NULL, FALSE);
@@ -5353,6 +5383,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
                 int dx_screen = mx - g_drag_start_mouse_sx;
                 int dy_screen = my - g_drag_start_mouse_sy;
+                if (s_drag_canvas_ctrl_pending) {
+                    if (abs(dx_screen) < 3 && abs(dy_screen) < 3) {
+                        return 0;
+                    }
+                    s_drag_canvas_ctrl_pending = false;
+                }
+                if (dx_screen != 0 || dy_screen != 0) {
+                    s_drag_canvas_moved = true;
+                }
                 float zoom_val = (g_zoom > 0.01f ? g_zoom : 1.0f);
                 float dx_canvas = (float)dx_screen / zoom_val;
                 float dy_canvas = (float)dy_screen / zoom_val;
@@ -6217,6 +6256,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 undo_ensure_baseline();
                 g_frog_gx = (int)roundf(cx);
                 g_frog_gy = (int)roundf(cy);
+                g_frog_has_subpixel = false;
                 g_has_frog = true;
                 g_placing_frog = false;
                 g_frog_hovered = true;
@@ -6934,6 +6974,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                         case MAP_ATTR_HIT_VIEW_ROLLING_BALLS:
                                             SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_VIEW_ROLLING_BALLS, 0), 0);
                                             return 0;
+                                        case MAP_ATTR_HIT_VIEW_3D_BALLS:
+                                            SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_VIEW_3D_BALLS, 0), 0);
+                                            return 0;
                                         case MAP_ATTR_HIT_VIEW_COLORBLIND:
                                             SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_VIEW_COLORBLIND, 0), 0);
                                             return 0;
@@ -7290,16 +7333,23 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (!is_select_modifier_cv) {
                     CanvasHandleType ht = hit_test_canvas_handles(client_w, work_h, mx, my);
                     if (ht != CANVAS_HANDLE_NONE) {
+                        if (!g_canvas_handle_selected[ht]) {
+                            deselect_all_canvas_handles();
+                            g_canvas_handle_selected[ht] = true;
+                        }
                         g_drag_canvas_handle = ht;
                         g_drag_start_w = g_canvas_w;
                         g_drag_start_h = g_canvas_h;
                         g_drag_start_mouse_sx = mx;
                         g_drag_start_mouse_sy = my;
+                        s_drag_canvas_ctrl_pending = false;
+                        s_drag_canvas_moved = false;
 
                         undo_ensure_baseline();
                         snapshot_canvas_drag_state();
                         SetCapture(hwnd);
                         InvalidateRect(hwnd, NULL, FALSE);
+                        update_status_bar();
                         return 0;
                     } else if (is_any_canvas_handle_selected()) {
                         deselect_all_canvas_handles();
@@ -7356,14 +7406,6 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 else if (is_ctrl && !is_shift && !is_alt) mode = MARQUEE_MODE_REPLACE;
 
                 if (g_mode_canvas) {
-                    snapshot_canvas_handle_selection();
-                    g_obj_drag_state = OBJ_DRAG_MARQUEE;
-                    g_obj_marquee_start_x = mx;
-                    g_obj_marquee_start_y = my;
-                    g_obj_marquee_cur_x   = mx;
-                    g_obj_marquee_cur_y   = my;
-                    g_obj_marquee_mode    = mode;
-
                     RECT rc_client;
                     GetClientRect(hwnd, &rc_client);
                     int client_w = rc_client.right - rc_client.left;
@@ -7371,6 +7413,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
                     CanvasHandleType ht = hit_test_canvas_handles(client_w, work_h, mx, my);
                     if (ht != CANVAS_HANDLE_NONE) {
+                        snapshot_canvas_handle_selection();
                         if (mode == MARQUEE_MODE_REPLACE) {
                             deselect_all_canvas_handles();
                             g_canvas_handle_selected[ht] = true;
@@ -7381,7 +7424,31 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         } else if (mode == MARQUEE_MODE_TOGGLE) {
                             g_canvas_handle_selected[ht] = !g_snap_canvas_handle_selected[ht];
                         }
+                        if (is_ctrl && !is_alt) {
+                            g_drag_canvas_handle = ht;
+                            g_drag_start_w = g_canvas_w;
+                            g_drag_start_h = g_canvas_h;
+                            g_drag_start_mouse_sx = mx;
+                            g_drag_start_mouse_sy = my;
+                            s_drag_canvas_ctrl_pending = true;
+                            s_drag_canvas_moved = false;
+                            undo_ensure_baseline();
+                            snapshot_canvas_drag_state();
+                            SetCapture(hwnd);
+                        }
+                        InvalidateRect(hwnd, NULL, FALSE);
+                        update_status_bar();
+                        return 0;
                     }
+
+                    snapshot_canvas_handle_selection();
+                    g_obj_drag_state = OBJ_DRAG_MARQUEE;
+                    g_obj_marquee_start_x = mx;
+                    g_obj_marquee_start_y = my;
+                    g_obj_marquee_cur_x   = mx;
+                    g_obj_marquee_cur_y   = my;
+                    g_obj_marquee_mode    = mode;
+
                     SetCapture(hwnd);
                     InvalidateRect(hwnd, NULL, FALSE);
                     update_status_bar();
@@ -7751,6 +7818,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                         return 0;
                                     } else if (content_y >= vy0 + CURVE_HUD_VIEW_ROW_H * 2 && content_y < vy0 + CURVE_HUD_VIEW_ROW_H * 3) {
                                         SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_VIEW_ROLLING_BALLS, 0), 0);
+                                        return 0;
+                                    } else if (content_y >= vy0 + CURVE_HUD_VIEW_ROW_H * 3 && content_y < vy0 + CURVE_HUD_VIEW_ROW_H * 4) {
+                                        SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_VIEW_3D_BALLS, 0), 0);
                                         return 0;
                                     }
                                 }
@@ -8458,18 +8528,23 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             }
             if (g_drag_canvas_handle != CANVAS_HANDLE_NONE) {
                 bool was_move = (g_drag_canvas_handle == CANVAS_HANDLE_CENTER_MOVE);
+                bool did_move = s_drag_canvas_moved;
                 g_drag_canvas_handle = CANVAS_HANDLE_NONE;
+                s_drag_canvas_ctrl_pending = false;
+                s_drag_canvas_moved = false;
                 ReleaseCapture();
-                if (g_edit_cv_w && g_edit_cv_h) {
-                    g_in_canvas_edit_sync = true;
-                    char buf_w[16], buf_h[16];
-                    snprintf(buf_w, sizeof(buf_w), "%d", g_canvas_w);
-                    snprintf(buf_h, sizeof(buf_h), "%d", g_canvas_h);
-                    SetWindowTextA(g_edit_cv_w, buf_w);
-                    SetWindowTextA(g_edit_cv_h, buf_h);
-                    g_in_canvas_edit_sync = false;
+                if (did_move) {
+                    if (g_edit_cv_w && g_edit_cv_h) {
+                        g_in_canvas_edit_sync = true;
+                        char buf_w[16], buf_h[16];
+                        snprintf(buf_w, sizeof(buf_w), "%d", g_canvas_w);
+                        snprintf(buf_h, sizeof(buf_h), "%d", g_canvas_h);
+                        SetWindowTextA(g_edit_cv_w, buf_w);
+                        SetWindowTextA(g_edit_cv_h, buf_h);
+                        g_in_canvas_edit_sync = false;
+                    }
+                    undo_snapshot_capture(was_move ? "Move Canvas" : "Resize Canvas");
                 }
-                undo_snapshot_capture(was_move ? "Move Canvas" : "Resize Canvas");
                 InvalidateRect(hwnd, NULL, FALSE);
                 update_status_bar();
                 return 0;
@@ -9146,6 +9221,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             g_is_dragging_opacity_slider = false;
             g_is_dragging_clamp_slider = false;
             g_drag_canvas_handle = CANVAS_HANDLE_NONE;
+            s_drag_canvas_ctrl_pending = false;
+            s_drag_canvas_moved = false;
             g_is_panning = false;
             g_var_dragging = false;
             if (g_pen_drag_state == PEN_DRAG_MARQUEE) {
@@ -9219,9 +9296,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                     show_manage_levels_dialog(hwnd);
                     return 0;
                 }
-            }
-            if (ctrl_down && !shift_down && alt_down) {
-                if (wParam == 'B' || wParam == 'b') {
+                if (wParam == 'R' || wParam == 'r') {
                     SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(ID_MENU_CANVAS_REMOVE_IMG, 0), 0);
                     return 0;
                 }
@@ -9323,7 +9398,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             }
 
-            if (wParam == VK_F1) {
+            if (!ctrl_down && !alt_down && !shift_down && wParam == VK_F1) {
                 /* Global toggle for Guide panel collapse / expand */
                 if (g_mode_canvas) {
                     g_hud_canvas_guide_collapsed = !g_hud_canvas_guide_collapsed;
@@ -9347,7 +9422,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
 
-            if (wParam == VK_F2) {
+            if (!ctrl_down && !alt_down && !shift_down && wParam == VK_F2) {
                 if (g_mode_canvas) {
                     /* Global toggle for Canvas Tools panel collapse / expand */
                     g_hud_canvas_collapsed = !g_hud_canvas_collapsed;
@@ -9402,7 +9477,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
             }
 
-            if (g_mode_curve && wParam == VK_TAB) {
+            if (g_mode_curve && !ctrl_down && !alt_down && wParam == VK_TAB) {
                 /* Cycle through 5 submodes: Draw (0) -> Priority (1) -> Tunnel (2) -> Clump (3) -> Diff (4) -> Draw (0) */
                 g_curve_submode = (CurveSubMode)((g_curve_submode + 1) % CURVE_SUBMODE_COUNT);
                 g_hud_guide_scroll_y = 0;
@@ -9422,47 +9497,47 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
 
-            if (ctrl_down && shift_down && (wParam == 'I' || wParam == 'i')) {
+            if (ctrl_down && shift_down && !alt_down && (wParam == 'I' || wParam == 'i')) {
                 handle_import_svg_path(hwnd);
                 return 0;
             }
 
-            if (ctrl_down && shift_down && (wParam == 'E' || wParam == 'e')) {
+            if (ctrl_down && shift_down && !alt_down && (wParam == 'E' || wParam == 'e')) {
                 handle_export_svg_path(hwnd);
                 return 0;
             }
 
-            if (ctrl_down && shift_down && (wParam == 'O' || wParam == 'o')) {
+            if (ctrl_down && shift_down && !alt_down && (wParam == 'O' || wParam == 'o')) {
                 toggle_overlay_mode(hwnd);
                 return 0;
             }
 
-            if (ctrl_down && shift_down && (wParam == 'B' || wParam == 'b')) {
+            if (ctrl_down && shift_down && !alt_down && (wParam == 'B' || wParam == 'b')) {
                 trigger_add_bgalpha(hwnd);
                 return 0;
             }
 
-            if (ctrl_down && shift_down && (wParam == 'S' || wParam == 's')) {
+            if (ctrl_down && shift_down && !alt_down && (wParam == 'S' || wParam == 's')) {
                 trigger_add_sprite(hwnd);
                 return 0;
             }
 
-            if (ctrl_down && shift_down && (wParam == 'C' || wParam == 'c')) {
+            if (ctrl_down && shift_down && !alt_down && (wParam == 'C' || wParam == 'c')) {
                 trigger_add_cutout(hwnd);
                 return 0;
             }
 
-            if (ctrl_down && !shift_down && (wParam == 'M' || wParam == 'm')) {
+            if (ctrl_down && !shift_down && !alt_down && (wParam == 'M' || wParam == 'm')) {
                 SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(ID_BTN_CANVAS, BN_CLICKED), 0);
                 return 0;
             }
 
-            if (ctrl_down && !shift_down && (wParam == 'E' || wParam == 'e')) {
+            if (ctrl_down && !shift_down && !alt_down && (wParam == 'E' || wParam == 'e')) {
                 SendMessage(hwnd, WM_COMMAND, MAKEWPARAM(ID_BTN_ELEMENT, BN_CLICKED), 0);
                 return 0;
             }
 
-            if (ctrl_down && !shift_down && (wParam == 'L' || wParam == 'l')) {
+            if (ctrl_down && !shift_down && !alt_down && (wParam == 'L' || wParam == 'l')) {
                 toggle_level_preview(hwnd);
                 return 0;
             }

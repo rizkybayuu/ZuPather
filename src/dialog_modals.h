@@ -58,7 +58,6 @@ typedef struct {
 } CanvasAnimationBudgetReport;
 
 void calculate_canvas_animation_budget(const SaveCanvasAssetPlan *plan, CanvasAnimationBudgetReport *report);
-bool check_and_show_webp_limit_warning(HWND hwnd_parent, SaveCanvasAssetPlan *plan, bool allow_cancel);
 
 /* Show Extra Paths / ZuCompleluxe compatibility notice dialog (when saving 4 or more curve paths) */
 bool show_extra_paths_warning_ex(HWND hwnd_parent, int path_count, bool allow_cancel);

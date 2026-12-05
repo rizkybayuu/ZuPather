@@ -3650,6 +3650,7 @@ static void render_level_preview_simulation(
         float angle;
         int color_idx;
         int prio;
+        int spawn_idx;
         BYTE alpha;
         double dist;
     } SimBall;
@@ -3742,6 +3743,7 @@ static void render_level_preview_simulation(
                             s_sim_balls[sim_ball_count].angle = angle;
                             s_sim_balls[sim_ball_count].color_idx = b;
                             s_sim_balls[sim_ball_count].prio = bprio;
+                            s_sim_balls[sim_ball_count].spawn_idx = k * curve_color_count + b;
                             s_sim_balls[sim_ball_count].alpha = 255;
                             s_sim_balls[sim_ball_count].dist = ball_s;
                             sim_ball_count++;
@@ -3809,7 +3811,30 @@ static void render_level_preview_simulation(
             }
         }
 
-        /* C. Rolling Balls with priority p (Top within same p, optional Colorblind emblem) */
+        /* C1. 3D Ball Drop Shadows with priority p (only when 3D Rolling Balls is active) */
+        if (g_3d_rolling_balls) {
+            const CanvasImage *sh_img = get_3d_ball_shadow_img();
+            if (sh_img && sh_img->width > 0) {
+                for (int i = 0; i < sim_ball_count; ++i) {
+                    if (s_sim_balls[i].prio != p) continue;
+                    int b = s_sim_balls[i].color_idx;
+                    if (b >= 0 && b < color_count && g_has_ball_imgs[b]) {
+                        float ball_d = (float)((g_ball_imgs[b].width > 0) ? g_ball_imgs[b].width : 32);
+                        float sh_scale = g_zoom * (ball_d / (float)sh_img->width);
+                        float sh_cx = s_sim_balls[i].x - 3.0f;
+                        float sh_cy = s_sim_balls[i].y + 4.0f;
+                        float sh_scx = (float)rc_canvas->left + sh_cx * g_zoom;
+                        float sh_scy = (float)rc_canvas->top  + sh_cy * g_zoom;
+                        draw_rotated_image_fast(mem_dc, sh_img, sh_scx, sh_scy,
+                                                0.0f, sh_scale, 255,
+                                                sh_cx, sh_cy,
+                                                s_sim_balls[i].prio, g_show_cutout);
+                    }
+                }
+            }
+        }
+
+        /* C2. Rolling Balls with priority p (Top within same p, optional Colorblind emblem) */
         for (int i = 0; i < sim_ball_count; ++i) {
             if (s_sim_balls[i].prio != p) continue;
 
@@ -3819,16 +3844,35 @@ static void render_level_preview_simulation(
                 float scy = (float)rc_canvas->top + s_sim_balls[i].y * g_zoom;
 
                 int rows = (g_ball_rows[b] > 1) ? g_ball_rows[b] : ((g_ball_imgs[b].height > g_ball_imgs[b].width && g_ball_imgs[b].width > 0) ? (g_ball_imgs[b].height / g_ball_imgs[b].width) : 1);
-                int cel_h = (rows > 1) ? g_ball_imgs[b].width : g_ball_imgs[b].height;
+                const CanvasImage *ball_src = &g_ball_imgs[b];
+                int eff_rows = rows;
+                float ball_angle = 0.0f;
                 int cel = 0;
-                if (rows > 1) {
-                    cel = (int)floor(s_sim_balls[i].dist) % rows;
-                    if (cel < 0) cel += rows;
+
+                if (g_3d_rolling_balls) {
+                    const CanvasImage *strip_3d = get_3d_rolling_ball_strip(b, &eff_rows);
+                    if (strip_3d && eff_rows > 0) {
+                        ball_src = strip_3d;
+                    } else {
+                        eff_rows = rows;
+                    }
+                    if (eff_rows > 1) {
+                        cel = ((int)floor(s_sim_balls[i].dist) + s_sim_balls[i].spawn_idx * 7) % eff_rows;
+                        if (cel < 0) cel += eff_rows;
+                    }
+                    ball_angle = s_sim_balls[i].angle;
+                } else {
+                    if (eff_rows > 1) {
+                        cel = eff_rows / 2;
+                    }
+                    ball_angle = 0.0f;
                 }
+
+                int cel_h = (eff_rows > 1) ? ball_src->width : ball_src->height;
                 int cel_y = cel * cel_h;
 
-                draw_rotated_image_fast_cel(mem_dc, &g_ball_imgs[b], cel_y, cel_h, scx, scy,
-                                            s_sim_balls[i].angle, g_zoom, 255,
+                draw_rotated_image_fast_cel(mem_dc, ball_src, cel_y, cel_h, scx, scy,
+                                            ball_angle, g_zoom, 255,
                                             s_sim_balls[i].x, s_sim_balls[i].y,
                                             s_sim_balls[i].prio, g_show_cutout);
 
@@ -3841,8 +3885,9 @@ static void render_level_preview_simulation(
                         const CanvasImage *sym = &g_cb_symbol_imgs[cb_idx];
                         float ball_d = (float)((g_ball_imgs[b].width > 0) ? g_ball_imgs[b].width : cel_h);
                         float cb_scale = g_zoom * ((sym->height > 0) ? (ball_d / (float)sym->height) : 1.0f);
+                        float cb_angle = g_3d_rolling_balls ? s_sim_balls[i].angle : 0.0f;
                         draw_rotated_image_fast(mem_dc, sym, scx, scy,
-                                                0.0f, cb_scale, 255,
+                                                cb_angle, cb_scale, 255,
                                                 s_sim_balls[i].x, s_sim_balls[i].y,
                                                 s_sim_balls[i].prio, g_show_cutout);
                     }
@@ -4802,7 +4847,7 @@ static void render_bgalpha_vector_widget(HDC mem_dc, const RECT *rc_canvas, cons
     render_coord_badge(mem_dc, anchor_sx, anchor_sy + r_outer + 18, badge, th);
 }
 
-/* Hit-testing for 8 Canvas Resize Handles + Center Move + Center Donut */
+/* Hit-testing for 8 Canvas Resize Handles + 4 Border Edges + Center Move */
 CanvasHandleType hit_test_canvas_handles(int client_w, int work_h, int sx, int sy) {
     if (!g_has_canvas) return CANVAS_HANDLE_NONE;
 
@@ -4811,24 +4856,32 @@ CanvasHandleType hit_test_canvas_handles(int client_w, int work_h, int sx, int s
     int cx = (rc.left + rc.right) / 2;
     int cy = (rc.top + rc.bottom) / 2;
 
-    int tol = 12; /* tolerance pixel radius */
+    /* 1. Corners (Priority over edges; covers outward (-12,-12) arrow tips + interior pad) */
+    if (sx >= rc.left - 16 && sx <= rc.left + 14 && sy >= rc.top - 16 && sy <= rc.top + 14) return CANVAS_HANDLE_TOP_LEFT;
+    if (sx >= rc.right - 14 && sx <= rc.right + 16 && sy >= rc.top - 16 && sy <= rc.top + 14) return CANVAS_HANDLE_TOP_RIGHT;
+    if (sx >= rc.left - 16 && sx <= rc.left + 14 && sy >= rc.bottom - 14 && sy <= rc.bottom + 16) return CANVAS_HANDLE_BOTTOM_LEFT;
+    if (sx >= rc.right - 14 && sx <= rc.right + 16 && sy >= rc.bottom - 14 && sy <= rc.bottom + 16) return CANVAS_HANDLE_BOTTOM_RIGHT;
 
-    /* 1. Corners (Priority over edges) */
-    if (labs((long)sx - rc.left) <= tol && labs((long)sy - rc.top) <= tol) return CANVAS_HANDLE_TOP_LEFT;
-    if (labs((long)sx - rc.right) <= tol && labs((long)sy - rc.top) <= tol) return CANVAS_HANDLE_TOP_RIGHT;
-    if (labs((long)sx - rc.left) <= tol && labs((long)sy - rc.bottom) <= tol) return CANVAS_HANDLE_BOTTOM_LEFT;
-    if (labs((long)sx - rc.right) <= tol && labs((long)sy - rc.bottom) <= tol) return CANVAS_HANDLE_BOTTOM_RIGHT;
-
-    /* 2. Edges (Top, Bottom, Left, Right) */
-    if (labs((long)sx - cx) <= tol * 2 && labs((long)sy - rc.top) <= tol) return CANVAS_HANDLE_TOP;
-    if (labs((long)sx - cx) <= tol * 2 && labs((long)sy - rc.bottom) <= tol) return CANVAS_HANDLE_BOTTOM;
-    if (labs((long)sx - rc.left) <= tol && labs((long)sy - cy) <= tol * 2) return CANVAS_HANDLE_LEFT;
-    if (labs((long)sx - rc.right) <= tol && labs((long)sy - cy) <= tol * 2) return CANVAS_HANDLE_RIGHT;
+    /* 2. Midpoint Directional Arrow Triangles (covers outward -14/+14 tips + base) */
+    if (abs(sx - cx) <= 16 && sy >= rc.top - 18 && sy <= rc.top + 10) return CANVAS_HANDLE_TOP;
+    if (abs(sx - cx) <= 16 && sy >= rc.bottom - 10 && sy <= rc.bottom + 18) return CANVAS_HANDLE_BOTTOM;
+    if (abs(sy - cy) <= 16 && sx >= rc.left - 18 && sx <= rc.left + 10) return CANVAS_HANDLE_LEFT;
+    if (abs(sy - cy) <= 16 && sx >= rc.right - 10 && sx <= rc.right + 18) return CANVAS_HANDLE_RIGHT;
 
     /* 3. Center Move Handle */
     float dist = hypotf((float)(sx - cx), (float)(sy - cy));
     if (dist <= 18.0f) {
         return CANVAS_HANDLE_CENTER_MOVE;
+    }
+
+    /* 4. Full-Span 4 Canvas Border Edges */
+    if (sx >= rc.left - 8 && sx <= rc.right + 8) {
+        if (labs((long)sy - rc.top) <= 8) return CANVAS_HANDLE_TOP;
+        if (labs((long)sy - rc.bottom) <= 8) return CANVAS_HANDLE_BOTTOM;
+    }
+    if (sy >= rc.top - 8 && sy <= rc.bottom + 8) {
+        if (labs((long)sx - rc.left) <= 8) return CANVAS_HANDLE_LEFT;
+        if (labs((long)sx - rc.right) <= 8) return CANVAS_HANDLE_RIGHT;
     }
 
     return CANVAS_HANDLE_NONE;
@@ -5336,13 +5389,13 @@ void render_splash_elements(HDC mem_dc, int view_w, int view_h, const ThemeColor
         SelectObject(mem_dc, g_font_primary_bold);
         SetTextColor(mem_dc, title_col);
         RECT rc_t = { cx + 12, cards_y + 10, cx + card_w - 12, cards_y + 28 };
-        DrawTextA(mem_dc, actions[i].title, -1, &rc_t, DT_SINGLELINE | DT_LEFT | DT_TOP);
+        DrawTextA(mem_dc, actions[i].title, -1, &rc_t, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
 
         /* Card Subtitle */
         SelectObject(mem_dc, g_font_primary_regular);
         SetTextColor(mem_dc, sub_col);
         RECT rc_s = { cx + 12, cards_y + 30, cx + card_w - 12, cards_y + 46 };
-        DrawTextA(mem_dc, actions[i].subtitle, -1, &rc_s, DT_SINGLELINE | DT_LEFT | DT_TOP);
+        DrawTextA(mem_dc, actions[i].subtitle, -1, &rc_s, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
 
         /* Shortcut Badge */
         SelectObject(mem_dc, g_font_mono_regular);
@@ -5367,7 +5420,7 @@ void render_splash_elements(HDC mem_dc, int view_w, int view_h, const ThemeColor
         DeleteObject(pen_bd);
 
         SetTextColor(mem_dc, th->text_secondary);
-        DrawTextA(mem_dc, actions[i].shortcut, -1, &rc_badge, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        DrawTextA(mem_dc, actions[i].shortcut, -1, &rc_badge, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
     }
 }
 

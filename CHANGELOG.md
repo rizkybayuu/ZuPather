@@ -5,20 +5,41 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.0.1] - 2026-12-05
+## [0.6.1] - 2026-12-05
 
 ### Added
+- **`3D Rolling Balls` Engine Mode (`Ctrl+Shift+D`, Default OFF) (`src/zupather_state.{h,c}`, `src/canvas_render.c`, `src/hud_overlay.{h,c}`, `src/zupather_ui.c`, `src/ui/zupather_clay.{h,c}`, `src/dialog_modals.c`)**:
+  - Added `3D Rolling Balls` (`RollingBalls3D` in `canvas/zupathconf.inf`, defaulting to `0` / OFF) across **Map Attribute -> Views**, **Curve Tools -> Views**, the **View** menu, **Settings & Preferences**, and **Keyboard Shortcuts**.
+  - When OFF (default 2D mode), balls and Colorblind symbols render upright (`0 deg`) without 3D drop shadows; when ON, renders 3D drop shadows, 50-row sphere rolling animation strips (native Zuma `baBall*` strips or synthesized 50-row fallback strips), and path-tangent rotation for both rolling spheres and Colorblind symbols matching `ZuCompleluxe`.
+- **Complete `VIEWS & LAYER VISIBILITY` Card & Scrollable `Settings & Preferences` Viewport (`src/ui/zupather_clay.{h,c}`, `src/dialog_modals.c`, `src/zupather_state.{h,c}`)**:
+  - Added a symmetrical 6x2 `VIEWS & LAYER VISIBILITY` card containing all 12 view toggles synchronized 1:1 with the **View** menu and right-side `[F2]` HUD panels, wrapped Settings cards inside a scrollable viewport between pinned header and footer bars, and persisted `SettingsSafeguardIdx` (defaulting to rule `#1`: `1. Teleport Jump (+1.00 Hazard)`) and `SettingsScrollY` under `[UIState]` in `canvas/zupathconf.inf`.
+- **Uniform Cross-Host CI/CD Release Metadata (`scripts/extract_release_meta.py`, `.github/workflows/build.yml`, `.gitlab-ci.yml`)**:
+  - Added automated release-title and release-notes generation synchronized across both GitHub Releases and GitLab Releases.
 - **Portable Vendored Image Header Integration (`third_party/stb/`, `src/image_loader.c`)**:
   - Bundled `stb_image.h` and `stb_image_write.h` inside the tracked `third_party/stb/` directory so clean-clone Windows and Linux builds compile reliably without local scratch directories.
 
+### Changed
+- **Uncapped Multi-Minute WebP Export, Streaming Re-Encode & Streaming RAM Telemetry (`src/image_loader.{h,c}`, `src/level_io.c`, `src/dialog_modals.{h,c}`, `README.md`)**:
+  - Removed the legacy `512 MB` uncompressed frame-budget cap (`check_and_show_webp_limit_warning` / `max_export_frames`) and replaced **Save Canvas** RAM estimation with real-time `ZuCompleluxe` streaming RAM telemetry (`~3 canvas surfaces + 20 B/frame`), allowing multi-minute (`1–3+` minute) Animated WebPs and converted videos to export at 100% full duration.
+  - Added streaming RIFF `ANMF` frame-by-frame WebP decoding during export, drift-free rational video frame timestamps, atomic temp-file writes (`zp_write_file_atomic`), unified `Keep original format` re-encoding/resaving across Background and overlay layers, and updated compatibility notices to reference `bin\modules\zumawebploader.dll` & `zumawebpplayer.dll`.
+- **Unified Full HUD View Labels, Third-Party Attribution & Repository Cleanup (`src/hud_overlay.c`, `src/canvas_render.c`, `src/dialog_modals.c`, `src/zupather_ui.c`, `src/layout_editor.c`, `compat/linux/win32_linux_user.c`, `LICENSE.md`, `README.md`, `assets/`)**:
+  - Expanded all abbreviated `"Animate WebP/Sheet"` checkboxes across the `[F2]` right-side HUD panels (`Map Attribute`, `Canvas Tools`, `Element Tools`, `Overlay Tools`) to `"Animate WebP & Spritesheet"` with literal `&` rendering (`DT_NOPREFIX` across HUD/tooltip/dialog GDI labels and escaped `&&` preservation in Linux GTK menus), added missing third-party & community asset notices (`JCB / JCB Game Studios` for `assets/media/_baSymbol.jpg` & extra ball sprites, and `BearSSL 0.6` MIT notice in `LICENSE.md` / `README.md`), and removed the stray `assets/outscreen.jpg` texture file from the repository.
+
 ### Fixed
+- **Subpixel `1 px` Incremental Canvas Resize (`Affect Transform`) (`src/zupather_state.{h,c}`, `src/image_loader.{h,c}`, `src/undo_redo.c`, `src/level_io.c`, `src/zupather_ui.c`)**:
+  - Preserved floating-point subpixel positions (`fx, fy`), overlay dimensions (`fw, fh`), and pristine source frame buffers (`orig_bits`) across MouseWheel `1 px` steps, handle drags, Arrow-key nudges, and Undo/Redo so slow `1 px` canvas resizing scales Frog, Coins, Cutouts, Sprites, and BackgroundAlphas accurately without integer rounding stagnation.
+- **Direct Canvas Mouse Click-Drag Resize & `Ctrl` Handle Selection (`src/canvas_render.c`, `src/zupather_ui.c`)**:
+  - Expanded `hit_test_canvas_handles()` across all 8 outward directional triangles, corners, center cross, and full-span 4 canvas border edges; fixed plain left-click drag to immediately select and resize/move canvas handles without holding `Ctrl`, while preserving `Ctrl+Click` / `Ctrl+Shift+Click` handle selection (`3 px` drag threshold) for Arrow-key nudging and `Ctrl+Drag` symmetric mirror-resizing from center.
 - **Linux Zuma Folder Picker & Modal Destroy Use-After-Free Crash (`compat/linux/win32_linux_user.c`, `compat/linux/win32_linux_io.c`, `src/level_io.c`, `src/dialog_modals.c`)**:
   - Fixed a segmentation fault triggered after confirming or selecting a Zuma Deluxe folder in **Manage Maps** (`Change...` / `Set Zuma Folder`) or **Settings** on Linux: `zp_macos_pick_folder` now attaches cleanly to the validated parent GTK window with modal ownership locks (`gtk_window_set_modal`, `top->enabled` guard, `g_active_popup_menu_depth`), `on_win_delete_event` ignores parent close events while a native modal picker is open, `get_top_level_hwnd` and `CreateWindowExA` verify window handle validity via `is_valid_hwnd` (with main-window fallback), `DestroyWindow` defers handle memory release to the GTK idle loop (`idle_free_hwnd_cb`), and dialog callers re-verify `IsWindow(hwnd)` after returning from the folder picker.
-- **Dynamic 4-Segment Splash Version Badge (`src/canvas_render.c`)**:
-  - Measured the active version label dynamically with `GetTextExtentPoint32A` so 4-segment version strings like `v0.6.0.1` never truncate inside the splash banner badge.
+- **Dynamic Splash Version Badge (`src/canvas_render.c`)**:
+  - Measured the active version label dynamically with `GetTextExtentPoint32A` so multi-segment version strings never truncate inside the splash banner badge.
 - **MSVC x64 Resource Linker Conflict & Documentation Math Rendering (`CMakeLists.txt`, `src/image_loader.c`, `README.md`, `CHANGELOG.md`, `docs/`)**:
   - Added explicit linker flags in `CMakeLists.txt` to prevent duplicate manifest resource conflicts on MSVC x64 builds and guarded SSE2 intrinsics cleanly across MSVC/GCC/Clang.
-  - Replaced legacy `$...$` / `$$...$$` math blocks across all repository Markdown documents with native inline code spans and fenced formula blocks for clean rendering on both GitLab and GitHub.
+  - Replaced legacy inline/display math delimiters across all repository Markdown documents with native inline code spans and fenced formula blocks for clean rendering on both GitLab and GitHub.
+
+- **Global OS & Linux Desktop Shortcut Conflict Fix (`src/zupather_ui.c`, `src/hud_overlay.c`, `src/dialog_modals.c`)**:
+  - Replaced `v0.6`'s `Ctrl+Alt+<Key>` bindings (which conflicted with Linux global terminal hotkeys such as `Ctrl+Alt+T` in Konsole/GNOME/XFCE, KDE keyboard-layout and Klipper hotkeys, QEMU/VM grab bindings, and Windows `AltGr` / `.lnk` global hotkeys) with conflict-free `Ctrl+Shift+<Letter>` shortcuts (`Ctrl+Shift+T` Show Coin, `Ctrl+Shift+F` Show Frog, `Ctrl+Shift+X` Show Cutout, `Ctrl+Shift+P` Show Sprite, `Ctrl+Shift+G` Show BackgroundAlpha, `Ctrl+Shift+V` Show Curve, `Ctrl+Shift+K` Show Skull, `Ctrl+Shift+A` Animate WebP & Spritesheet, `Ctrl+Shift+N` Colorblind Mode, `Ctrl+Shift+R` Remove Background Image).
 
 ## [0.6] - 2026-12-05
 

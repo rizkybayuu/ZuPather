@@ -1433,9 +1433,10 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
 
         /* Dedicated Top Views Category */
         draw_hud_views_header(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + sy, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + 18 + sy, g_show_curve, "Show Curve", "Ctrl+Alt+U", is_dark, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + 38 + sy, g_show_skull, "Show Skull", "Ctrl+Alt+K", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + 18 + sy, g_show_curve, "Show Curve", "Ctrl+Shift+V", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + 38 + sy, g_show_skull, "Show Skull", "Ctrl+Shift+K", is_dark, th);
         draw_hud_view_checkbox_row(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + 58 + sy, g_show_rolling_balls, "Show Rolling Balls", "Ctrl+L", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + 78 + sy, g_3d_rolling_balls, "3D Rolling Balls", "Ctrl+Shift+D", is_dark, th);
         draw_hud_section_sep(dc_tr, tr_w, CURVE_HUD_VIEWS_SEP_Y + sy, is_dark);
 
         int top_y = CURVE_HUD_TOOLS_TOP_Y;
@@ -2266,10 +2267,10 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
         /* Dedicated Top Views Category (+ Variant Toggles) */
         draw_hud_views_header(dc_tr, tr_w, clay.rc_views_hdr.top + sy, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_cutout.top + sy, g_show_cutout, "Show Cutout", "Ctrl+Alt+X", is_dark, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_sprite.top + sy, g_show_sprite, "Show Sprite", "Ctrl+Alt+S", is_dark, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_bgalpha.top + sy, g_show_bgalpha, "Show BgAlpha", "Ctrl+Alt+G", is_dark, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_animate_media.top + sy, g_animate_media, "Animate WebP/Sheet", "Ctrl+Alt+A", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_cutout.top + sy, g_show_cutout, "Show Cutout", "Ctrl+Shift+X", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_sprite.top + sy, g_show_sprite, "Show Sprite", "Ctrl+Shift+P", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_bgalpha.top + sy, g_show_bgalpha, "Show BgAlpha", "Ctrl+Shift+G", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_animate_media.top + sy, g_animate_media, "Animate WebP & Spritesheet", "Ctrl+Shift+A", is_dark, th);
 
         if (clay.variant_row_count > 0) {
             char var_ids[CLAY_OV_MAX_VAR_ROWS][64];
@@ -2455,7 +2456,7 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
                 SetTextColor(dc_tr, th->text_accent_blue);
                 char b_txt[64];
                 snprintf(b_txt, sizeof(b_txt), "%02d: %s", cur_blend, b_name);
-                DrawTextA(dc_tr, b_txt, -1, &rc_b_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+                DrawTextA(dc_tr, b_txt, -1, &rc_b_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
 
                 RECT rc_b_arr = { rc_blend_btn.right - 18, rc_blend_btn.top, rc_blend_btn.right - 4, rc_blend_btn.bottom };
                 draw_ui_chevron_triangle(dc_tr, rc_b_arr, CHEVRON_DOWN, th->text_secondary);
@@ -2627,7 +2628,7 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
             SelectObject(dc_tr, g_font_primary_bold);
             SetTextColor(dc_tr, (cur_when && cur_when[0]) ? th->text_accent_blue : th->text_secondary);
             DrawTextA(dc_tr, (cur_when && cur_when[0]) ? cur_when : "Always", -1, &rc_v_txt,
-                      DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+                      DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
 
             RECT rc_v_arr = { rc_var_btn.right - 18, rc_var_btn.top, rc_var_btn.right - 4, rc_var_btn.bottom };
             draw_ui_chevron_triangle(dc_tr, rc_v_arr, CHEVRON_DOWN, th->text_secondary);
@@ -2991,9 +2992,9 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
         /* Dedicated Top Views Category */
         draw_hud_views_header(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + sy, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + 18 + sy, g_show_frog, "Show Frog", "Ctrl+Alt+F", is_dark, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + 38 + sy, g_show_coin, "Show Coin", "Ctrl+Alt+T", is_dark, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + 58 + sy, g_animate_media, "Animate WebP/Sheet", "Ctrl+Alt+A", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + 18 + sy, g_show_frog, "Show Frog", "Ctrl+Shift+F", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + 38 + sy, g_show_coin, "Show Coin", "Ctrl+Shift+T", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + 58 + sy, g_animate_media, "Animate WebP & Spritesheet", "Ctrl+Shift+A", is_dark, th);
         draw_hud_section_sep(dc_tr, tr_w, ELEMENT_HUD_VIEWS_SEP_Y + sy, is_dark);
 
         int top_y = ELEMENT_HUD_TOOLS_TOP_Y;
@@ -3385,7 +3386,7 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
         /* Dedicated Top Views Category */
         draw_hud_views_header(dc_tr, tr_w, CANVAS_HUD_VIEWS_HDR_Y + sy, th);
         draw_hud_view_checkbox_row(dc_tr, tr_w, CANVAS_HUD_VIEWS_HDR_Y + 18 + sy, g_show_grid, "Show Grid", "Ctrl+G", is_dark, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, CANVAS_HUD_VIEWS_HDR_Y + 38 + sy, g_animate_media, "Animate WebP/Sheet", "Ctrl+Alt+A", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, CANVAS_HUD_VIEWS_HDR_Y + 38 + sy, g_animate_media, "Animate WebP & Spritesheet", "Ctrl+Shift+A", is_dark, th);
         draw_hud_section_sep(dc_tr, tr_w, CANVAS_HUD_VIEWS_SEP_Y + sy, is_dark);
 
         int cv_off = CANVAS_HUD_TOOLS_TOP_Y - 26;
@@ -3673,7 +3674,7 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
             SelectObject(dc_tr, is_act ? g_font_primary_bold : g_font_primary_regular);
             SetTextColor(dc_tr, is_act ? (is_dark ? RGB(220, 235, 255) : RGB(20, 50, 110)) : th->text_secondary);
             RECT rc_txt = { cb_x + 20, rc_row.top, rc_row.right - 4, rc_row.bottom };
-            DrawTextA(dc_tr, aff_items[i].label, -1, &rc_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+            DrawTextA(dc_tr, aff_items[i].label, -1, &rc_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
         }
 
         SelectClipRgn(dc_tr, NULL);
@@ -4069,7 +4070,7 @@ static void draw_hud_view_checkbox_row(HDC hdc, int tr_w, int y, bool checked, c
     SelectObject(hdc, checked ? g_font_primary_bold : g_font_primary_regular);
     SetTextColor(hdc, checked ? th->text_primary : th->text_secondary);
     RECT rc_lbl = { 26, y, tr_w - 8, y + 19 };
-    DrawTextA(hdc, label, -1, &rc_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    DrawTextA(hdc, label, -1, &rc_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
 }
 
 static void draw_hud_section_sep(HDC hdc, int tr_w, int y, bool is_dark) {
@@ -4346,8 +4347,9 @@ MapAttrHitTarget hit_test_map_attr_hud(int rel_x, int rel_y, int tr_w) {
         int vy0 = MAP_ATTR_VIEWS_HDR_Y + 18;
         if (content_y >= vy0 && content_y < vy0 + MAP_ATTR_VIEW_ROW_H) return MAP_ATTR_HIT_VIEW_GRID;
         if (content_y >= vy0 + MAP_ATTR_VIEW_ROW_H && content_y < vy0 + MAP_ATTR_VIEW_ROW_H * 2) return MAP_ATTR_HIT_VIEW_ROLLING_BALLS;
-        if (content_y >= vy0 + MAP_ATTR_VIEW_ROW_H * 2 && content_y < vy0 + MAP_ATTR_VIEW_ROW_H * 3) return MAP_ATTR_HIT_VIEW_COLORBLIND;
-        if (content_y >= vy0 + MAP_ATTR_VIEW_ROW_H * 3 && content_y < vy0 + MAP_ATTR_VIEW_ROW_H * 4) return MAP_ATTR_HIT_VIEW_ANIMATE_MEDIA;
+        if (content_y >= vy0 + MAP_ATTR_VIEW_ROW_H * 2 && content_y < vy0 + MAP_ATTR_VIEW_ROW_H * 3) return MAP_ATTR_HIT_VIEW_3D_BALLS;
+        if (content_y >= vy0 + MAP_ATTR_VIEW_ROW_H * 3 && content_y < vy0 + MAP_ATTR_VIEW_ROW_H * 4) return MAP_ATTR_HIT_VIEW_COLORBLIND;
+        if (content_y >= vy0 + MAP_ATTR_VIEW_ROW_H * 4 && content_y < vy0 + MAP_ATTR_VIEW_ROW_H * 5) return MAP_ATTR_HIT_VIEW_ANIMATE_MEDIA;
     }
 
     int box_y, skull_y, space_y, sep3_y, sum_y, sep4_y, dev_y, dev_items[8];
@@ -4423,6 +4425,7 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
     fnv1a_mix_bytes(&state_hash, &g_hud_preview_info_scroll_y, sizeof(g_hud_preview_info_scroll_y));
     fnv1a_mix_bytes(&state_hash, &g_show_grid, sizeof(g_show_grid));
     fnv1a_mix_bytes(&state_hash, &g_show_rolling_balls, sizeof(g_show_rolling_balls));
+    fnv1a_mix_bytes(&state_hash, &g_3d_rolling_balls, sizeof(g_3d_rolling_balls));
     fnv1a_mix_bytes(&state_hash, &g_colorblind_mode, sizeof(g_colorblind_mode));
     fnv1a_mix_bytes(&state_hash, &g_animate_media, sizeof(g_animate_media));
     fnv1a_mix_bytes(&state_hash, &g_level_preview_active, sizeof(g_level_preview_active));
@@ -4551,8 +4554,9 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         draw_hud_views_header(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + sy, th);
         draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 18 + sy, g_show_grid, "Show Grid", "Ctrl+G", is_dark, th);
         draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 38 + sy, g_show_rolling_balls, "Show Rolling Balls", "Ctrl+L", is_dark, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 58 + sy, g_colorblind_mode, "Colorblind Mode", "Ctrl+Alt+C", is_dark, th);
-        draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 78 + sy, g_animate_media, "Animate WebP/Sheet", "Ctrl+Alt+A", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 58 + sy, g_3d_rolling_balls, "3D Rolling Balls", "Ctrl+Shift+D", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 78 + sy, g_colorblind_mode, "Colorblind Mode", "Ctrl+Shift+N", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 98 + sy, g_animate_media, "Animate WebP & Spritesheet", "Ctrl+Shift+A", is_dark, th);
         draw_hud_section_sep(dc_tr, tr_w, MAP_ATTR_VIEWS_SEP_Y + sy, is_dark);
 
         HBRUSH br_input = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
@@ -4693,7 +4697,7 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
         RECT rc_lbl_sum = { 8, sum_y + sy, tr_w - 8, sum_y + 18 + sy };
-        DrawTextA(dc_tr, "Level Objects & Elements:", -1, &rc_lbl_sum, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        DrawTextA(dc_tr, "Level Objects & Elements:", -1, &rc_lbl_sum, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX);
 
         struct {
             const char *label;
@@ -5192,14 +5196,14 @@ void render_hud_floating_tooltip_ex(HDC mem_dc, const RECT *rc_anchor, int clien
 
     /* Grow card_w dynamically for longer titles or mono shortcut tags */
     RECT rc_mw = { 0, 0, 1000, 100 };
-    DrawTextA(mem_dc, title, -1, &rc_mw, DT_CALCRECT | DT_SINGLELINE);
+    DrawTextA(mem_dc, title, -1, &rc_mw, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
     int w_title = rc_mw.right - rc_mw.left;
     int w_tag = 0;
     bool has_tag = (tag && tag[0] != '\0');
     if (has_tag) {
         SelectObject(mem_dc, g_font_mono_bold);
         RECT rc_tw = { 0, 0, 1000, 100 };
-        DrawTextA(mem_dc, tag, -1, &rc_tw, DT_CALCRECT | DT_SINGLELINE);
+        DrawTextA(mem_dc, tag, -1, &rc_tw, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
         w_tag = rc_tw.right - rc_tw.left;
     }
     int needed = (w_title > w_tag) ? w_title : w_tag;
@@ -5216,7 +5220,7 @@ void render_hud_floating_tooltip_ex(HDC mem_dc, const RECT *rc_anchor, int clien
     if (has_tag) {
         SelectObject(mem_dc, g_font_mono_bold);
         RECT rc_tc = { 0, 0, text_w, 1000 };
-        DrawTextA(mem_dc, tag, -1, &rc_tc, DT_CALCRECT | DT_WORDBREAK);
+        DrawTextA(mem_dc, tag, -1, &rc_tc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
         tag_h = rc_tc.bottom - rc_tc.top;
         if (tag_h < 14) tag_h = 14;
     }
@@ -5224,7 +5228,7 @@ void render_hud_floating_tooltip_ex(HDC mem_dc, const RECT *rc_anchor, int clien
     /* Measure description height */
     SelectObject(mem_dc, g_font_primary_regular);
     RECT rc_calc = { 0, 0, text_w, 1000 };
-    DrawTextA(mem_dc, desc, -1, &rc_calc, DT_CALCRECT | DT_WORDBREAK);
+    DrawTextA(mem_dc, desc, -1, &rc_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
     int desc_h = rc_calc.bottom - rc_calc.top;
 
     int card_h = card_pad + 18 + 4 + (has_tag ? (tag_h + 4) : 0) + desc_h + card_pad;
@@ -5273,7 +5277,7 @@ void render_hud_floating_tooltip_ex(HDC mem_dc, const RECT *rc_anchor, int clien
     SelectObject(mem_dc, g_font_primary_bold);
     SetTextColor(mem_dc, is_dark ? RGB(245, 185, 60) : RGB(180, 95, 15));
     RECT rc_title = { card_x + card_pad, card_y + card_pad, card_x + card_w - card_pad, card_y + card_pad + 18 };
-    DrawTextA(mem_dc, title, -1, &rc_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    DrawTextA(mem_dc, title, -1, &rc_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
 
     int cur_y = card_y + card_pad + 20;
 
@@ -5282,7 +5286,7 @@ void render_hud_floating_tooltip_ex(HDC mem_dc, const RECT *rc_anchor, int clien
         SelectObject(mem_dc, g_font_mono_bold);
         SetTextColor(mem_dc, th->text_accent_blue);
         RECT rc_tag = { card_x + card_pad, cur_y, card_x + card_w - card_pad, cur_y + tag_h };
-        DrawTextA(mem_dc, tag, -1, &rc_tag, DT_WORDBREAK | DT_LEFT);
+        DrawTextA(mem_dc, tag, -1, &rc_tag, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
         cur_y += tag_h + 4;
     }
 
@@ -5290,7 +5294,7 @@ void render_hud_floating_tooltip_ex(HDC mem_dc, const RECT *rc_anchor, int clien
     SelectObject(mem_dc, g_font_primary_regular);
     SetTextColor(mem_dc, th->text_primary);
     RECT rc_desc = { card_x + card_pad, cur_y, card_x + card_w - card_pad, cur_y + desc_h };
-    DrawTextA(mem_dc, desc, -1, &rc_desc, DT_WORDBREAK | DT_LEFT);
+    DrawTextA(mem_dc, desc, -1, &rc_desc, DT_WORDBREAK | DT_LEFT | DT_NOPREFIX);
 
     SelectObject(mem_dc, old_f);
 }
@@ -5417,11 +5421,15 @@ bool hit_test_hud_tool_tooltip(int mx, int my, int client_w, int work_h, HudHove
                                     "Simulate spheres rolling along your curve paths at the configured ball speed.");
         } else if (content_y >= MAP_ATTR_VIEWS_HDR_Y + 58 && content_y < MAP_ATTR_VIEWS_HDR_Y + 58 + MAP_ATTR_VIEW_ROW_H) {
             return hud_fill_tooltip(out_tip, &rc_tr, MAP_ATTR_VIEWS_HDR_Y + 67 + sy,
-                                    "Colorblind Mode", "Shortcut: Ctrl+Alt+C",
-                                    "Overlay distinct geometric symbols on rolling spheres for accessibility (supported in ZuCompleluxe v0.7.3+).");
+                                    "3D Rolling Balls", "Shortcut: Ctrl+Shift+D",
+                                    "Render spheres with 3D rolling cel animation, drop shadows, and tangent-aligned rotation & Colorblind symbols.");
         } else if (content_y >= MAP_ATTR_VIEWS_HDR_Y + 78 && content_y < MAP_ATTR_VIEWS_HDR_Y + 78 + MAP_ATTR_VIEW_ROW_H) {
             return hud_fill_tooltip(out_tip, &rc_tr, MAP_ATTR_VIEWS_HDR_Y + 87 + sy,
-                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Alt+A",
+                                    "Colorblind Mode", "Shortcut: Ctrl+Shift+N",
+                                    "Overlay distinct geometric symbols on rolling spheres for accessibility (supported in ZuCompleluxe v0.7.3+).");
+        } else if (content_y >= MAP_ATTR_VIEWS_HDR_Y + 98 && content_y < MAP_ATTR_VIEWS_HDR_Y + 98 + MAP_ATTR_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, MAP_ATTR_VIEWS_HDR_Y + 107 + sy,
+                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Shift+A",
                                     "Play or pause animated WebP layers, videos, and frame spritesheets in the live viewport.");
         }
         return false;
@@ -5434,7 +5442,7 @@ bool hit_test_hud_tool_tooltip(int mx, int my, int client_w, int work_h, HudHove
                                     "Toggle the canvas coordinate grid overlay.");
         } else if (content_y >= CANVAS_HUD_VIEWS_HDR_Y + 38 && content_y < CANVAS_HUD_VIEWS_HDR_Y + 38 + CANVAS_HUD_VIEW_ROW_H) {
             return hud_fill_tooltip(out_tip, &rc_tr, CANVAS_HUD_VIEWS_HDR_Y + 47 + sy,
-                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Alt+A",
+                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Shift+A",
                                     "Play or pause animated WebP, video, and spritesheet media on the canvas.");
         }
 
@@ -5463,7 +5471,7 @@ bool hit_test_hud_tool_tooltip(int mx, int my, int client_w, int work_h, HudHove
                                         "Browse and load a static or animated image/video as the level background layer.");
             } else if (rel_x >= mid_r && rel_x <= tr_w - 8) {
                 return hud_fill_tooltip(out_tip, &rc_tr, 161 + cv_off + sy,
-                                        "Remove Background Image", "Shortcut: Ctrl+Alt+B",
+                                        "Remove Background Image", "Shortcut: Ctrl+Shift+R",
                                         "Clear the current background graphic from this canvas project.");
             }
         } else if (cv_cy >= 198 && cv_cy <= 246 && rel_x >= 8 && rel_x <= tr_w - 8) {
@@ -5493,15 +5501,15 @@ bool hit_test_hud_tool_tooltip(int mx, int my, int client_w, int work_h, HudHove
     if (kind == HUD_KIND_ELEMENT) {
         if (content_y >= ELEMENT_HUD_VIEWS_HDR_Y + 18 && content_y < ELEMENT_HUD_VIEWS_HDR_Y + 18 + ELEMENT_HUD_VIEW_ROW_H) {
             return hud_fill_tooltip(out_tip, &rc_tr, ELEMENT_HUD_VIEWS_HDR_Y + 27 + sy,
-                                    "Show Frog", "Shortcut: Ctrl+Alt+F",
+                                    "Show Frog", "Shortcut: Ctrl+Shift+F",
                                     "Toggle visibility of the rotating Frog shooter on the canvas.");
         } else if (content_y >= ELEMENT_HUD_VIEWS_HDR_Y + 38 && content_y < ELEMENT_HUD_VIEWS_HDR_Y + 38 + ELEMENT_HUD_VIEW_ROW_H) {
             return hud_fill_tooltip(out_tip, &rc_tr, ELEMENT_HUD_VIEWS_HDR_Y + 47 + sy,
-                                    "Show Coin", "Shortcut: Ctrl+Alt+T",
+                                    "Show Coin", "Shortcut: Ctrl+Shift+T",
                                     "Toggle visibility of TreasurePoint coin spawn markers on the canvas.");
         } else if (content_y >= ELEMENT_HUD_VIEWS_HDR_Y + 58 && content_y < ELEMENT_HUD_VIEWS_HDR_Y + 58 + ELEMENT_HUD_VIEW_ROW_H) {
             return hud_fill_tooltip(out_tip, &rc_tr, ELEMENT_HUD_VIEWS_HDR_Y + 67 + sy,
-                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Alt+A",
+                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Shift+A",
                                     "Play or pause animated WebP, video, and spritesheet layers while editing elements.");
         }
 
@@ -5535,16 +5543,20 @@ bool hit_test_hud_tool_tooltip(int mx, int my, int client_w, int work_h, HudHove
     if (kind == HUD_KIND_CURVE) {
         if (content_y >= CURVE_HUD_VIEWS_HDR_Y + 18 && content_y < CURVE_HUD_VIEWS_HDR_Y + 18 + CURVE_HUD_VIEW_ROW_H) {
             return hud_fill_tooltip(out_tip, &rc_tr, CURVE_HUD_VIEWS_HDR_Y + 27 + sy,
-                                    "Show Curve", "Shortcut: Ctrl+Alt+U",
+                                    "Show Curve", "Shortcut: Ctrl+Shift+V",
                                     "Toggle visibility of Bezier curve spline lines and control handles.");
         } else if (content_y >= CURVE_HUD_VIEWS_HDR_Y + 38 && content_y < CURVE_HUD_VIEWS_HDR_Y + 38 + CURVE_HUD_VIEW_ROW_H) {
             return hud_fill_tooltip(out_tip, &rc_tr, CURVE_HUD_VIEWS_HDR_Y + 47 + sy,
-                                    "Show Skull", "Shortcut: Ctrl+Alt+K",
+                                    "Show Skull", "Shortcut: Ctrl+Shift+K",
                                     "Toggle visibility of the danger skull pit marker at the end of each path.");
         } else if (content_y >= CURVE_HUD_VIEWS_HDR_Y + 58 && content_y < CURVE_HUD_VIEWS_HDR_Y + 58 + CURVE_HUD_VIEW_ROW_H) {
             return hud_fill_tooltip(out_tip, &rc_tr, CURVE_HUD_VIEWS_HDR_Y + 67 + sy,
                                     "Show Rolling Balls", "Shortcut: Ctrl+L",
                                     "Simulate spheres rolling along your curve paths to inspect spacing and priority layers.");
+        } else if (content_y >= CURVE_HUD_VIEWS_HDR_Y + 78 && content_y < CURVE_HUD_VIEWS_HDR_Y + 78 + CURVE_HUD_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, CURVE_HUD_VIEWS_HDR_Y + 87 + sy,
+                                    "3D Rolling Balls", "Shortcut: Ctrl+Shift+D",
+                                    "Render spheres with 3D rolling cel animation, drop shadows, and tangent-aligned rotation & Colorblind symbols.");
         }
 
         int top_y = CURVE_HUD_TOOLS_TOP_Y;
@@ -5710,19 +5722,19 @@ bool hit_test_hud_tool_tooltip(int mx, int my, int client_w, int work_h, HudHove
         POINT pt_c = { rel_x, content_y };
         if (PtInRect(&clay.rc_view_cutout, pt_c)) {
             return hud_fill_tooltip(out_tip, &rc_tr, clay.rc_view_cutout.top + 9 + sy,
-                                    "Show Cutout", "Shortcut: Ctrl+Alt+X",
+                                    "Show Cutout", "Shortcut: Ctrl+Shift+X",
                                     "Toggle visibility of tunnel cutout masks on the canvas.");
         } else if (PtInRect(&clay.rc_view_sprite, pt_c)) {
             return hud_fill_tooltip(out_tip, &rc_tr, clay.rc_view_sprite.top + 9 + sy,
-                                    "Show Sprite", "Shortcut: Ctrl+Alt+S",
+                                    "Show Sprite", "Shortcut: Ctrl+Shift+P",
                                     "Toggle visibility of sprite and overlay layers (both pri < 10 and pri >= 10).");
         } else if (PtInRect(&clay.rc_view_bgalpha, pt_c)) {
             return hud_fill_tooltip(out_tip, &rc_tr, clay.rc_view_bgalpha.top + 9 + sy,
-                                    "Show BgAlpha", "Shortcut: Ctrl+Alt+G",
+                                    "Show BgAlpha", "Shortcut: Ctrl+Shift+G",
                                     "Toggle visibility of scrolling BackgroundAlpha atmospheric/water layers.");
         } else if (PtInRect(&clay.rc_view_animate_media, pt_c)) {
             return hud_fill_tooltip(out_tip, &rc_tr, clay.rc_view_animate_media.top + 9 + sy,
-                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Alt+A",
+                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Shift+A",
                                     "Play or pause animated WebP, video, and frame spritesheet overlays.");
         } else if (clay.variant_row_count > 0 && PtInRect(&clay.rc_var_toggle_btn, pt_c)) {
             return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_var_toggle_btn.top + clay.rc_var_toggle_btn.bottom) / 2 + sy,

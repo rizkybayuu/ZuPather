@@ -162,6 +162,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_MENU_VIEW_ROLLING_BALLS 362
 #define ID_MENU_VIEW_ANIMATE_MEDIA 363
 #define ID_MENU_VIEW_COLORBLIND   364
+#define ID_MENU_VIEW_3D_BALLS     365
 #define ID_MENU_THEME_LIGHT       307
 #define ID_MENU_THEME_DARK        308
 #define ID_MENU_THEME_TOGGLE      309
@@ -306,6 +307,17 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_SETTINGS_COMBO_SAFEGUARD_RULE   5820
 #define ID_SETTINGS_CHK_MUTE_SESSION       5821
 #define ID_SETTINGS_CHK_MUTE_PERM          5822
+#define ID_SETTINGS_CHK_SHOW_CURVE         5840
+#define ID_SETTINGS_CHK_SHOW_SKULL         5841
+#define ID_SETTINGS_CHK_SHOW_FROG          5842
+#define ID_SETTINGS_CHK_SHOW_COIN          5843
+#define ID_SETTINGS_CHK_SHOW_CUTOUT        5844
+#define ID_SETTINGS_CHK_SHOW_SPRITE        5845
+#define ID_SETTINGS_CHK_SHOW_BGALPHA       5846
+#define ID_SETTINGS_CHK_ROLLING_BALLS      5847
+#define ID_SETTINGS_CHK_COLORBLIND         5848
+#define ID_SETTINGS_CHK_ANIMATE_MEDIA      5849
+#define ID_SETTINGS_CHK_3D_BALLS           5850
 
 /* About ZuPather Modal Control IDs */
 #define ID_ABOUT_BTN_CHECK_UPDATES      5831
@@ -344,7 +356,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 
 #define RIGHT_PANEL_WIDTH         254
 #define TOOLBAR_NEEDED_WIDTH      620
-#define ZUPATHER_VERSION_STR      "v0.6.0.1"
+#define ZUPATHER_VERSION_STR      "v0.6.1"
 #define ZUPATHER_GITHUB_REPO_URL  "https://github.com/rizkybayuu/ZuPather"
 #define ZUPATHER_GITHUB_API_URL   "https://api.github.com/repos/rizkybayuu/ZuPather/releases/latest"
 #define ZUPATHER_GITLAB_REPO_URL  "https://gitlab.com/rizkybayuu/ZuPather"
@@ -430,6 +442,11 @@ typedef struct {
     int dist1;
     char when_expr[128];
     bool selected;
+    float fx;
+    float fy;
+    int sync_x;
+    int sync_y;
+    bool has_subpixel;
 } TreasurePoint;
 
 /* Cutout, Sprite, and BackgroundAlpha Overlay Elements State */
@@ -467,6 +484,9 @@ typedef struct {
     bool    mask_dirty_light;
     bool    mask_dirty_dark;
     bool selected;
+    float fx, fy, fw, fh;
+    int   sync_x, sync_y, sync_w, sync_h;
+    bool  has_subpixel_pos, has_subpixel_size;
 } LevelBackgroundAlpha;
 
 typedef struct {
@@ -491,6 +511,9 @@ typedef struct {
     bool    mask_dirty_dark;
     int     blend_mode;             /* Zuma Deluxe / ZuCompleluxe Blend Mode (0..32, default 0 Normal) */
     bool selected;
+    float fx, fy, fw, fh;
+    int   sync_x, sync_y, sync_w, sync_h;
+    bool  has_subpixel_pos, has_subpixel_size;
 } LevelCutout;
 
 typedef struct {
@@ -506,6 +529,9 @@ typedef struct {
     int  blend_mode;                /* Zuma Deluxe / ZuCompleluxe Blend Mode (0..32, default 0 Normal) */
     float opacity;                  /* Overlay opacity [0.0f .. 1.0f] (<0.0f treated as 1.0f opaque) */
     bool selected;
+    float fx, fy, fw, fh;
+    int   sync_x, sync_y, sync_w, sync_h;
+    bool  has_subpixel_pos, has_subpixel_size;
 } LevelSprite;
 
 /* Vector Curve Path State */
@@ -588,6 +614,11 @@ extern bool        g_in_canvas_edit_sync;
 extern bool        g_has_frog;
 extern int         g_frog_gx;
 extern int         g_frog_gy;
+extern float       g_frog_fx;
+extern float       g_frog_fy;
+extern int         g_frog_sync_gx;
+extern int         g_frog_sync_gy;
+extern bool        g_frog_has_subpixel;
 extern bool        g_placing_frog;
 extern bool        g_frog_hovered;
 extern bool        g_frog_selected;
@@ -1003,6 +1034,9 @@ extern bool        g_has_cb_symbol_imgs[COLORBLIND_SYMBOL_COUNT];
 void load_colorblind_symbols(void);
 void free_colorblind_symbols(void);
 int  get_preview_ball_cb_index(int color_idx);
+const CanvasImage *get_3d_ball_shadow_img(void);
+const CanvasImage *get_3d_rolling_ball_strip(int color_idx, int *out_rows);
+void free_3d_rolling_ball_cache(void);
 
 bool is_forbidden_zuma_level_id(const char *name);
 void format_xml_float(char *out, size_t out_sz, double val);
@@ -1082,6 +1116,7 @@ extern bool  g_show_cutout;
 extern bool  g_show_sprite;
 extern bool  g_show_bgalpha;
 extern bool  g_show_rolling_balls;
+extern bool  g_3d_rolling_balls;
 extern bool  g_animate_media;
 extern bool  g_colorblind_mode;
 extern float g_zoom;
@@ -1233,14 +1268,14 @@ void show_blend_mode_popup_menu(HWND hwnd, int screen_x, int screen_y, bool is_c
 
 typedef struct {
     int canvas_w, canvas_h;
-    int frog_x, frog_y;
-    int coin_x[MAX_TREASURE_POINTS], coin_y[MAX_TREASURE_POINTS];
-    int cutout_x[MAX_CUTOUTS], cutout_y[MAX_CUTOUTS];
-    int cutout_w[MAX_CUTOUTS], cutout_h[MAX_CUTOUTS];
-    int sprite_x[MAX_SPRITES], sprite_y[MAX_SPRITES];
-    int sprite_w[MAX_SPRITES], sprite_h[MAX_SPRITES];
-    int bgalpha_x[MAX_BG_ALPHAS], bgalpha_y[MAX_BG_ALPHAS];
-    int bgalpha_w[MAX_BG_ALPHAS], bgalpha_h[MAX_BG_ALPHAS];
+    float frog_x, frog_y;
+    float coin_x[MAX_TREASURE_POINTS], coin_y[MAX_TREASURE_POINTS];
+    float cutout_x[MAX_CUTOUTS], cutout_y[MAX_CUTOUTS];
+    float cutout_w[MAX_CUTOUTS], cutout_h[MAX_CUTOUTS];
+    float sprite_x[MAX_SPRITES], sprite_y[MAX_SPRITES];
+    float sprite_w[MAX_SPRITES], sprite_h[MAX_SPRITES];
+    float bgalpha_x[MAX_BG_ALPHAS], bgalpha_y[MAX_BG_ALPHAS];
+    float bgalpha_w[MAX_BG_ALPHAS], bgalpha_h[MAX_BG_ALPHAS];
     float pan_x, pan_y;
     int path_count;
     struct {
@@ -1259,10 +1294,13 @@ typedef struct {
 } CanvasDragSnapshot;
 
 extern CanvasDragSnapshot g_canvas_drag_snap;
+void zupather_sync_subpixel_state(void);
+void zupather_reset_all_subpixel_state(void);
 void snapshot_canvas_drag_state(void);
 void apply_canvas_drag_shift(float shift_x, float shift_y);
 void apply_canvas_transform(int old_w, int old_h, int new_w, int new_h, float unchk_shift_x, float unchk_shift_y, bool is_resize);
 void resize_canvas_with_transform(HWND hwnd, int new_w, int new_h);
+void hibernate_hidden_or_paused_media(bool animate_enabled, bool reset_to_frame0);
 
 void toggle_element_mode(HWND hwnd);
 void refresh_toolbar_buttons(void);
@@ -1310,6 +1348,8 @@ extern char g_ui_save_asset_sel[64];
 extern int  g_ui_save_asset_scroll_x;
 extern char g_ui_variants_sel[64];
 extern int  g_ui_variants_scroll;
+extern int  g_ui_settings_safeguard_idx;
+extern int  g_ui_settings_scroll_y;
 HRESULT zp_dwm_set_window_attribute(HWND hwnd, DWORD attr, LPCVOID val, DWORD cb);
 HRESULT zp_set_window_theme(HWND hwnd, LPCWSTR subApp, LPCWSTR subId);
 

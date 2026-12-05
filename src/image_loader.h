@@ -24,6 +24,9 @@ typedef struct {
     HDC     hdc_mem;    /* Compatible DC */
     void   *bits;       /* Raw pixel bits */
     int     duration_ms;/* Duration in milliseconds */
+    void   *orig_bits;  /* Pristine unscaled 32-bit PBGRA pixels for lossless resizing */
+    int     orig_width;
+    int     orig_height;
 } ImageAnimationFrame;
 
 typedef struct VideoPlaybackCtx VideoPlaybackCtx;
@@ -159,11 +162,8 @@ void show_webp_patch_warning(HWND hwnd_parent);
 /* Show warning dialog when video / animated media is converted to static format (*.png, *.jpg, *.gif) */
 bool show_animation_flatten_warning(HWND hwnd_parent, const char *asset_names, bool allow_cancel);
 
-/* Maximum combined RAM budget for all decoded animated WebP frames in Zuma Deluxe (32-bit process) */
-#define CANVAS_MAX_SAFE_ANIMATION_RAM_BYTES (512ULL * 1024ULL * 1024ULL) /* 512 MB */
-
-/* Legacy fallback frame limit */
-#define MAX_SAFE_WEBP_FRAMES 900
+/* Query true animated WebP/GIF frame count, average FPS, and total duration */
+bool image_get_animation_timing(const CanvasImage *img, double *out_duration_sec, int *out_fps, int *out_total_frames);
 
 /* Probe video stream to retrieve true duration (seconds), FPS, and total frame count */
 bool get_video_stream_info(const char *filepath, double *out_duration_sec, int *out_fps, int *out_total_frames);

@@ -2580,6 +2580,10 @@ void image_free(CanvasImage *img) {
         for (int i = 0; i < img->frame_count; ++i) {
             if (img->frames[i].hdc_mem) DeleteDC(img->frames[i].hdc_mem);
             if (img->frames[i].hbm) DeleteObject(img->frames[i].hbm);
+            if (img->frames[i].orig_bits) {
+                free(img->frames[i].orig_bits);
+                img->frames[i].orig_bits = NULL;
+            }
         }
         free(img->frames);
         img->frames = NULL;
@@ -2819,14 +2823,30 @@ bool image_resize_in_place(CanvasImage *img, int new_w, int new_h) {
         return true;
     }
 
-    /* Resize multi-frame GIF frames if present */
+    /* Resize multi-frame GIF frames if present (resample from pristine orig_bits) */
     if (img->frames && img->frame_count > 1) {
         for (int i = 0; i < img->frame_count; ++i) {
+            if (!img->frames[i].orig_bits && img->frames[i].bits && img->width > 0 && img->height > 0) {
+                size_t byte_sz = (size_t)img->width * (size_t)img->height * 4u;
+                img->frames[i].orig_bits = malloc(byte_sz);
+                if (img->frames[i].orig_bits) {
+                    memcpy(img->frames[i].orig_bits, img->frames[i].bits, byte_sz);
+                    img->frames[i].orig_width = img->width;
+                    img->frames[i].orig_height = img->height;
+                }
+            }
+            const uint8_t *src_bits = img->frames[i].orig_bits
+                                      ? (const uint8_t*)img->frames[i].orig_bits
+                                      : (const uint8_t*)img->frames[i].bits;
+            int src_w = img->frames[i].orig_bits ? img->frames[i].orig_width  : img->width;
+            int src_h = img->frames[i].orig_bits ? img->frames[i].orig_height : img->height;
+            if (!src_bits || src_w <= 0 || src_h <= 0) continue;
+
             void *f_bits = NULL;
             HDC f_dc = NULL;
             HBITMAP f_hbm = create_premultiplied_dib(new_w, new_h, NULL, &f_bits, &f_dc);
             if (f_hbm && f_bits) {
-                scale_bgra_buffer((const uint8_t*)img->frames[i].bits, img->width, img->height,
+                scale_bgra_buffer(src_bits, src_w, src_h,
                                   (uint8_t*)f_bits, new_w, new_h, true);
                 if (img->frames[i].hdc_mem) DeleteDC(img->frames[i].hdc_mem);
                 if (img->frames[i].hbm) DeleteObject(img->frames[i].hbm);
@@ -2982,6 +3002,64 @@ bool image_resize_in_place(CanvasImage *img, int new_w, int new_h) {
 
 extern CanvasFitMode   g_canvas_fit_mode;
 extern CanvasAlignment g_canvas_alignment;
+
+bool image_get_animation_timing(const CanvasImage *img, double *out_duration_sec, int *out_fps, int *out_total_frames) {
+    if (!img) return false;
+    uint32_t count = 0;
+    uint64_t total_ms = 0;
+    if (img->webp_ctx && img->webp_ctx->entries && img->webp_ctx->frame_count > 1) {
+        count = img->webp_ctx->frame_count;
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t d = img->webp_ctx->entries[i].dur_ms;
+            total_ms += (d > 0u) ? d : 33u;
+        }
+    } else if (img->frames && img->frame_count > 1) {
+        count = (uint32_t)img->frame_count;
+        for (uint32_t i = 0; i < count; ++i) {
+            int d = img->frames[i].duration_ms;
+            total_ms += (uint64_t)((d > 0) ? d : 100);
+        }
+    } else {
+        return false;
+    }
+    if (count <= 1) return false;
+    double dur_sec = (double)total_ms / 1000.0;
+    int fps = (total_ms > 0) ? (int)((count * 1000ULL + (total_ms / 2ULL)) / total_ms) : 30;
+    if (fps < 1) fps = 1;
+    if (out_duration_sec) *out_duration_sec = dur_sec;
+    if (out_fps) *out_fps = fps;
+    if (out_total_frames) *out_total_frames = (int)count;
+    return true;
+}
+
+static bool zp_write_file_atomic(const char *dest_filepath, const uint8_t *bytes, size_t size) {
+    if (!dest_filepath || !dest_filepath[0] || !bytes || size == 0) return false;
+    char tmp_path[MAX_PATH + 16];
+    snprintf(tmp_path, sizeof(tmp_path), "%s.zp_tmp", dest_filepath);
+    FILE *f = fopen(tmp_path, "wb");
+    if (!f) return false;
+    size_t written = fwrite(bytes, 1, size, f);
+    int close_rc = fclose(f);
+    if (written != size || close_rc != 0) {
+        remove(tmp_path);
+        return false;
+    }
+#if defined(_WIN32) && !defined(__APPLE__)
+    if (!MoveFileExA(tmp_path, dest_filepath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        DeleteFileA(dest_filepath);
+        if (!MoveFileA(tmp_path, dest_filepath)) {
+            DeleteFileA(tmp_path);
+            return false;
+        }
+    }
+#else
+    if (rename(tmp_path, dest_filepath) != 0) {
+        remove(tmp_path);
+        return false;
+    }
+#endif
+    return true;
+}
 
 void get_canvas_image_dest_rect(
     int canvas_w, int canvas_h,
@@ -3176,8 +3254,12 @@ static bool export_webp_file(
             }
             if (fps <= 0) fps = 30;
             if (fps > 60) fps = 60;
-            int frame_delay = 1000 / fps;
-            if (frame_delay < 16) frame_delay = 16;
+
+            double vid_dur = 0.0;
+            int vid_fps = 0, vid_total = 0;
+            get_video_stream_info(img->filepath, &vid_dur, &vid_fps, &vid_total);
+            int est_total = (max_frames_limit > 0) ? max_frames_limit : (vid_total > 0 ? vid_total : 300);
+            if (est_total <= 0) est_total = 300;
 
             WebPAnimEncoderOptions enc_options;
             WebPAnimEncoderOptionsInit(&enc_options);
@@ -3195,11 +3277,9 @@ static bool export_webp_file(
                 uint8_t *raw_bits = (uint8_t*)malloc((size_t)img->width * img->height * 4);
                 uint8_t *scaled_bits = (uint8_t*)malloc((size_t)place_w * place_h * 4);
                 uint8_t *canvas_bits = (place_w != out_w || place_h != out_h || place_x != 0 || place_y != 0) ? (uint8_t*)malloc((size_t)out_w * out_h * 4) : NULL;
-                int timestamp_ms = 0;
                 int frame_idx = 0;
-                int max_frames = (max_frames_limit > 0) ? max_frames_limit : 999999;
 
-                while (frame_idx < max_frames) {
+                while (max_frames_limit <= 0 || frame_idx < max_frames_limit) {
                     DWORD s_idx = 0, s_flags = 0;
                     LONGLONG s_ts = 0;
                     IMFSample *s_sample = NULL;
@@ -3233,23 +3313,23 @@ static bool export_webp_file(
                                 final_bits = canvas_bits;
                             }
 
+                            int ts_ms = (int)(((uint64_t)frame_idx * 1000ULL) / (uint64_t)fps);
                             WebPPicture pic;
                             WebPPictureInit(&pic);
                             pic.use_argb = 1;
                             pic.width = out_w;
                             pic.height = out_h;
                             WebPPictureImportBGRA(&pic, (uint8_t*)final_bits, out_w * 4);
-                            WebPAnimEncoderAdd(enc, &pic, timestamp_ms, &config);
+                            WebPAnimEncoderAdd(enc, &pic, ts_ms, &config);
                             WebPPictureFree(&pic);
                         }
                         s_sample->lpVtbl->Release(s_sample);
-                        timestamp_ms += frame_delay;
                         frame_idx++;
 
                         if (frame_idx % 10 == 0 || frame_idx == 1) {
                             char pmsg[128];
                             snprintf(pmsg, sizeof(pmsg), "Encoding video frame %d (@ %d FPS) to Animated WebP...", frame_idx, fps);
-                            int pct = 15 + (frame_idx * 40 / max_frames);
+                            int pct = 15 + (int)(((int64_t)frame_idx * 40LL) / (int64_t)est_total);
                             if (pct > 58) pct = 58;
                             update_save_progress(pmsg, pct);
                         }
@@ -3261,17 +3341,14 @@ static bool export_webp_file(
 
                 update_save_progress("Assembling Animated WebP payload...", 58);
 
-                WebPAnimEncoderAdd(enc, NULL, timestamp_ms, NULL);
+                int end_ts_ms = (int)(((uint64_t)frame_idx * 1000ULL) / (uint64_t)fps);
+                if (end_ts_ms <= 0) end_ts_ms = 1000 / fps;
+                WebPAnimEncoderAdd(enc, NULL, end_ts_ms, NULL);
                 WebPData webp_data;
                 WebPDataInit(&webp_data);
                 bool ok = false;
                 if (WebPAnimEncoderAssemble(enc, &webp_data)) {
-                    FILE *f = fopen(dest_filepath, "wb");
-                    if (f) {
-                        fwrite(webp_data.bytes, 1, webp_data.size, f);
-                        fclose(f);
-                        ok = true;
-                    }
+                    ok = zp_write_file_atomic(dest_filepath, webp_data.bytes, webp_data.size);
                     WebPDataClear(&webp_data);
                 }
                 WebPAnimEncoderDelete(enc);
@@ -3284,15 +3361,143 @@ static bool export_webp_file(
     }
 #endif
 
-    /* 2. If animated WebP: decode all frames and re-encode */
+    /* 2. If animated WebP: stream-decode frames and re-encode */
     if (img->is_animated && (img->media_type == MEDIA_TYPE_ANIMATED_WEBP || img->webp_ctx != NULL || (!img->frames && img->frame_count > 1))) {
-        const uint8_t *file_data = NULL;
-        size_t file_size = 0;
-        bool must_free_file_data = false;
-
         if (img->webp_ctx && dest_filepath && img->filepath[0] != '\0' && zupather_paths_equal(img->filepath, dest_filepath)) {
             image_hibernate_webp((CanvasImage *)img, false);
         }
+
+        /* 2a. Fast streaming RIFF ANMF path (zero full-file RAM buffer) */
+        if (img->filepath[0] != '\0') {
+            FILE *sf = zp_webp_open_ro(img->filepath);
+            if (sf) {
+                fseek(sf, 0, SEEK_END);
+                long sfsz = ftell(sf);
+                fseek(sf, 0, SEEK_SET);
+                int cw = 0, ch = 0, has_alpha = 0, all_standalone = 0;
+                uint32_t u_frames = 0, max_chunk_len = 0;
+                ZpWebpFrameEntry *entries = NULL;
+                if (sfsz > 12 &&
+                    zp_scan_riff_index(sf, sfsz, &cw, &ch, &u_frames, &has_alpha, &all_standalone, &entries, &max_chunk_len) &&
+                    u_frames > 1 && entries != NULL && cw > 0 && ch > 0) {
+                    WebPPlaybackCtx sctx;
+                    memset(&sctx, 0, sizeof(sctx));
+                    sctx.fp = sf;
+                    sctx.entries = entries;
+                    sctx.frame_count = u_frames;
+                    sctx.max_chunk_len = max_chunk_len;
+                    sctx.canvas_w = cw;
+                    sctx.canvas_h = ch;
+                    sctx.has_alpha = has_alpha;
+                    sctx.all_standalone = all_standalone;
+                    sctx.direct_back = 0;
+                    sctx.chunk_buf = (uint8_t *)malloc(32u + (size_t)max_chunk_len);
+                    uint32_t *work_canvas = (uint32_t *)malloc((size_t)cw * (size_t)ch * 4u);
+
+                    if (sctx.chunk_buf && work_canvas) {
+                        WebPAnimEncoderOptions enc_options;
+                        WebPAnimEncoderOptionsInit(&enc_options);
+                        WebPAnimEncoder *enc = WebPAnimEncoderNew(out_w, out_h, &enc_options);
+                        if (enc) {
+                            WebPConfig config;
+                            WebPConfigInit(&config);
+                            config.lossless = 0;
+                            config.quality = 90.0f;
+                            config.method = 2;
+
+                            int place_x = 0, place_y = 0, place_w = out_w, place_h = out_h;
+                            if (resize) {
+                                get_canvas_image_dest_rect(out_w, out_h, cw, ch, g_canvas_fit_mode, g_canvas_alignment, &place_x, &place_y, &place_w, &place_h);
+                            }
+
+                            uint8_t *scaled_bits = NULL;
+                            if (place_w != cw || place_h != ch) {
+                                scaled_bits = (uint8_t*)malloc(((size_t)place_w * (size_t)place_h * 4u) + 64u);
+                                if (scaled_bits) memset(scaled_bits + ((size_t)place_w * (size_t)place_h * 4u), 0, 64u);
+                            }
+                            uint8_t *canvas_bits = (place_w != out_w || place_h != out_h || place_x != 0 || place_y != 0)
+                                                 ? (uint8_t*)malloc(((size_t)out_w * (size_t)out_h * 4u) + 64u) : NULL;
+                            if (canvas_bits) memset(canvas_bits + ((size_t)out_w * (size_t)out_h * 4u), 0, 64u);
+
+                            uint32_t limit_f = (max_frames_limit > 0 && (uint32_t)max_frames_limit < u_frames) ? (uint32_t)max_frames_limit : u_frames;
+                            int cur_ts_ms = 0;
+                            uint32_t encoded_cnt = 0;
+
+                            for (uint32_t fi = 0; fi < limit_f; ++fi) {
+                                if (!zp_webp_decode_frame_onto_canvas(&sctx, work_canvas, fi, true)) break;
+
+                                const uint8_t *out_pixels = (const uint8_t *)work_canvas;
+                                if ((place_w != cw || place_h != ch) && scaled_bits) {
+                                    scale_bgra_software_bilinear((const uint8_t *)work_canvas, cw, ch, scaled_bits, place_w, place_h);
+                                    out_pixels = scaled_bits;
+                                }
+                                if (canvas_bits) {
+                                    memset(canvas_bits, 0, (size_t)out_w * (size_t)out_h * 4u);
+                                    blit_bgra_to_canvas(out_pixels, place_w, place_h, canvas_bits, out_w, out_h, place_x, place_y);
+                                    out_pixels = canvas_bits;
+                                }
+
+                                WebPPicture pic;
+                                WebPPictureInit(&pic);
+                                pic.use_argb = 1;
+                                pic.width = out_w;
+                                pic.height = out_h;
+                                WebPPictureImportBGRA(&pic, (uint8_t*)out_pixels, out_w * 4);
+                                WebPAnimEncoderAdd(enc, &pic, cur_ts_ms, &config);
+                                WebPPictureFree(&pic);
+
+                                cur_ts_ms += (entries[fi].dur_ms > 0) ? (int)entries[fi].dur_ms : 33;
+                                encoded_cnt++;
+
+                                if (encoded_cnt % 10 == 0 || encoded_cnt == 1) {
+                                    char pmsg[128];
+                                    snprintf(pmsg, sizeof(pmsg), "Encoding WebP animation frame %u / %u (@ %dx%d)...", encoded_cnt, limit_f, out_w, out_h);
+                                    int pct = 15 + (int)(((uint64_t)encoded_cnt * 43ULL) / (limit_f > 0 ? limit_f : 1u));
+                                    if (pct > 58) pct = 58;
+                                    update_save_progress(pmsg, pct);
+                                }
+                            }
+
+                            /* Free decode & stream buffers BEFORE assembling output payload (maximizes 32-bit RAM headroom) */
+                            if (scaled_bits) free(scaled_bits);
+                            if (canvas_bits) free(canvas_bits);
+                            fclose(sf); sf = NULL; sctx.fp = NULL;
+                            if (sctx.scratch_tile) { free(sctx.scratch_tile); sctx.scratch_tile = NULL; }
+                            free(sctx.chunk_buf); sctx.chunk_buf = NULL;
+                            free(work_canvas); work_canvas = NULL;
+                            free(entries); entries = NULL;
+
+                            update_save_progress("Assembling Animated WebP payload...", 58);
+
+                            bool ok = false;
+                            if (encoded_cnt > 0) {
+                                WebPAnimEncoderAdd(enc, NULL, cur_ts_ms, NULL);
+                                WebPData webp_out;
+                                WebPDataInit(&webp_out);
+                                if (WebPAnimEncoderAssemble(enc, &webp_out)) {
+                                    ok = zp_write_file_atomic(dest_filepath, webp_out.bytes, webp_out.size);
+                                    WebPDataClear(&webp_out);
+                                }
+                            }
+                            WebPAnimEncoderDelete(enc);
+                            if (ok) return true;
+                        }
+                    }
+                    if (sctx.scratch_tile) free(sctx.scratch_tile);
+                    if (sctx.chunk_buf) free(sctx.chunk_buf);
+                    if (work_canvas) free(work_canvas);
+                    if (entries) free(entries);
+                } else if (entries) {
+                    free(entries);
+                }
+                if (sf) fclose(sf);
+            }
+        }
+
+        /* 2b. Fallback WebPAnimDecoder path for atypical WebP containers */
+        const uint8_t *file_data = NULL;
+        size_t file_size = 0;
+        bool must_free_file_data = false;
 
         if (img->filepath[0] != '\0') {
             FILE *f = fopen(img->filepath, "rb");
@@ -3336,15 +3541,15 @@ static bool export_webp_file(
                         WebPConfigInit(&config);
                         config.lossless = 0;
                         config.quality = 90.0f;
-                        config.method = 2; /* Fast high-quality multi-threaded encoding */
+                        config.method = 2;
 
                         int place_x = 0, place_y = 0, place_w = out_w, place_h = out_h;
                         if (resize) {
-                            get_canvas_image_dest_rect(out_w, out_h, img->width, img->height, g_canvas_fit_mode, g_canvas_alignment, &place_x, &place_y, &place_w, &place_h);
+                            get_canvas_image_dest_rect(out_w, out_h, (int)info.canvas_width, (int)info.canvas_height, g_canvas_fit_mode, g_canvas_alignment, &place_x, &place_y, &place_w, &place_h);
                         }
 
                         uint8_t *scaled_bits = NULL;
-                        if (place_w != img->width || place_h != img->height) {
+                        if (place_w != (int)info.canvas_width || place_h != (int)info.canvas_height) {
                             scaled_bits = (uint8_t*)malloc(((size_t)place_w * place_h * 4) + 64);
                             if (scaled_bits) memset(scaled_bits + ((size_t)place_w * place_h * 4), 0, 64);
                         }
@@ -3360,9 +3565,9 @@ static bool export_webp_file(
                             if (!WebPAnimDecoderGetNext(dec, &frame_buf, &timestamp_ms)) break;
 
                             const uint8_t *out_pixels = frame_buf;
-                            if (place_w != img->width || place_h != img->height) {
+                            if (place_w != (int)info.canvas_width || place_h != (int)info.canvas_height) {
                                 if (scaled_bits) {
-                                    scale_bgra_software_bilinear(frame_buf, img->width, img->height, scaled_bits, place_w, place_h);
+                                    scale_bgra_software_bilinear(frame_buf, (int)info.canvas_width, (int)info.canvas_height, scaled_bits, place_w, place_h);
                                     out_pixels = scaled_bits;
                                 }
                             }
@@ -3394,6 +3599,11 @@ static bool export_webp_file(
                             }
                         }
 
+                        if (scaled_bits) free(scaled_bits);
+                        if (canvas_bits) free(canvas_bits);
+                        WebPAnimDecoderDelete(dec); dec = NULL;
+                        if (must_free_file_data) { free((void*)file_data); file_data = NULL; must_free_file_data = false; }
+
                         update_save_progress("Assembling Animated WebP payload...", 58);
 
                         WebPAnimEncoderAdd(enc, NULL, prev_timestamp_ms, NULL);
@@ -3401,24 +3611,15 @@ static bool export_webp_file(
                         WebPDataInit(&webp_out);
                         bool ok = false;
                         if (WebPAnimEncoderAssemble(enc, &webp_out)) {
-                            FILE *fo = fopen(dest_filepath, "wb");
-                            if (fo) {
-                                fwrite(webp_out.bytes, 1, webp_out.size, fo);
-                                fclose(fo);
-                                ok = true;
-                            }
+                            ok = zp_write_file_atomic(dest_filepath, webp_out.bytes, webp_out.size);
                             WebPDataClear(&webp_out);
                         }
 
-                        if (scaled_bits) free(scaled_bits);
-                        if (canvas_bits) free(canvas_bits);
                         WebPAnimEncoderDelete(enc);
-                        WebPAnimDecoderDelete(dec);
-                        if (must_free_file_data) free((void*)file_data);
                         if (ok) return true;
                     }
                 }
-                WebPAnimDecoderDelete(dec);
+                if (dec) WebPAnimDecoderDelete(dec);
             }
             if (must_free_file_data) free((void*)file_data);
         }
@@ -3513,12 +3714,7 @@ static bool export_webp_file(
         WebPDataInit(&webp_data);
         bool ok = false;
         if (WebPAnimEncoderAssemble(enc, &webp_data)) {
-            FILE *f = fopen(dest_filepath, "wb");
-            if (f) {
-                fwrite(webp_data.bytes, 1, webp_data.size, f);
-                fclose(f);
-                ok = true;
-            }
+            ok = zp_write_file_atomic(dest_filepath, webp_data.bytes, webp_data.size);
             WebPDataClear(&webp_data);
         }
         WebPAnimEncoderDelete(enc);
@@ -3569,12 +3765,7 @@ static bool export_webp_file(
     size_t out_size = WebPEncodeLosslessBGRA(final_bits, out_w, out_h, out_w * 4, &output);
     bool ok = false;
     if (out_size > 0 && output) {
-        FILE *f = fopen(dest_filepath, "wb");
-        if (f) {
-            fwrite(output, 1, out_size, f);
-            fclose(f);
-            ok = true;
-        }
+        ok = zp_write_file_atomic(dest_filepath, output, out_size);
         WebPFree(output);
     }
     free(scaled_bits);
@@ -3819,24 +4010,32 @@ bool image_export_to_file_ex(
 ) {
     if (!img || !dest_filepath || dest_filepath[0] == '\0') return false;
 
-    /* 1. Fast direct copy if keeping original format and not resizing, dimensions unchanged, and not video */
-    bool is_dim_changed = (img->orig_width > 0 && (img->width != img->orig_width || img->height != img->orig_height));
-    if (format == IMG_EXPORT_KEEP_ORIGINAL && !resize && !is_dim_changed && !img->is_video) {
-        if (img->filepath[0] != '\0' && GetFileAttributesA(img->filepath) != INVALID_FILE_ATTRIBUTES) {
-            if (zupather_paths_equal(img->filepath, dest_filepath)) {
-                return true;
-            }
-            if (CopyFileA(img->filepath, dest_filepath, FALSE)) {
-                return true;
-            }
-        }
-    }
-
-    /* 2. Determine target extension */
+    /* 1. Determine target extension early */
     char ext[16] = {0};
     image_get_extension(dest_filepath, ext, sizeof(ext));
 
-    /* 3. Handle WebP Export */
+    bool is_dim_changed = (img->orig_width > 0 && (img->width != img->orig_width || img->height != img->orig_height));
+    bool same_target_dims = (!resize || (target_w == img->width && target_h == img->height));
+
+    /* Skip redundant re-encode only when saving unchanged asset back onto its own existing path */
+    if (format == IMG_EXPORT_KEEP_ORIGINAL && !is_dim_changed && same_target_dims && !img->is_video) {
+        if (img->filepath[0] != '\0' && zupather_paths_equal(img->filepath, dest_filepath) &&
+            GetFileAttributesA(dest_filepath) != INVALID_FILE_ATTRIBUTES) {
+            return true;
+        }
+    }
+
+#if !defined(_WIN32) || defined(__APPLE__)
+    /* On Linux/macOS where WIC GIF encoder is unavailable, preserve multi-frame animated GIFs by copying */
+    if (_stricmp(ext, "gif") == 0 && img->is_animated && img->frame_count > 1 && !resize && !is_dim_changed) {
+        if (img->filepath[0] != '\0' && GetFileAttributesA(img->filepath) != INVALID_FILE_ATTRIBUTES) {
+            if (zupather_paths_equal(img->filepath, dest_filepath)) return true;
+            if (CopyFileA(img->filepath, dest_filepath, FALSE)) return true;
+        }
+    }
+#endif
+
+    /* 2. Handle WebP Export */
     if (format == IMG_EXPORT_WEBP || _stricmp(ext, "webp") == 0) {
         return export_webp_file(img, dest_filepath, resize, target_w, target_h, max_frames);
     }

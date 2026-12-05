@@ -304,9 +304,17 @@ jobs:
           sha256sum "ZuPather-${{ github.ref_name }}-windows.zip" "ZuPather-${{ github.ref_name }}-linux.tar.gz" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
+      - name: Extract Canonical Release Title & Notes
+        id: meta
+        run: |
+          RELEASE_TITLE="$(python3 scripts/extract_release_meta.py "${{ github.ref_name }}" --title-out dist/RELEASE_TITLE.txt --body-out dist/RELEASE_NOTES.md)"
+          echo "release_title=${RELEASE_TITLE}" >> "$GITHUB_OUTPUT"
+
       - name: Upload Assets to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ steps.meta.outputs.release_title }}
+          body_path: dist/RELEASE_NOTES.md
           files: |
             dist/ZuPather-*-windows.zip
             dist/ZuPather-*-linux.tar.gz

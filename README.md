@@ -1,6 +1,6 @@
-# ZuPather (v0.6.0.1)
+# ZuPather (v0.6.1)
 
-> **Version:** 0.6.0.1 (Cross-Platform Windows & Linux Native Release — Win32 GDI & Linux GTK3/Cairo AppImage; *macOS deprecated starting v0.6*)  
+> **Version:** 0.6.1 (Cross-Platform Windows & Linux Native Release — Win32 GDI & Linux GTK3/Cairo AppImage; *macOS deprecated starting v0.6*)  
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 & *ZuCompleluxe* Multi-Curve Framework  
 > **Project Scope:** High-Precision Vector Path Editor, Asset Composer & Direct-to-Engine Exporter  
 > **Core Language:** Pure C (C11 / Win32 GDI & Linux GTK3/Cairo)  
@@ -36,7 +36,7 @@ In the *Zuma Deluxe* engine, rolling balls must traverse paths at a strictly uni
 ### 3. Non-Destructive Canvas Project Model (`.zupath`) & Live Layer Compositing
 - **Lossless Project State**: Working designs are stored as structured JSON projects (`.zupath`), preserving original Bézier control anchors, tangent handles, Frog shooter anchors, Treasure Point coin waypoints, Cutout overlays, Sprites, and background Alpha masks, including non-destructive **Replace Image...** artwork swapping on existing overlays.
 - **Multi-Curve Layout Support**: Native multi-track level definitions supporting from 1 path up to 10 independent concurrent active curves per level (`curve` through `curve10`), designed specifically to interface with the *ZuCompleluxe* extended engine.
-- **Interactive View Toggles, Rolling Balls & Colorblind Symbols (`v0.7.3+`)**: Dedicated top **Views** sections across all `[F2]` HUD panels toggle **Rolling Balls (`Ctrl+L`)**, **Colorblind Mode (`v0.7.3+`)**, **Animate WebP & Spritesheet**, individual element/overlay layers, and numbered `when="..."` variants (`Alt+1..9` / `Alt+0` majority-anchored toggle), with strict click/selection locking for hidden layers.
+- **Interactive View Toggles, Rolling Balls & Colorblind Symbols (`v0.7.3+`)**: Dedicated top **Views** sections across all `[F2]` HUD panels toggle **Rolling Balls (`Ctrl+L`)**, **3D Rolling Balls (`Ctrl+Shift+D`)**, **Colorblind Mode (`v0.7.3+`)**, **Animate WebP & Spritesheet**, individual element/overlay layers, and numbered `when="..."` variants (`Alt+1..9` / `Alt+0` majority-anchored toggle), with strict click/selection locking for hidden layers.
 
 ### 4. Live 33 Affinity Blend Modes Engine
 - Direct mathematical and visual parity with **Affinity** and *ZuCompleluxe v0.6+*: Normal, Darken, Multiply, Color Burn, Linear Burn, Darker Color, Lighten, Screen, Color Dodge, Add, Lighter Color, Overlay, Soft Light, Hard Light, Vivid Light, Linear Light, Pin Light, Hard Mix, Difference, Exclusion, Subtract, Divide, Hue, Saturation, Color, Luminosity, Average, Negation, Reflect, Glow, Contrast Negate, and Erase.
@@ -118,7 +118,7 @@ Offset       Type       Field        Description
 | **Portal Teleportation** | Unsupported (Falls back to max speed) | Unsupported (Falls back to max speed) | **Full Native Instant Portal Teleportation** (`+1.00`; introduced in v0.6.2 `zumateleport.dll`) |
 | **Depth Priority Layers** | Tiers `0 .. 4` only (Heap overflow on `>= 5`) | Tiers `0 .. 4` only (v0.6: `0..20` for Sprites/Cutouts) | **Extended Tiers `0 .. 20`** (Balls, Shadows, Holes, Sparkles, Sprites & Cutouts) |
 | **Overlay Blend Modes** | 0 (Normal only) | Basic D3D7 Add/Multiply | **All 33 Affinity Blend Modes** (Zero-halo lock blending; introduced in v0.6) |
-| **Animated Backgrounds** | Static images only (`.jpg` / `.png`) | Static images only | **Multi-Frame Animated WebP** (`zumawebpbg.dll`) |
+| **Animated Backgrounds** | Static images only (`.jpg` / `.png`) | Static images only | **Multi-Frame Animated WebP** (`zumawebploader.dll` & `zumawebpplayer.dll`) |
 
 ## Repository Structure
 
@@ -242,7 +242,7 @@ Run in Terminal:
 ```bash
 bash compat/linux/build_linux.sh
 ```
-Builds and signs **`compat/linux/build/ZuPather.AppImage`** plus **`compat/linux/build/ZuPather-v0.6.0.1-linux.tar.gz`** (and mirrors a ready-to-launch copy to `~/ZuPather-Linux/ZuPather.AppImage`). On non-exec/NTFS mounts, compilation automatically stages in `/tmp/zupather_linux_build` before publishing into `compat/linux/build/`.
+Builds and signs **`compat/linux/build/ZuPather.AppImage`** plus **`compat/linux/build/ZuPather-v0.6.1-linux.tar.gz`** (and mirrors a ready-to-launch copy to `~/ZuPather-Linux/ZuPather.AppImage`). On non-exec/NTFS mounts, compilation automatically stages in `/tmp/zupather_linux_build` before publishing into `compat/linux/build/`.
 
 ### 4. macOS Legacy Build (`compat/macos/build_macos.command`) *(Deprecated v0.6+)*
 Run in Terminal from repository root:
@@ -297,6 +297,8 @@ ZuPather links and utilizes the following verified open-source libraries and typ
 - **[Atkinson Hyperlegible](https://fonts.google.com/specimen/Atkinson+Hyperlegible)**: Copyright (c) 2020-2021, Braille Institute of America, Inc. Licensed under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). Engineered to provide maximum character distinction for UI labels, menus, and viewport controls.
 - **[JetBrains Mono](https://www.jetbrains.com/lp/mono/)**: Copyright (c) 2020 JetBrains s.r.o. Licensed under the [SIL Open Font License 1.1](assets/fonts/OFL.txt). Utilized for monospace coordinate readouts, attribute inspector tables, and numerical telemetry.
 - **[stb_image & stb_image_write](https://github.com/nothings/stb)**: Authored by Sean T. Barrett (nothings) and contributors. Released into the Public Domain / MIT Dual License. Provides C99 image raster ingestion.
+- **[BearSSL 0.6](https://www.bearssl.org/)**: Copyright (c) 2016 Thomas Pornin. Licensed under the [MIT License](third_party/bearssl/LICENSE.txt). Embedded TLS 1.2 HTTPS client (`third_party/bearssl/`) for Windows XP SP3 and unpatched Windows 7 updater compatibility.
+- **Colorblind Overlay Symbols (`assets/media/_baSymbol.jpg`) & Extra Sphere Sprites**: Handcrafted by **JCB (Jacob / [JCB Game Studios](https://www.youtube.com/channel/UCBM_XH5JYb8zZi8RMLl6ysg))**, contributed under mutual agreement for free, non-commercial *ZuCompleluxe* and *ZuPather* community distribution and software preservation (see [LICENSE.md](LICENSE.md)).
 
 ---
 
@@ -306,8 +308,8 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
 
 | Platform | Artifact | Signature Authority & Scheme | Fingerprint / Verification Command |
 | :--- | :--- | :--- | :--- |
-| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-v0.6.0.1-windows.zip` (`ZuPather.exe`) | **SignPath Foundation** HSM Authenticode (GitLab CI / GitHub Actions) | `Get-AuthenticodeSignature .\ZuPather.exe` |
-| **Linux** (`x86_64`) | `ZuPather-v0.6.0.1-linux.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **SHA-256**, **GPG2** (`.asc`, [KEYS.asc](KEYS.asc)), keyless **Sigstore `cosign`** (`.sigstore.json`) | `gpg --import KEYS.asc && sha256sum -c SHA256SUMS.txt && gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`<br>`cosign verify-blob --bundle ZuPather-v0.6.0.1-linux.tar.gz.sigstore.json --certificate-oidc-issuer https://gitlab.com --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" ZuPather-v0.6.0.1-linux.tar.gz` |
+| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-v0.6.1-windows.zip` (`ZuPather.exe`) | **SignPath Foundation** HSM Authenticode (GitLab CI / GitHub Actions) | `Get-AuthenticodeSignature .\ZuPather.exe` |
+| **Linux** (`x86_64`) | `ZuPather-v0.6.1-linux.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **SHA-256**, **GPG2** (`.asc`, [KEYS.asc](KEYS.asc)), keyless **Sigstore `cosign`** (`.sigstore.json`) | `gpg --import KEYS.asc && sha256sum -c SHA256SUMS.txt && gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`<br>`cosign verify-blob --bundle ZuPather-v0.6.1-linux.tar.gz.sigstore.json --certificate-oidc-issuer https://gitlab.com --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" ZuPather-v0.6.1-linux.tar.gz` |
 
 **Security & Clean-Room Properties:**
 - **Official AppImage & Auto-Desktop Integration:** `ZuPather.AppImage` automatically registers `~/.local/share/applications/zupather.desktop` and `~/.local/share/icons/hicolor/256x256/apps/zupather.png` on launch, and verifies `ELF64` + `AI\x02` headers before atomic POSIX self-updates.
