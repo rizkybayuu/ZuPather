@@ -9,70 +9,128 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-windows:
-    name: Windows - ${{ matrix.name }}
+  build-windows-msvc:
+    name: Windows - MSVC (x64)
     runs-on: windows-2022
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: "MSVC (x64)"
-            toolchain: "msvc"
-          - name: "MinGW-w64 (x86 WinXP SP3)"
-            toolchain: "mingw"
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup MSYS2 (MinGW)
-        if: matrix.toolchain == 'mingw'
-        uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW32
-          update: false
-          install: >-
-            mingw-w64-i686-gcc
-            mingw-w64-i686-cmake
-            mingw-w64-i686-make
-            mingw-w64-i686-libwebp
-            mingw-w64-i686-zstd
-            mingw-w64-i686-binutils
-            mingw-w64-i686-zlib
-
       - name: Install vcpkg dependencies (MSVC)
-        if: matrix.toolchain == 'msvc'
         run: |
           vcpkg install libwebp:x64-windows zstd:x64-windows zlib:x64-windows
 
       - name: Configure CMake (MSVC)
-        if: matrix.toolchain == 'msvc'
         run: |
           cmake -B build -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
 
       - name: Build (MSVC)
-        if: matrix.toolchain == 'msvc'
         run: |
-          cmake --build build --config Release
-
-      - name: Build (MinGW via MSYS2)
-        if: matrix.toolchain == 'mingw'
-        shell: msys2 {0}
-        run: |
-          cmake -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc"
           cmake --build build --config Release
 
       - name: Upload Binary Artifact (MSVC)
-        if: matrix.toolchain == 'msvc'
         uses: actions/upload-artifact@v4
         with:
           name: ZuPather-MSVC-x64
           path: build/Release/ZuPather.exe
 
-      - name: Verify WinXP SP3 PE & Static System Imports (MinGW)
-        if: matrix.toolchain == 'mingw'
-        shell: python
+  build-windows-mingw:
+    name: Windows - MinGW-w64 (x86 WinXP SP3)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 & Build Tools
         run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            cmake make curl tar gzip python3 \
+            gcc-mingw-w64-i686 g++-mingw-w64-i686
+
+      - name: Cache MinGW32 Static Dependencies
+        uses: actions/cache@v4
+        with:
+          path: .ci_mingw32_deps
+          key: mingw32-static-deps-gh-v1
+
+      - name: Build Static Dependencies (zlib, libwebp, zstd)
+        run: |
+          cat > /tmp/zp_mingw32_tc.cmake <<'EOF'
+          set(CMAKE_SYSTEM_NAME Windows)
+          set(CMAKE_SYSTEM_PROCESSOR i686)
+          set(CMAKE_C_COMPILER i686-w64-mingw32-gcc)
+          set(CMAKE_CXX_COMPILER i686-w64-mingw32-g++)
+          set(CMAKE_RC_COMPILER i686-w64-mingw32-windres)
+          set(CMAKE_FIND_ROOT_PATH /usr/i686-w64-mingw32)
+          set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+          set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+          set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+          EOF
+          DEPS_DIR="$PWD/.ci_mingw32_deps"
+          mkdir -p "$DEPS_DIR/lib" "$DEPS_DIR/include"
+          if [ ! -f "$DEPS_DIR/lib/libz.a" ]; then
+            curl -fsSL https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz -o /tmp/zlib.tar.gz
+            tar -xzf /tmp/zlib.tar.gz -C /tmp
+            make -C /tmp/zlib-1.3.1 -f win32/Makefile.gcc \
+              PREFIX=i686-w64-mingw32- \
+              LOC="-march=i686 -mno-sse -mno-sse2 -D_WIN32_WINNT=0x0501" \
+              libz.a -j"$(nproc)"
+            cp -f /tmp/zlib-1.3.1/libz.a "$DEPS_DIR/lib/libz.a"
+            cp -f /tmp/zlib-1.3.1/zlib.h /tmp/zlib-1.3.1/zconf.h "$DEPS_DIR/include/"
+            rm -rf /tmp/zlib.tar.gz /tmp/zlib-1.3.1
+          fi
+          if [ ! -f "$DEPS_DIR/lib/libwebp.a" ] || [ ! -f "$DEPS_DIR/lib/libwebpmux.a" ] || [ ! -f "$DEPS_DIR/lib/libsharpyuv.a" ]; then
+            curl -fsSL https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.4.0.tar.gz -o /tmp/libwebp.tar.gz
+            tar -xzf /tmp/libwebp.tar.gz -C /tmp
+            cmake -S /tmp/libwebp-1.4.0 -B /tmp/b_webp \
+              -DCMAKE_TOOLCHAIN_FILE=/tmp/zp_mingw32_tc.cmake \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_INSTALL_PREFIX="$DEPS_DIR" \
+              -DCMAKE_INSTALL_LIBDIR=lib \
+              -DCMAKE_C_FLAGS="-march=i686 -mno-sse -mno-sse2 -D_WIN32_WINNT=0x0501" \
+              -DBUILD_SHARED_LIBS=OFF \
+              -DWEBP_ENABLE_SIMD=OFF \
+              -DWEBP_BUILD_ANIM_UTILS=OFF \
+              -DWEBP_BUILD_CWEBP=OFF \
+              -DWEBP_BUILD_DWEBP=OFF \
+              -DWEBP_BUILD_GIF2WEBP=OFF \
+              -DWEBP_BUILD_IMG2WEBP=OFF \
+              -DWEBP_BUILD_VWEBP=OFF \
+              -DWEBP_BUILD_WEBPINFO=OFF \
+              -DWEBP_BUILD_EXTRAS=OFF \
+              -DWEBP_BUILD_LIBWEBPMUX=ON
+            cmake --build /tmp/b_webp --parallel
+            cmake --install /tmp/b_webp
+            rm -rf /tmp/libwebp.tar.gz /tmp/libwebp-1.4.0 /tmp/b_webp
+          fi
+          if [ ! -f "$DEPS_DIR/lib/libzstd.a" ]; then
+            curl -fsSL https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz -o /tmp/zstd.tar.gz
+            tar -xzf /tmp/zstd.tar.gz -C /tmp
+            make -C /tmp/zstd-1.5.6/lib libzstd.a -j"$(nproc)" \
+              CC=i686-w64-mingw32-gcc \
+              AR=i686-w64-mingw32-ar \
+              RANLIB=i686-w64-mingw32-ranlib \
+              MOREFLAGS="-march=i686 -mno-sse -mno-sse2 -D_WIN32_WINNT=0x0501 -DZSTD_MULTITHREAD=0"
+            cp -f /tmp/zstd-1.5.6/lib/libzstd.a "$DEPS_DIR/lib/libzstd.a"
+            cp -f /tmp/zstd-1.5.6/lib/zstd.h /tmp/zstd-1.5.6/lib/zdict.h /tmp/zstd-1.5.6/lib/zstd_errors.h "$DEPS_DIR/include/"
+            rm -rf /tmp/zstd.tar.gz /tmp/zstd-1.5.6
+          fi
+
+      - name: Build (MinGW-w64 x86 WinXP SP3)
+        run: |
+          cmake -S . -B .ci_build_win32 \
+            -DCMAKE_TOOLCHAIN_FILE=/tmp/zp_mingw32_tc.cmake \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$PWD/.ci_mingw32_deps" \
+            -DCMAKE_C_FLAGS="-I$PWD/.ci_mingw32_deps/include" \
+            -DCMAKE_EXE_LINKER_FLAGS="-L$PWD/.ci_mingw32_deps/lib -static -static-libgcc"
+          cmake --build .ci_build_win32 --parallel
+          test -f .ci_build_win32/ZuPather.exe
+
+      - name: Verify WinXP SP3 PE & Static System Imports (MinGW)
+        run: |
+          python3 - .ci_build_win32/ZuPather.exe <<'PYEOF'
           import struct, sys
 
           ALLOWED = {
@@ -97,7 +155,7 @@ jobs:
                   end = len(data)
               return data[off:end].decode("ascii", errors="replace")
 
-          path = "build/ZuPather.exe"
+          path = sys.argv[1]
           with open(path, "rb") as f:
               data = f.read()
           e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
@@ -135,13 +193,13 @@ jobs:
               print(f"FAIL {path}: non-WinXP or non-system DLL imports: {bad} (all={imports})")
               sys.exit(1)
           print(f"PASS {path}: x86 WinXP SP3 (os=5.1 sub=5.1), {len(imports)} Windows system imports ({', '.join(imports)})")
+          PYEOF
 
       - name: Upload Binary Artifact (MinGW)
-        if: matrix.toolchain == 'mingw'
         uses: actions/upload-artifact@v4
         with:
           name: ZuPather-MinGW-x86
-          path: build/ZuPather.exe
+          path: .ci_build_win32/ZuPather.exe
 
   build-linux:
     name: Linux - GTK3/Cairo AppImage (x86_64)
@@ -172,7 +230,7 @@ jobs:
 
   sign-windows-signpath:
     name: Sign Windows Binary (SignPath Foundation)
-    needs: [build-windows]
+    needs: [build-windows-mingw]
     if: startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_ORGANIZATION_ID != ''
     runs-on: ubuntu-latest
     steps:
@@ -195,11 +253,12 @@ jobs:
 
   publish-release:
     name: Publish Release Packages
-    needs: [build-windows, build-linux, sign-windows-signpath]
+    needs: [build-windows-msvc, build-windows-mingw, build-linux, sign-windows-signpath]
     if: >-
       always() &&
       startsWith(github.ref, 'refs/tags/v') &&
-      needs.build-windows.result == 'success' &&
+      needs.build-windows-msvc.result == 'success' &&
+      needs.build-windows-mingw.result == 'success' &&
       needs.build-linux.result == 'success' &&
       (needs.sign-windows-signpath.result == 'success' || needs.sign-windows-signpath.result == 'skipped')
     runs-on: ubuntu-latest

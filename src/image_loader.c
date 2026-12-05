@@ -12,7 +12,7 @@
 #include "compat/common/win32_posix_shim.h"
 #include <pthread.h>
 #endif
-#if defined(__i386__) || defined(__x86_64__)
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(__x86_64__))
 #include <emmintrin.h>
 #endif
 #include <webp/decode.h>
@@ -32,10 +32,10 @@ extern bool zupather_paths_equal(const char *a, const char *b);
 #define STBI_NO_SIMD
 #define STB_IMAGE_STATIC
 #define STB_IMAGE_IMPLEMENTATION
-#include "../wasm/include/stb_image.h"
+#include "../third_party/stb/stb_image.h"
 #define STB_IMAGE_WRITE_STATIC
 #define STB_IMAGE_WRITE_IMPLEMENTATION
-#include "../wasm/include/stb_image_write.h"
+#include "../third_party/stb/stb_image_write.h"
 #endif
 
 extern void log_app_error(const char *category, const char *fmt, ...);
@@ -251,7 +251,7 @@ static inline void zp_blend_over_pixel_scalar(uint32_t *dst_px, uint32_t sp) {
     }
 }
 
-#if defined(__i386__) || defined(__x86_64__)
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(__x86_64__))
 #if defined(__GNUC__) && defined(__i386__)
 #define ZP_WP_ALIGN_STACK __attribute__((force_align_arg_pointer))
 #else
@@ -367,7 +367,7 @@ static __attribute__((target("sse2"))) ZP_WP_ALIGN_STACK void zp_copy_bgra_to_pb
 #endif
 
 static void zp_blend_over_rect(uint32_t *canvas, int cw, int fx, int fy, int fw, int fh, const uint32_t *src) {
-#if defined(__i386__) || defined(__x86_64__)
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(__x86_64__))
     if (zp_has_sse2_wp()) {
         zp_blend_over_rect_sse2(canvas, cw, fx, fy, fw, fh, src);
         return;
@@ -395,7 +395,7 @@ static void zp_blend_over_rect(uint32_t *canvas, int cw, int fx, int fy, int fw,
 static void zp_copy_bgra_to_pbgra(const uint32_t *src, uint32_t *dst, int w, int h) {
     if (!src || !dst || w <= 0 || h <= 0) return;
     size_t n_px = (size_t)w * (size_t)h;
-#if defined(__i386__) || defined(__x86_64__)
+#if (defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(__x86_64__))
     if (zp_has_sse2_wp()) {
         zp_copy_bgra_to_pbgra_sse2(src, dst, n_px);
         return;

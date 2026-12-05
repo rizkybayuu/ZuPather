@@ -18,18 +18,18 @@
 
 ### 1.1 The Dual-Resolution Coordinate Paradigm
 *Zuma Deluxe* operates across two distinct coordinate environments:
-1. **Vanilla 640x480 Space**: All original PopCap game logic, widget hierarchies, hitboxes, and hardcoded `DrawString` / `DrawImage` calls are structured around a $640 \times 480$ 4:3 canvas.
-2. **ZuCompleluxe 1200x675 Widescreen Space**: The engine expands the viewport to 16:9 widescreen ($1200 \times 675$).
-   - Horizontal stretch factor: $1200 / 640 = 1.875\times$
-   - Vertical stretch factor: $675 / 480 = 1.40625\times$
-   - Uniform scaling factor: $zscale = 1.40625\times$ ($900 / 640$)
-   - Horizontal pillarbox centering offset: $off\_x = (1200 - 900) / 2 = 150\text{ px}$.
+1. **Vanilla 640x480 Space**: All original PopCap game logic, widget hierarchies, hitboxes, and hardcoded `DrawString` / `DrawImage` calls are structured around a `640 * 480` 4:3 canvas.
+2. **ZuCompleluxe 1200x675 Widescreen Space**: The engine expands the viewport to 16:9 widescreen (`1200 * 675`).
+   - Horizontal stretch factor: `1200 / 640 = 1.875*`
+   - Vertical stretch factor: `675 / 480 = 1.40625*`
+   - Uniform scaling factor: `zscale = 1.40625*` (`900 / 640`)
+   - Horizontal pillarbox centering offset: `off_x = (1200 - 900) / 2 = 150 px`.
 
 ### 1.2 The Asset Resolution Law (`imagescustomres/` vs `images/`)
 PopCap's `SexyAppFramework` `Graphics::DrawImage` (`0x0044D470`) and `Graphics::DrawImageCel` (`0x00450840`) **never perform runtime raster stretching**.
-- **Rule 1 (Pre-Scaled Assets)**: If a sprite exists in `imagescustomres/`, it is already pre-scaled on disk to $1.40625\times$ (e.g. `mmscreen.jpg`, `advscreen.jpg`, `DialogBox.gif`, `menubar.gif`).
-- **Rule 2 (1:1 Blitted Assets)**: If a sprite only exists in `images/`, it is blitted at **exact 1:1 pixel dimensions** without scaling (e.g. `smallfrogonpad.gif` $75\times75$, `baBall*.gif` $32\times32$, `hole.gif` $82\times81$, `checkbutton.gif` $50\times46$).
-- **Rule 3 (ZuPather Viewport Law)**: ZuPather must never multiply sprite dimensions by $1.40625\times$. The viewport zoom scale $vscale = \text{window\_width} / 1200.0f$ is the only scaling factor applied when rendering to the editor canvas.
+- **Rule 1 (Pre-Scaled Assets)**: If a sprite exists in `imagescustomres/`, it is already pre-scaled on disk to `1.40625*` (e.g. `mmscreen.jpg`, `advscreen.jpg`, `DialogBox.gif`, `menubar.gif`).
+- **Rule 2 (1:1 Blitted Assets)**: If a sprite only exists in `images/`, it is blitted at **exact 1:1 pixel dimensions** without scaling (e.g. `smallfrogonpad.gif` `75*75`, `baBall*.gif` `32*32`, `hole.gif` `82*81`, `checkbutton.gif` `50*46`).
+- **Rule 3 (ZuPather Viewport Law)**: ZuPather must never multiply sprite dimensions by `1.40625*`. The viewport zoom scale `vscale = window_width / 1200.0f` is the only scaling factor applied when rendering to the editor canvas.
 
 ### 1.3 PopCap `ImageFont` Architecture & Metrics Law
 PopCap games do not use standard Windows TrueType GDI rasterization for in-game text. All fonts are custom `ImageFont` resources loaded via descriptors (`fonts/*.txt`) and alpha-masked sprite sheets (`fonts/*.gif`).
@@ -89,7 +89,7 @@ In `ZuCompleluxe/src/zumareshandler.dll.c` (line 2280):
 void *pWelcomeCenter = FindPattern("80 02 00 00 2B C8 8B C1 99");
 if (pWelcomeCenter) VerifyAndPatchDword(pWelcomeCenter, 640, content_w, "MainMenuWelcomeCenter");
 ```
-The DLL patches `640` (`0x280`) to `1200` (`content_w`). As a result, the engine dynamically centers the text across the full 1200px canvas: $$X = \frac{1200 - \text{StringWidth}}{2}$$
+The DLL patches `640` (`0x280`) to `1200` (`content_w`). As a result, the engine dynamically centers the text across the full 1200px canvas: `X = (1200 - StringWidth) / 2`
 
 ### 2.2 The XML Representation Law
 Because the engine centers the text dynamically, **no `x` coordinate should be defined in `layout.xml`**:
@@ -107,13 +107,15 @@ Because the engine centers the text dynamically, **no `x` coordinate should be d
   ZuPather marks `ATTR_HAS_X` and serializes `<WelcomeText x="600" y="6" />`.
 - **Destructive Consequence**: This destroys dynamic centering in the engine. When player names change from "DEVTESTER" to long names like "CHRISTOPHER", the text is pushed off-center to the right.
 
-### 2.4 The Unscaled Engine Y Law ($Y=6$ vs $Y=8$)
+### 2.4 The Unscaled Engine Y Law (`Y=6` vs `Y=8`)
 - `Zuma.exe` directly executes `push 0x20` (32 decimal) at `0x0043218F`.
 - `zumareshandler.dll` **only patches X**, never touching or scaling Y.
 - Therefore, in widescreen 1200x675, the engine baseline is **unscaled at Y = 32**.
-- With `NativeAlienExtended16` $\text{aYOffset} = 36 - 10 = 26\text{ px}$:
-  $$\text{top} = 32 - 26 = \mathbf{6}$$
-- Previous $Y=8$ hypothesis was an error assuming $32 \times 1.40625 = 45$. Ground truth is $Y=6$.
+- With `NativeAlienExtended16` `aYOffset = 36 - 10 = 26 px`:
+  ```text
+  top = 32 - 26 = 6
+  ```
+- Previous `Y=8` hypothesis was an error assuming `32 * 1.40625 = 45`. Ground truth is `Y=6`.
 
 ### 2.5 `UserSwitchText` Dual-Nature (Widget Container Top 30 vs Visual Center 53)
 - In `Zuma.exe` `FUN_004315B0` (`0x00431E05`), the hyperlink button widget is initialized:
@@ -121,18 +123,18 @@ Because the engine centers the text dynamically, **no `x` coordinate should be d
   0x00431E08: push 0x1E                  ; PUSH Y = 0x1E (30 DECIMAL) !
   0x00431E0B: call dword ptr [eax+0x34]  ; Widget::Resize(x, y=30, w, h=20)
   ```
-- In `layout.xml`, `UserSwitchText y="53"` represents the **visual center** of the text box ($53 - 12 = 41$, baseline $\approx 45..48$).
+- In `layout.xml`, `UserSwitchText y="53"` represents the **visual center** of the text box (`53 - 12 = 41`, baseline `~= 45..48`).
 
 ### 2.6 Main Menu `Hat` (`IMAGE_MM_HAT`) Hidden Bug
 - XML: `<Hat x="414" y="347" />`.
-- Engine Hook: `zumareshandler.dll.c` L2269 patches `0x00432247` with $414, 347$.
+- Engine Hook: `zumareshandler.dll.c` L2269 patches `0x00432247` with `414, 347`.
 - ZuPather Bug: `layout_editor.c` L1277 sets `el->is_conditional = true;`. Line 1861 hides conditional elements unless `[ ] Show Conditional` is checked.
 - Fix: Strip `el->is_conditional = true;` from `Hat`.
 
 ### 2.7 Main Menu `Sun` (`IMAGE_SUNGLOW`) vs `IMAGE_MM_SUN` Engine Parity & Decoupling
 - **Fundamental Separation of Packages**:
-  1. `IMAGE_SUNGLOW` (`_mmsunglow.jpg`): The rotating solar flare rays ($229\times227$ vanilla, $322\times319$ customres). This is the **ONLY** entity bound to the canonical XML element `<Sun x="47" y="-89" />`.
-  2. `IMAGE_MM_SUN` (`mmsun.gif` + `_mmsun.gif`): The Aztec Sun stone face ($87\times92$ vanilla, $122\times129$ customres). This is a **fixed scene companion** hardcoded in `Zuma.exe` at $(0, 2)$ relative to the `MainMenu` widget ($(150, 2)$ on widescreen screen). It is **NEVER** an XML tag in `layout.xml` and is strictly decoupled from the `<Sun>` element.
+  1. `IMAGE_SUNGLOW` (`_mmsunglow.jpg`): The rotating solar flare rays (`229*227` vanilla, `322*319` customres). This is the **ONLY** entity bound to the canonical XML element `<Sun x="47" y="-89" />`.
+  2. `IMAGE_MM_SUN` (`mmsun.gif` + `_mmsun.gif`): The Aztec Sun stone face (`87*92` vanilla, `122*129` customres). This is a **fixed scene companion** hardcoded in `Zuma.exe` at `(0, 2)` relative to the `MainMenu` widget (`(150, 2)` on widescreen screen). It is **NEVER** an XML tag in `layout.xml` and is strictly decoupled from the `<Sun>` element.
 - **Engine Draw Order & Blend Modes (`Zuma.exe` @ `0x00431F9F`–`0x00432067`)**:
   1. `0x00431FA3`: `Graphics::SetAdditiveBlend(true)` + `SetColorizeImages(true)`.
   2. `0x00431FE0`: Modulated with pulsing yellow tint `Color(255, 255, 0, alpha=75..150)`.
@@ -141,8 +143,8 @@ Because the engine centers the text dynamically, **no `x` coordinate should be d
   5. `0x00432067`: `DrawImage(IMAGE_MM_SUN, 0, 2)` rendered **ON TOP** with normal alpha blending.
   Because the stone face is drawn *after* the solar rays and in normal blend mode, it sits completely opaque and crisp on top of the staff, covering the center of the rays while the rays radiate behind it.
 - **ZuPather Editor Architecture**:
-  - `Sun` is an `XM_ABS` element rendered purely as `IMAGE_SUNGLOW` at $(x, y)$ with an orientation crosshair at $(x+114, y+113)$.
-  - `IMAGE_MM_SUN` is rendered independently in the scene elements pass immediately following $Z \le 5$ (matching engine draw order), so moving or selecting `<Sun>` never drags or conflates the Aztec stone face.
+  - `Sun` is an `XM_ABS` element rendered purely as `IMAGE_SUNGLOW` at `(x, y)` with an orientation crosshair at `(x+114, y+113)`.
+  - `IMAGE_MM_SUN` is rendered independently in the scene elements pass immediately following `Z <= 5` (matching engine draw order), so moving or selecting `<Sun>` never drags or conflates the Aztec stone face.
 
 ---
 
@@ -153,26 +155,26 @@ Exhaustive disassembly of `Zuma.exe` PE binary confirms the following layout, fo
 
 #### 1. HighScores Table Screen Coordinates Derivation [STATUS: VERIFIED]
 - **Mathematical Law**: Every widescreen screen coordinate in the HighScores table is rigorously derived from vanilla 640 space via:
-  \[
-  X_{\text{screen}} = 150 + \text{round}(X_{\text{vanilla}} \times 1.40625)
-  \]
-- **Scores Column (Right Edge)**: Vanilla $X=575 \rightarrow 150 + \text{round}(575 \times 1.40625) = 150 + 809 = \mathbf{959\text{ px}}$. Exactly matches `<HighscoreScores x="959" />`.
-- **Adventure Names Column**: Vanilla $X=470 \rightarrow 150 + \text{round}(470 \times 1.40625) = 150 + 661 = \mathbf{811\text{ px}}$. Exactly matches `<HighscoreNames x="811" />`.
-- **Gauntlet Names Column**: Vanilla $X=445 \rightarrow 150 + \text{round}(445 \times 1.40625) = 150 + 626 = \mathbf{776\text{ px}}$. Exactly matches `<HighscoreNames x="776" />`.
-- **Clipping Right Boundary**: Vanilla $W=567 \rightarrow 150 + \text{round}(567 \times 1.40625) = 150 + 797 = \mathbf{947\text{ px}}$. Exactly matches `<HighscoreDate x="947" />` and `<HighscoreClip w="797" />`.
+  ```text
+  X_screen = 150 + round(X_vanilla * 1.40625)
+  ```
+- **Scores Column (Right Edge)**: Vanilla `X=575 -> 150 + round(575 * 1.40625) = 150 + 809 = 959 px`. Exactly matches `<HighscoreScores x="959" />`.
+- **Adventure Names Column**: Vanilla `X=470 -> 150 + round(470 * 1.40625) = 150 + 661 = 811 px`. Exactly matches `<HighscoreNames x="811" />`.
+- **Gauntlet Names Column**: Vanilla `X=445 -> 150 + round(445 * 1.40625) = 150 + 626 = 776 px`. Exactly matches `<HighscoreNames x="776" />`.
+- **Clipping Right Boundary**: Vanilla `W=567 -> 150 + round(567 * 1.40625) = 150 + 797 = 947 px`. Exactly matches `<HighscoreDate x="947" />` and `<HighscoreClip w="797" />`.
 
 #### 2. `HighscoreDate` is NOT a Text Element [STATUS: VERIFIED]
 - In `Zuma.exe` at `0x0043689F` (Adventure) and `0x0043962C` (Gauntlet), the engine calls `Graphics::SetClipRect(0, 0, 567, 480)`.
-- `HighscoreDate` in Adventure is the right-clip boundary anchor ($150 + 797 = 947$), identical in function to `HighscoreClip` ($W=797$) in Gauntlet. It does **not** draw date text. ZuPather suppresses fake text rendering and displays a non-intrusive clipping boundary guide.
+- `HighscoreDate` in Adventure is the right-clip boundary anchor (`150 + 797 = 947`), identical in function to `HighscoreClip` (`W=797`) in Gauntlet. It does **not** draw date text. ZuPather suppresses fake text rendering and displays a non-intrusive clipping boundary guide.
 
 #### 3. HighScores Authentic Typography & Colors [STATUS: VERIFIED]
 - Both `HighscoreNames` and `HighscoreScores` use **`FONT_MAIN8OUTLINE`** (`0x00547F44` = `Cancun8.txt` with `_Cancun8.gif` + `_CancunFAT8.gif`).
 - Baseline offset: `aYOffset = Ascent (14) - AscentPadding (6) = 8 px`.
-- **Adventure Color**: `0x004367AD: push 0x28534c` $\rightarrow$ **`RGB(40, 83, 76)`** for both names and scores.
-- **Gauntlet Color**: `0x00439540: push 0x5b010a` $\rightarrow$ **`RGB(91, 1, 10)`** for both names and scores.
+- **Adventure Color**: `0x004367AD: push 0x28534c` `->` **`RGB(40, 83, 76)`** for both names and scores.
+- **Gauntlet Color**: `0x00439540: push 0x5b010a` `->` **`RGB(91, 1, 10)`** for both names and scores.
 
 #### 4. StageComplete Cutscene Typography [STATUS: VERIFIED]
-- **`StageText`** (`"STAGE %d"`): Uses **`FONT_HUGE`** (`0x0054807C` = `NativeAlien48.txt`, 48 pt). Centered horizontally at `pStageTextCX` (`0x00428FA3`, vanilla 320, widescreen 608). Patches immediate `push 150` at `0x004290D3` (`pStageCharDrawY`) and `0x00429089` (`pStageSparkleY`). In `0x00425B80`, the engine computes `top = y - Font::GetAscent() = 150 - 80 = 70`, confirming $Y=150$ is the baseline. Color is Yellow **`RGB(255, 255, 0)`** (`0x00FFFF00`).
+- **`StageText`** (`"STAGE %d"`): Uses **`FONT_HUGE`** (`0x0054807C` = `NativeAlien48.txt`, 48 pt). Centered horizontally at `pStageTextCX` (`0x00428FA3`, vanilla 320, widescreen 608). Patches immediate `push 150` at `0x004290D3` (`pStageCharDrawY`) and `0x00429089` (`pStageSparkleY`). In `0x00425B80`, the engine computes `top = y - Font::GetAscent() = 150 - 80 = 70`, confirming `Y=150` is the baseline. Color is Yellow **`RGB(255, 255, 0)`** (`0x00FFFF00`).
 - **`CompleteText`** (`"COMPLETE"` at `0x4ff2b4`): Uses **`FONT_HUGE`** (`0x0054807C`). Centered at 320/608 at `0x00429214`, patches immediate `push 250` at `0x00426DBF`, Yellow **`RGB(255, 255, 0)`**.
 
 #### 5. TempleCleared / Congratulations Screen Typography [STATUS: VERIFIED for Title, Dialogue Traced]
@@ -181,7 +183,7 @@ Exhaustive disassembly of `Zuma.exe` PE binary confirms the following layout, fo
   - **Function & Call**: Called at `0x00426EE0`–`0x00426F40` via `Widget::DrawCenteredText` (`0x004775A0`).
   - **Font**: `FONT_HUGE` (`0x0054807C` = `NativeAlien48.txt`, 48 pt).
   - **Color**: PopCap Yellow `RGB(255, 255, 0)` via `0x00426EDC: push 0x00ffff00` before `Graphics::SetColor`.
-  - **Baseline**: $Y=120$ (`0x00426F37: push 0x78`) is the font baseline! Top of bounding box is $Y - \text{Ascent} = 120 - 80 = \mathbf{40\text{ px}}$.
+  - **Baseline**: `Y=120` (`0x00426F37: push 0x78`) is the font baseline! Top of bounding box is `Y - Ascent = 120 - 80 = 40 px`.
   - **DLL Hook**: `zumareshandler.dll` (L2733) patches `congrats_title_y` into immediate `0x78` and centers horizontally via `hk_DrawCongratsTitle`.
 - **`DialogText` & `FrogReply`** [STATUS: TRACED IN EXE]:
   - Cutscene dialog bubbles are added via `0x00428160` (God speech) and `0x00428000` (Frog reply), and drawn by loop `0x00426BC0`.
@@ -189,11 +191,11 @@ Exhaustive disassembly of `Zuma.exe` PE binary confirms the following layout, fo
   - Color is PopCap Yellow `RGB(255, 255, 0)` (`0x00FFFF00` initialized at `0x004280B9`).
 
 #### 6. InGameHUD Typography [StageName: UNVERIFIED, ScoreText: VERIFIED]
-> *Rejection Rationale for StageName*: While `StageName` uses `FONT_DIALOG` (`0x00547EF8`) at `0x0040D090`, vanilla coordinates $X=200$ and $Y=15$ at `0x0040D0C2` do not map directly to $290$ and $8$ via standard 4:3 uniform scaling. Instead, the Menubar in ZuCompleluxe uses a 5-compartment procedural layout bridge in `zumareshandler.dll` (L3270–3350) where `stage_cx` is patched to 290 and `score_rx` to 640. Retained as unverified in editor code until final architectural signoff.
-- **`ScoreText`** [VERIFIED]: Located in `Zuma.exe` at `0x0040D0D8`–`0x0040D11D` (`0x0040D0E1` calls `SetFont` with `FONT_MONODIGIT` `0x00548054` = `cancun13.txt`), right-aligned to `rightX=640` (vanilla 360 at `0x0040D10F`), $Y=17$ (`0x0040D100`), Yellow `RGB(255, 255, 0)`. Baseline is $Y = 17$ (top is $17 - 13 = 4$).
+> *Rejection Rationale for StageName*: While `StageName` uses `FONT_DIALOG` (`0x00547EF8`) at `0x0040D090`, vanilla coordinates `X=200` and `Y=15` at `0x0040D0C2` do not map directly to `290` and `8` via standard 4:3 uniform scaling. Instead, the Menubar in ZuCompleluxe uses a 5-compartment procedural layout bridge in `zumareshandler.dll` (L3270–3350) where `stage_cx` is patched to 290 and `score_rx` to 640. Retained as unverified in editor code until final architectural signoff.
+- **`ScoreText`** [VERIFIED]: Located in `Zuma.exe` at `0x0040D0D8`–`0x0040D11D` (`0x0040D0E1` calls `SetFont` with `FONT_MONODIGIT` `0x00548054` = `cancun13.txt`), right-aligned to `rightX=640` (vanilla 360 at `0x0040D10F`), `Y=17` (`0x0040D100`), Yellow `RGB(255, 255, 0)`. Baseline is `Y = 17` (top is `17 - 13 = 4`).
 
 #### 7. Gauntlet Screen Typography & InfoBox [PracticeText: VERIFIED, InfoBox: UNVERIFIED]
-- **`PracticeText`** [VERIFIED]: Uses **`FONT_MAIN10OUTLINE`** (`0x00547F10`), Yellow **`RGB(255, 234, 1)`**. Formula $150 + 150 \times 1.40625 = 361$ and $260 \times 1.40625 \approx 366$ matches XML `<PracticeText x="361" y="366" />`. Rendered strictly right-aligned against $X$, with $X=361$ serving as the text's right boundary.
+- **`PracticeText`** [VERIFIED]: Uses **`FONT_MAIN10OUTLINE`** (`0x00547F10`), Yellow **`RGB(255, 234, 1)`**. Formula `150 + 150 * 1.40625 = 361` and `260 * 1.40625 ~= 366` matches XML `<PracticeText x="361" y="366" />`. Rendered strictly right-aligned against `X`, with `X=361` serving as the text's right boundary.
 - **`InfoBox`** [STATUS: VERIFIED - Text Word-Wrap Container]:
   - In `Zuma.exe` at `0x00436967` (Adventure) and `0x0043952E` (Gauntlet), `InfoBox` sets up a bounding rect `(20, 60, 150, 100)` and calls `Graphics::DrawStringWordWrap` (`vtable[0x88/4]`).
   - **Font**: `FONT_MAIN8OUTLINE` (`0x00547F44` = `Cancun8` outline).
@@ -510,7 +512,7 @@ Total Elements in Section: 15
 - **Sprite / Asset**: `None` | Dimensions: `60x80` | Cels: `1`
 - **Font Specification**: FONT_MAIN8OUTLINE (Cancun8.txt with _Cancun8.gif & _CancunFAT8.gif, Pt: 8, Baseline Offset: 8, Color RGB(40, 83, 76) via 0x004367AD)
 - **Engine Call (`Zuma.exe`)**: `0x00436836: DrawString(score, rightX - str_w, y=base_y + i*spacing)`
-- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.adv_hs_scores_x, adv_hs_base_y -> Patches 0x0043683a`. Widescreen proof: $150 + \text{round}(575 \times 1.40625) = 959\text{ px}$.
+- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.adv_hs_scores_x, adv_hs_base_y -> Patches 0x0043683a`. Widescreen proof: `150 + round(575 * 1.40625) = 959 px`.
 - **ZuPather Implementation (`layout_editor.c`)**: `layout_editor.c: bound to g_popcap_cancun_outline_8, RGB(40, 83, 76), DT_RIGHT | DT_TOP.`
 - **Authentic Alignment Semantics**: Right-aligned score column (rightX=959, y=98)
 
@@ -520,7 +522,7 @@ Total Elements in Section: 15
 - **Sprite / Asset**: `None` | Dimensions: `97x60` (guide rect) | Cels: `0`
 - **Font Specification**: None (Clipping Rect Parameter)
 - **Engine Call (`Zuma.exe`)**: `0x0043689F: Graphics::SetClipRect(0, 0, 567, 480)`
-- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.adv_hs_date_x -> Patches 0x00436885`. Widescreen proof: right edge $150 + \text{round}(567 \times 1.40625) = 947\text{ px}$.
+- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.adv_hs_date_x -> Patches 0x00436885`. Widescreen proof: right edge `150 + round(567 * 1.40625) = 947 px`.
 - **ZuPather Implementation (`layout_editor.c`)**: Reclassified as Region element; fake date text string completely suppressed; renders subtle clipping guide boundary.
 - **Authentic Alignment Semantics**: Right clip boundary anchor (x=947)
 
@@ -530,7 +532,7 @@ Total Elements in Section: 15
 - **Sprite / Asset**: `None` | Dimensions: `90x80` | Cels: `1`
 - **Font Specification**: FONT_MAIN8OUTLINE (Cancun8.txt with _Cancun8.gif & _CancunFAT8.gif, Pt: 8, Baseline Offset: 8, Color RGB(40, 83, 76) via 0x004367AD)
 - **Engine Call (`Zuma.exe`)**: `0x004368db: DrawString(name, x, y=base_y + i*spacing)`
-- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.adv_hs_names_x, adv_hs_base_y -> Patches 0x004368e0`. Widescreen proof: $150 + \text{round}(470 \times 1.40625) = 811\text{ px}$.
+- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.adv_hs_names_x, adv_hs_base_y -> Patches 0x004368e0`. Widescreen proof: `150 + round(470 * 1.40625) = 811 px`.
 - **ZuPather Implementation (`layout_editor.c`)**: `layout_editor.c: bound to g_popcap_cancun_outline_8, RGB(40, 83, 76), DT_LEFT | DT_TOP.`
 - **Authentic Alignment Semantics**: Left-aligned player names (x=811, y=98)
 
@@ -749,8 +751,8 @@ Total Elements in Section: 12
 - **Sprite / Asset**: `None` | Dimensions: `320x40` | Cels: `1`
 - **Font Specification**: FONT_MAIN10OUTLINE (Cancun10.txt, Pt: 10, Offset: 10, Yellow RGB(255, 234, 1))
 - **Engine Call (`Zuma.exe`)**: `0x0043936C: DrawString("PRACTICE", rightX - str_w, y)`
-- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.gaunt_practice_text_x, gaunt_practice_text_y`. Projections: $150 + 150 \times 1.40625 = 361\text{ px}$, $260 \times 1.40625 \approx 366\text{ px}$.
-- **ZuPather Implementation (`layout_editor.c`)**: Rendered right-aligned against $X$, with $X=361$ as the right edge of text.
+- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.gaunt_practice_text_x, gaunt_practice_text_y`. Projections: `150 + 150 * 1.40625 = 361 px`, `260 * 1.40625 ~= 366 px`.
+- **ZuPather Implementation (`layout_editor.c`)**: Rendered right-aligned against `X`, with `X=361` as the right edge of text.
 - **Authentic Alignment Semantics**: Right-aligned against anchor (rightX=361, y=366)
 
 #### Element 54: `<CustomMapTag>`
@@ -779,7 +781,7 @@ Total Elements in Section: 12
 - **Sprite / Asset**: `None` | Dimensions: `60x80` | Cels: `1`
 - **Font Specification**: FONT_MAIN8OUTLINE (Cancun8.txt with _Cancun8.gif & _CancunFAT8.gif, Pt: 8, Baseline Offset: 8, Color RGB(91, 1, 10) via 0x00439540)
 - **Engine Call (`Zuma.exe`)**: `0x004394e0: DrawString(score, rightX - str_w, y=base_y + i*spacing)`
-- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.gaunt_hs_scores_x, gaunt_hs_base_y`. Widescreen proof: $150 + \text{round}(575 \times 1.40625) = 959\text{ px}$.
+- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.gaunt_hs_scores_x, gaunt_hs_base_y`. Widescreen proof: `150 + round(575 * 1.40625) = 959 px`.
 - **ZuPather Implementation (`layout_editor.c`)**: `layout_editor.c: bound to g_popcap_cancun_outline_8, RGB(91, 1, 10), DT_RIGHT | DT_TOP.`
 - **Authentic Alignment Semantics**: Right-aligned score column (rightX=959, y=98)
 
@@ -789,7 +791,7 @@ Total Elements in Section: 12
 - **Sprite / Asset**: `None` | Dimensions: `90x80` | Cels: `1`
 - **Font Specification**: FONT_MAIN8OUTLINE (Cancun8.txt with _Cancun8.gif & _CancunFAT8.gif, Pt: 8, Baseline Offset: 8, Color RGB(91, 1, 10) via 0x00439540)
 - **Engine Call (`Zuma.exe`)**: `0x00439520: DrawString(name, x, y=base_y + i*spacing)`
-- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.gaunt_hs_names_x, gaunt_hs_base_y`. Widescreen proof: $150 + \text{round}(445 \times 1.40625) = 776\text{ px}$.
+- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.gaunt_hs_names_x, gaunt_hs_base_y`. Widescreen proof: `150 + round(445 * 1.40625) = 776 px`.
 - **ZuPather Implementation (`layout_editor.c`)**: `layout_editor.c: bound to g_popcap_cancun_outline_8, RGB(91, 1, 10), DT_LEFT | DT_TOP.`
 - **Authentic Alignment Semantics**: Left-aligned player names (x=776, y=98)
 
@@ -809,7 +811,7 @@ Total Elements in Section: 12
 - **Sprite / Asset**: `None` | Dimensions: `797x60` | Cels: `0`
 - **Font Specification**: None (Clip Rect)
 - **Engine Call (`Zuma.exe`)**: `0x0043962C: Graphics::SetClipRect(clip_x, clip_y, w=797, h)`
-- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.gaunt_hs_clip_w (w=797)`. Widescreen proof: $567 \times 1.40625 = 797\text{ px}$.
+- **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.gaunt_hs_clip_w (w=797)`. Widescreen proof: `567 * 1.40625 = 797 px`.
 - **ZuPather Implementation (`layout_editor.c`)**: Reclassified as Region element; renders subtle clip boundary guide line/box.
 - **Authentic Alignment Semantics**: Width boundary parameter
 
@@ -885,7 +887,7 @@ Total Elements in Section: 14
 - **Engine Call (`Zuma.exe`)**: `FUN_00431e50 @ 0x0043218F: push 0x20 (Y=32), DrawString(str, x=(1200-w)/2, y=32)`
 - **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll L2280: MainMenuWelcomeCenter patches 640 to 1200. Y is unscaled (push 0x20)!`
 - **ZuPather Implementation (`layout_editor.c`)**: `layout_editor.c L1306, L4732: top = 32 - 26 = 6. <WelcomeText y="6" />. Must NEVER inject x!`
-- **Authentic Alignment Semantics**: Dynamic Center ($X = (1200 - \text{StringWidth})/2$). NO X IN XML!
+- **Authentic Alignment Semantics**: Dynamic Center (`X = (1200 - StringWidth)/2`). NO X IN XML!
 
 #### Element 67: `<UserSwitchText>`
 - **Canonical XML**: `<UserSwitchText y="53" />`
@@ -895,7 +897,7 @@ Total Elements in Section: 14
 - **Engine Call (`Zuma.exe`)**: `FUN_004315b0 @ 0x00431E08: push 0x1E (Y=30 widget top), Widget::Resize(x, y=30, w, h=20)`
 - **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll L2285: MainMenuUserCenter patches 640 to 1200. Dynamic centering.`
 - **ZuPather Implementation (`layout_editor.c`)**: `layout_editor.c L1308: y=53 represents visual center of text box (top=41, glyphs=42..48).`
-- **Authentic Alignment Semantics**: Dynamic Center ($X = (1200 - \text{StringWidth})/2$). NO X IN XML!
+- **Authentic Alignment Semantics**: Dynamic Center (`X = (1200 - StringWidth)/2`). NO X IN XML!
 
 #### Element 68: `<FrogEyes>`
 - **Canonical XML**: `<FrogEyes x="419" y="465" />`
@@ -922,7 +924,7 @@ Total Elements in Section: 14
 - **Classification**: Sprite (Rotating Solar Flare)
 - **Sprite / Asset**: `IMAGE_SUNGLOW (mmsunglow.gif)` | Dimensions: `229x227` | Cels: `1`
 - **Font Specification**: None
-- **Engine Call (`Zuma.exe`)**: `FUN_00431e50 @ 0x0043202f: Graphics::DrawImageRotatedF(sunglow, sun_local_x, sun_local_y, rot)` (rotates around center NULL = $114.5, 113.5$)
+- **Engine Call (`Zuma.exe`)**: `FUN_00431e50 @ 0x0043202f: Graphics::DrawImageRotatedF(sunglow, sun_local_x, sun_local_y, rot)` (rotates around center NULL = `114.5, 113.5`)
 - **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll L2207: pSun3DCave & pSun2DCave replace -69, -63 with sun_local_x, sun_local_y. Specifically, sun_local_x = -97 in widget-local coordinate space (calculated via ProjectLocalX(53, 1200, 675, 1200, 675) relative to the parent widget offset X=150, producing target physical screen coordinate 150 + (-97) = 53 screen space) and sun_local_y = -89.`
 - **ZuPather Implementation (`layout_editor.c`)**: `layout_editor.c L1292: XM_ABS mode, rendered at (x,y) with canvas clipping and center rotation crosshair at (x+114, y+113).`
 - **Authentic Alignment Semantics**: Unrotated top-left screen coordinates (53, -89), rotation center on Aztec staff disk (167.5, 24.5)
@@ -1087,25 +1089,25 @@ Total Elements in Section: 9
 - **Authentic Alignment Semantics**: Left-anchored on menubar
 
 #### Element 86: `<StageName>` [STATUS: VERIFIED - Engine Fixed HUD Y=5, Cancun10 / FONT_DIALOG]
-> *Status Note*: In `Zuma.exe`, `StageName` uses `FONT_DIALOG` (`0x00547EF8`) at baseline $Y=15$. With Cancun10 offset 10 px, the visual glyph top is $15 - 10 = 5$. The raw XML attributes `y="8"` and `font="Cancun12"` remain unchanged for roundtrip fidelity.
+> *Status Note*: In `Zuma.exe`, `StageName` uses `FONT_DIALOG` (`0x00547EF8`) at baseline `Y=15`. With Cancun10 offset 10 px, the visual glyph top is `15 - 10 = 5`. The raw XML attributes `y="8"` and `font="Cancun12"` remain unchanged for roundtrip fidelity.
 - **Canonical XML**: `<StageName centerX="290" y="8" font="Cancun12" color="#FFF000" />`
 - **Classification**: Text (Current Level/Stage Name)
 - **Sprite / Asset**: `None` | Dimensions: `110x28` | Cels: `1`
 - **Font Specification**: FONT_DIALOG (`0x00547EF8` = `Cancun10.txt`, Pt: 10, Offset: 10, Yellow RGB(255, 255, 0))
 - **Engine Call (`Zuma.exe`)**: `0x0040D090 (SetFont), 0x0040D0C2 (centerX=200 vanilla, patched to 290), 0x0040D0B5 (baseline y=15), 0x0040D0D3 (DrawString)`
 - **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.hud_menubar_stage_cx (centerX=290, y=8)`
-- **ZuPather Implementation (`layout_editor.c`)**: Bound to `g_popcap_cancun_10`, centered to `centerX=290`, rendered at visual top $Y=5$, DT_CENTER | DT_TOP. Y editing locked in Inspector (`Fixed (HUD)`), vertical dragging locked, preserving exact raw $y="8"$ on XML roundtrip.
+- **ZuPather Implementation (`layout_editor.c`)**: Bound to `g_popcap_cancun_10`, centered to `centerX=290`, rendered at visual top `Y=5`, DT_CENTER | DT_TOP. Y editing locked in Inspector (`Fixed (HUD)`), vertical dragging locked, preserving exact raw `y="8"` on XML roundtrip.
 - **Authentic Alignment Semantics**: Centered in Stage Slot (centerX=290, Engine Top Y=5)
 
 #### Element 87: `<ScoreText>` [STATUS: VERIFIED - Y/Font in XML Not Used by Engine]
-> *Status Note*: In `Zuma.exe`, `ScoreText` draws strictly with `FONT_MONODIGIT` (`0x00548054`) at baseline $Y=17$. The attributes `y="8"` and `font="Cancun12"` in XML are never used to patch any instruction in `zumareshandler.dll` or `zumatestingkit.dll`.
+> *Status Note*: In `Zuma.exe`, `ScoreText` draws strictly with `FONT_MONODIGIT` (`0x00548054`) at baseline `Y=17`. The attributes `y="8"` and `font="Cancun12"` in XML are never used to patch any instruction in `zumareshandler.dll` or `zumatestingkit.dll`.
 - **Canonical XML**: `<ScoreText rightX="640" y="8" font="Cancun12" color="#FFF000" />`
 - **Classification**: Text (Numeric Score Value)
 - **Sprite / Asset**: `None` | Dimensions: `110x28` | Cels: `1`
 - **Font Specification**: FONT_MONODIGIT (Cancun13.txt, Pt: 13, Offset: 13, Yellow RGB(255, 255, 0) / #FFF000)
 - **Engine Call (`Zuma.exe`)**: `0x0040D0E1 (SetFont FONT_MONODIGIT), 0x0040D10F (rightX=360 vanilla, 640 widescreen), 0x0040D100 (y=17), 0x0040D11D (DrawString)`
 - **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: g_layout.hud_menubar_score_rx (rightX=640, y=8)`
-- **ZuPather Implementation (`layout_editor.c`)**: Bound to `g_popcap_cancun_13`, right-aligned to `rightX=640`, rendered at visual top $Y=4$ ($17 - 13 = 4$), DT_RIGHT | DT_TOP. Y editing locked in Inspector (`Fixed (HUD)`), vertical dragging locked, preserving exact raw $y="8"$ on XML roundtrip.
+- **ZuPather Implementation (`layout_editor.c`)**: Bound to `g_popcap_cancun_13`, right-aligned to `rightX=640`, rendered at visual top `Y=4` (`17 - 13 = 4`), DT_RIGHT | DT_TOP. Y editing locked in Inspector (`Fixed (HUD)`), vertical dragging locked, preserving exact raw `y="8"` on XML roundtrip.
 - **Authentic Alignment Semantics**: Right-Aligned in Menubar Score Slot (rightX=640, y=8)
 
 #### Element 88: `<ProgressBar>`
@@ -1148,7 +1150,7 @@ Total Elements in Section: 5
 - **Font Specification**: FONT_HUGE (NativeAlien48.txt, Pt: 48, Ascent: 80, Pad: 0, Baseline Offset: 80, Yellow RGB(255, 255, 0))
 - **Engine Call (`Zuma.exe`)**: `0x00428FA3 (centerX=320/608), 0x004290D2 (baseline y=150), 0x00425B80 (char animator, computes top = y - 80)`
 - **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: pStageTextCX @ 0x428FA3, pStageCharDrawY @ 0x4290D2, pStageSparkleY @ 0x429088`
-- **ZuPather Implementation (`layout_editor.c`)**: Bound to `g_popcap_native_alien_48`, yellow `RGB(255, 255, 0)`, baseline offset handled via $y - 80$, DT_CENTER.
+- **ZuPather Implementation (`layout_editor.c`)**: Bound to `g_popcap_native_alien_48`, yellow `RGB(255, 255, 0)`, baseline offset handled via `y - 80`, DT_CENTER.
 - **Authentic Alignment Semantics**: Top-Center anchored (centerX=320/608, baseline y=150)
 
 #### Element 92: `<CompleteText>` [STATUS: VERIFIED]
@@ -1158,7 +1160,7 @@ Total Elements in Section: 5
 - **Font Specification**: FONT_HUGE (NativeAlien48.txt, Pt: 48, Ascent: 80, Pad: 0, Baseline Offset: 80, Yellow RGB(255, 255, 0))
 - **Engine Call (`Zuma.exe`)**: `0x00426DBE: patches push 250 (baseline y) and mov edx, 320 (centerX), DrawSparkleText`
 - **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: pCompleteTextCX @ 0x426DBE, patches 250 and 320`
-- **ZuPather Implementation (`layout_editor.c`)**: Bound to `g_popcap_native_alien_48`, yellow `RGB(255, 255, 0)`, baseline offset handled via $y - 80$, DT_CENTER.
+- **ZuPather Implementation (`layout_editor.c`)**: Bound to `g_popcap_native_alien_48`, yellow `RGB(255, 255, 0)`, baseline offset handled via `y - 80`, DT_CENTER.
 - **Authentic Alignment Semantics**: Top-Center anchored (centerX=320/608, baseline y=250)
 
 #### Element 93: `<FrogWriting>`
@@ -1211,7 +1213,7 @@ Total Elements in Section: 6
 - **Font Specification**: FONT_HUGE (NativeAlien48.txt, Pt: 48, Ascent: 80, Pad: 0, Baseline Offset: 80, Yellow RGB(255, 255, 0))
 - **Engine Call (`Zuma.exe`)**: `0x00426F37: push 0x78 (baseline y=120), Widget::DrawCenteredText("CONGRATULATIONS!")`
 - **Widescreen Hook (`zumareshandler.dll`)**: `zumareshandler.dll: L2733 patches congrats_title_y into immediate 0x78; hk_DrawCongratsTitle centers at x=320`
-- **ZuPather Implementation (`layout_editor.c`)**: Bound to `g_popcap_native_alien_48`, yellow `RGB(255, 255, 0)`, placeholder `"CONGRATULATIONS!"`, baseline offset handled via $y - 80$, DT_CENTER.
+- **ZuPather Implementation (`layout_editor.c`)**: Bound to `g_popcap_native_alien_48`, yellow `RGB(255, 255, 0)`, placeholder `"CONGRATULATIONS!"`, baseline offset handled via `y - 80`, DT_CENTER.
 - **Authentic Alignment Semantics**: Horizontally Centered (x=320, baseline y=120, top=40)
 
 #### Element 98: `<TikiHead>`
@@ -1631,8 +1633,8 @@ Elements designated as `XM_AUTO` (`WelcomeText`, `UserSwitchText`, `ClickToPlay`
 ### 4.2 Inspector UI Transformation & Dragging Semantics
 1. **Immutable X-Mode**: Horizontal centering mode is an intrinsic property of the element definition, not a toggleable user option. No checkboxes are added to the UI.
 2. **X Field Lock**: For `XM_AUTO` elements, the Inspector disables Edit Box X (`EnableWindow(st->hwnd_edit_x, FALSE)`) and displays the read-only indicator `"Auto"`. The Y coordinate field remains fully editable.
-3. **Dragging & Nudging Constraint**: All user input pathways (Inspector edit box, mouse canvas drag, keyboard arrow nudges, multi-select translation, undo/redo, paste/duplicate) mutate X strictly through `le_set_x()`. When dragging an `XM_AUTO` element on the canvas, delta X is discarded and only vertical movement ($Delta Y$) is applied.
-4. **Canvas Preview Centering**: In the editor canvas, `XM_AUTO` elements calculate their preview horizontal position dynamically as $X_{\text{preview}} = \frac{1200 - \text{text\_width}}{2}$ using authentic font metrics (or fallback $\frac{1200 - \text{def\_w}}{2}$), rendered at $Y = \text{el}\to y + \text{draw\_dy}$.
+3. **Dragging & Nudging Constraint**: All user input pathways (Inspector edit box, mouse canvas drag, keyboard arrow nudges, multi-select translation, undo/redo, paste/duplicate) mutate X strictly through `le_set_x()`. When dragging an `XM_AUTO` element on the canvas, delta X is discarded and only vertical movement (`Delta Y`) is applied.
+4. **Canvas Preview Centering**: In the editor canvas, `XM_AUTO` elements calculate their preview horizontal position dynamically as `X_preview = (1200 - text_width) / 2` using authentic font metrics (or fallback `(1200 - def_w) / 2`), rendered at `Y = el-> y + draw_dy`.
 5. **Serializer Protection**: Because `le_set_x()` rejects modifications on `XM_AUTO` elements, `ATTR_HAS_X` is never set. The XML serializer roundtrips cleanly without injecting rogue `x` attributes (e.g. `<WelcomeText y="6" />`).
 
 ### 4.3 Safe XML Serialization Guarantee
@@ -1643,7 +1645,7 @@ In `layout_xml_save`:
 
 ### 4.4 Visual Correction for `Hat` and `Sun`
 1. **Hat**: Remove `el->is_conditional = true;` from `<Hat>` (line 1277). Ensure `IMAGE_MM_HAT` is always rendered on the frog head in the Main Menu composite.
-2. **Sun**: Treat `Sun` as standard `XM_ABS` with unrotated top-left coordinates `(53, -89)`. Render with canvas clipping so negative Y is clipped rather than culled, and display a rotation center crosshair at $(x+114, y+113) = (167, 24)$ on the Aztec staff head.
+2. **Sun**: Treat `Sun` as standard `XM_ABS` with unrotated top-left coordinates `(53, -89)`. Render with canvas clipping so negative Y is clipped rather than culled, and display a rotation center crosshair at `(x+114, y+113) = (167, 24)` on the Aztec staff head.
 ---
 
 ## 4. Master Text Element Ground-Truth Matrix
@@ -1652,41 +1654,29 @@ In `layout_xml_save`:
 
 | Element Tag | Layout Section | Engine Font Resource | Font ID / Pointer | Ascent - Padding Offset | DrawString Baseline Y (Vanilla -> Widescreen) | Rendered Visual Top Y | Zuma.exe / DLL Address | Status |
 | :--- | :--- | :--- | :--- | :---: | :---: | :---: | :--- | :--- |
-| **`ScoreText`** | `InGameHUD` | `FONT_MONODIGIT` (`Cancun13.txt`) | `0x00548054` | 13 - 0 = **13 px** | Baseline $Y=17$ | **Top = 4 px** | `0x0040D0E1`, `0x0040D100` | **VERIFIED** (Fixed HUD Y) |
-| **`StageName`** | `InGameHUD` | `FONT_DIALOG` (`Cancun10.txt`) | `0x00547EF8` | 10 - 0 = **10 px** | Baseline $Y=15$ | **Top = 5 px** | `0x0040D090`, `0x0040D0B5` | **VERIFIED** (Fixed HUD Y) |
-| **`StageNum`** | `AdventureLabels` | `FONT_DIALOG` (`Cancun10.txt`) | `0x00547EF8` | 10 - 0 = **10 px** | $396 
-ightarrow \mathbf{557}$ | **Top = 547 px** | `0x00436579`, `0x004365AE` | **VERIFIED** |
-| **`StageText`** | `AdventureLabels` | `FONT_BROWNTITLE` (`NativeAlienExtended16.txt`) | `0x00547F50` | 36 - 10 = **26 px** | $422 
-ightarrow \mathbf{593}$ | **Top = 567 px** | `0x004365BC`, `0x00436677` | **VERIFIED** |
-| **`Subtitle`** | `AdventureLabels` | `FONT_MAIN10OUTLINE2` (`Cancun10.txt` Outline 2) | `0x00547FE0` | 20 - 10 = **10 px** | $456 
-ightarrow \mathbf{641}$ | **Top = 631 px** | `0x004366E9`, `0x00436750` | **VERIFIED** |
-| **`Stage13Num`** | `AdventureLabels` | `FONT_DIALOG` (`Cancun10.txt`) | `0x00547EF8` | 10 - 0 = **10 px** | $396 
-ightarrow \mathbf{557}$ | **Top = 547 px** | `zumatestingkit.dll.c:1310` | **VERIFIED** |
-| **`Stage13Title`** | `AdventureLabels` | `FONT_BROWNTITLE` (`NativeAlienExtended16.txt`) | `0x00547F50` | 36 - 10 = **26 px** | $422 
-ightarrow \mathbf{593}$ | **Top = 567 px** | `zumatestingkit.dll.c:1317` | **VERIFIED** |
-| **`Stage13Subtitle`**| `AdventureLabels` | `FONT_MAIN10OUTLINE2` (`Cancun10.txt` Outline 2) | `0x00547FE0` | 20 - 10 = **10 px** | $456 
-ightarrow \mathbf{641}$ | **Top = 631 px** | `zumatestingkit.dll.c:1322` | **VERIFIED** |
-| **`HighscoreNames`** | `AdventureLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | $70 
-ightarrow \mathbf{98}$ | **Top = 90 px** | `0x004367AD`, `0x0043689F` | **VERIFIED** |
-| **`HighscoreScores`**| `AdventureLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | $70 
-ightarrow \mathbf{98}$ | **Top = 90 px** | `0x004367AD`, `0x0043689F` | **VERIFIED** |
-| **`InfoBox`** | `AdventureLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | WordWrap Box $(178, 84, 150, 141)$ | **Top = 84 px** | `0x00436967` (`0x00501A14`) | **VERIFIED** |
-| **`HighscoreNames`** | `GauntletLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | $70 
-ightarrow \mathbf{98}$ | **Top = 90 px** | `0x00439540`, `0x00439568` | **VERIFIED** |
-| **`HighscoreScores`**| `GauntletLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | $70 
-ightarrow \mathbf{98}$ | **Top = 90 px** | `0x00439540`, `0x004395E2` | **VERIFIED** |
-| **`PracticeText`** | `GauntletLabels` | `FONT_MAIN10OUTLINE` (`Cancun10.txt` Outline) | `0x00547F10` | 20 - 10 = **10 px** | $260 
-ightarrow \mathbf{366}$ | **Top = 356 px** | `0x0043936C`, `0x0043939B` | **VERIFIED** |
-| **`CustomMapTag`** | `GauntletLabels` | `FONT_MAIN10OUTLINE` (`Cancun10.txt` Outline) | `0x00547F10` | 20 - 10 = **10 px** | $260 
-ightarrow \mathbf{366}$ | **Top = 356 px** | `0x0058D0EC`–`0x0058D124` | **VERIFIED** |
-| **`InfoBox`** | `GauntletLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | WordWrap Box $(178, 84, 150, 141)$ | **Top = 84 px** | `0x0043952E` (`0x00502268`) | **VERIFIED** |
-| **`DoorName`** | `GauntletDoors` / `Adv` | `FONT_MAIN10OUTLINE` (`Cancun10.txt` Outline) | `0x00547F10` | 20 - 10 = **10 px** | Centered $X=170, Y=427$ | **Top = 417 px** | `0x004392C9`, `0x0043933E` | **VERIFIED** |
-| **`StageText`** | `StageComplete` | `FONT_HUGE` (`NativeAlien48.txt`) | `0x0054807C` | 80 - 0 = **80 px** | Baseline $Y=150$ | **Top = 70 px** | `0x00428FA3`, `0x004290D2` | **VERIFIED** |
-| **`CompleteText`** | `StageComplete` | `FONT_HUGE` (`NativeAlien48.txt`) | `0x0054807C` | 80 - 0 = **80 px** | Baseline $Y=250$ | **Top = 170 px** | `0x00429214`, `0x00426DBE` | **VERIFIED** |
-| **`Title`** | `TempleCleared` | `FONT_HUGE` (`NativeAlien48.txt`) | `0x0054807C` | 80 - 0 = **80 px** | Baseline $Y=120$ | **Top = 40 px** | `0x00426EE0`, `0x004FF2C4` | **VERIFIED** |
+| **`ScoreText`** | `InGameHUD` | `FONT_MONODIGIT` (`Cancun13.txt`) | `0x00548054` | 13 - 0 = **13 px** | Baseline `Y=17` | **Top = 4 px** | `0x0040D0E1`, `0x0040D100` | **VERIFIED** (Fixed HUD Y) |
+| **`StageName`** | `InGameHUD` | `FONT_DIALOG` (`Cancun10.txt`) | `0x00547EF8` | 10 - 0 = **10 px** | Baseline `Y=15` | **Top = 5 px** | `0x0040D090`, `0x0040D0B5` | **VERIFIED** (Fixed HUD Y) |
+| **`StageNum`** | `AdventureLabels` | `FONT_DIALOG` (`Cancun10.txt`) | `0x00547EF8` | 10 - 0 = **10 px** | `396 -> 557` | **Top = 547 px** | `0x00436579`, `0x004365AE` | **VERIFIED** |
+| **`StageText`** | `AdventureLabels` | `FONT_BROWNTITLE` (`NativeAlienExtended16.txt`) | `0x00547F50` | 36 - 10 = **26 px** | `422 -> 593` | **Top = 567 px** | `0x004365BC`, `0x00436677` | **VERIFIED** |
+| **`Subtitle`** | `AdventureLabels` | `FONT_MAIN10OUTLINE2` (`Cancun10.txt` Outline 2) | `0x00547FE0` | 20 - 10 = **10 px** | `456 -> 641` | **Top = 631 px** | `0x004366E9`, `0x00436750` | **VERIFIED** |
+| **`Stage13Num`** | `AdventureLabels` | `FONT_DIALOG` (`Cancun10.txt`) | `0x00547EF8` | 10 - 0 = **10 px** | `396 -> 557` | **Top = 547 px** | `zumatestingkit.dll.c:1310` | **VERIFIED** |
+| **`Stage13Title`** | `AdventureLabels` | `FONT_BROWNTITLE` (`NativeAlienExtended16.txt`) | `0x00547F50` | 36 - 10 = **26 px** | `422 -> 593` | **Top = 567 px** | `zumatestingkit.dll.c:1317` | **VERIFIED** |
+| **`Stage13Subtitle`**| `AdventureLabels` | `FONT_MAIN10OUTLINE2` (`Cancun10.txt` Outline 2) | `0x00547FE0` | 20 - 10 = **10 px** | `456 -> 641` | **Top = 631 px** | `zumatestingkit.dll.c:1322` | **VERIFIED** |
+| **`HighscoreNames`** | `AdventureLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | `70 -> 98` | **Top = 90 px** | `0x004367AD`, `0x0043689F` | **VERIFIED** |
+| **`HighscoreScores`**| `AdventureLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | `70 -> 98` | **Top = 90 px** | `0x004367AD`, `0x0043689F` | **VERIFIED** |
+| **`InfoBox`** | `AdventureLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | WordWrap Box `(178, 84, 150, 141)` | **Top = 84 px** | `0x00436967` (`0x00501A14`) | **VERIFIED** |
+| **`HighscoreNames`** | `GauntletLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | `70 -> 98` | **Top = 90 px** | `0x00439540`, `0x00439568` | **VERIFIED** |
+| **`HighscoreScores`**| `GauntletLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | `70 -> 98` | **Top = 90 px** | `0x00439540`, `0x004395E2` | **VERIFIED** |
+| **`PracticeText`** | `GauntletLabels` | `FONT_MAIN10OUTLINE` (`Cancun10.txt` Outline) | `0x00547F10` | 20 - 10 = **10 px** | `260 -> 366` | **Top = 356 px** | `0x0043936C`, `0x0043939B` | **VERIFIED** |
+| **`CustomMapTag`** | `GauntletLabels` | `FONT_MAIN10OUTLINE` (`Cancun10.txt` Outline) | `0x00547F10` | 20 - 10 = **10 px** | `260 -> 366` | **Top = 356 px** | `0x0058D0EC`–`0x0058D124` | **VERIFIED** |
+| **`InfoBox`** | `GauntletLabels` | `FONT_MAIN8OUTLINE` (`Cancun8.txt` Outline) | `0x00547F44` | 14 - 6 = **8 px** | WordWrap Box `(178, 84, 150, 141)` | **Top = 84 px** | `0x0043952E` (`0x00502268`) | **VERIFIED** |
+| **`DoorName`** | `GauntletDoors` / `Adv` | `FONT_MAIN10OUTLINE` (`Cancun10.txt` Outline) | `0x00547F10` | 20 - 10 = **10 px** | Centered `X=170, Y=427` | **Top = 417 px** | `0x004392C9`, `0x0043933E` | **VERIFIED** |
+| **`StageText`** | `StageComplete` | `FONT_HUGE` (`NativeAlien48.txt`) | `0x0054807C` | 80 - 0 = **80 px** | Baseline `Y=150` | **Top = 70 px** | `0x00428FA3`, `0x004290D2` | **VERIFIED** |
+| **`CompleteText`** | `StageComplete` | `FONT_HUGE` (`NativeAlien48.txt`) | `0x0054807C` | 80 - 0 = **80 px** | Baseline `Y=250` | **Top = 170 px** | `0x00429214`, `0x00426DBE` | **VERIFIED** |
+| **`Title`** | `TempleCleared` | `FONT_HUGE` (`NativeAlien48.txt`) | `0x0054807C` | 80 - 0 = **80 px** | Baseline `Y=120` | **Top = 40 px** | `0x00426EE0`, `0x004FF2C4` | **VERIFIED** |
 | **`DialogText`** | `TempleCleared` | `FONT_DIALOG` (`Cancun10.txt`) | `0x00547EF8` | 10 - 0 = **10 px** | Dialogue Bubble Loop | Rect-Bounded | `0x00428160`, `0x00426BC0` | **VERIFIED** |
 | **`FrogReply`** | `TempleCleared` | `FONT_DIALOG` (`Cancun10.txt`) | `0x00547EF8` | 10 - 0 = **10 px** | Dialogue Bubble Loop | Rect-Bounded | `0x00428000`, `0x00426BC0` | **VERIFIED** |
-| **`WelcomeText`** | `MainMenu` | `FONT_BROWNTITLE` (`NativeAlienExtended16.txt`) | `0x00547F50` | 36 - 10 = **26 px** | Dynamic Center (`XM_AUTO`) | $Y=215$ (top=189) | `0x0042BB70` | **VERIFIED** |
-| **`UserSwitchText`** | `MainMenu` | `FONT_DIALOG` (`Cancun10.txt`) | `0x00547EF8` | 10 - 0 = **10 px** | Dynamic Center (`XM_AUTO`) | $Y=238$ (top=228) | `0x0042BB90` | **VERIFIED** |
-| **`ClickToPlay`** | `MainMenu` | `FONT_FLOAT` (`CancunFloat14.txt`) | `0x005480D4` | 18 - 3 = **15 px** | Dynamic Center (`XM_AUTO`) | $Y=406$ (top=391) | `0x0042BC20` | **VERIFIED** |
-| **`CreditsText`** | `CreditsScreen` | `FONT_TITLE` / `FONT_BROWNTITLE` | `0x0054807C` / `7F50` | 30 px / 26 px | Scroll Baseline ($Y=480$) | Scrolling Lines | `0x00430AC1`, `0x00549488` | **VERIFIED** |
+| **`WelcomeText`** | `MainMenu` | `FONT_BROWNTITLE` (`NativeAlienExtended16.txt`) | `0x00547F50` | 36 - 10 = **26 px** | Dynamic Center (`XM_AUTO`) | `Y=215` (top=189) | `0x0042BB70` | **VERIFIED** |
+| **`UserSwitchText`** | `MainMenu` | `FONT_DIALOG` (`Cancun10.txt`) | `0x00547EF8` | 10 - 0 = **10 px** | Dynamic Center (`XM_AUTO`) | `Y=238` (top=228) | `0x0042BB90` | **VERIFIED** |
+| **`ClickToPlay`** | `MainMenu` | `FONT_FLOAT` (`CancunFloat14.txt`) | `0x005480D4` | 18 - 3 = **15 px** | Dynamic Center (`XM_AUTO`) | `Y=406` (top=391) | `0x0042BC20` | **VERIFIED** |
+| **`CreditsText`** | `CreditsScreen` | `FONT_TITLE` / `FONT_BROWNTITLE` | `0x0054807C` / `7F50` | 30 px / 26 px | Scroll Baseline (`Y=480`) | Scrolling Lines | `0x00430AC1`, `0x00549488` | **VERIFIED** |

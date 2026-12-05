@@ -21,11 +21,17 @@ All coordinates declared in `properties/layout.xml` are authored strictly in Pop
 ### 2.1 Dynamic Transformation Pipeline
 At runtime, `zumareshandler.dll` parses `properties/layout.xml` and transforms virtual coordinates into target display coordinates using high-precision sub-pixel scaling:
 
-$$\text{scale} = \min\left(\frac{W_{\text{target}}}{640}, \frac{H_{\text{target}}}{480}\right)$$
+```text
+scale = min(W_target / 640, H_target / 480)
+```
 
-$$X_{\text{screen}} = \lfloor x_{\text{virtual}} \times \text{scale} + 0.5 \rfloor$$
+```text
+X_screen = floor(x_virtual * scale + 0.5)
+```
 
-$$Y_{\text{screen}} = \lfloor y_{\text{virtual}} \times \text{scale} + 0.5 \rfloor$$
+```text
+Y_screen = floor(y_virtual * scale + 0.5)
+```
 
 ### 2.2 Adaptive Resolution & Aspect-Ratio Math
 ZuCompleluxe adapts dynamically to any display format:
@@ -36,17 +42,21 @@ ZuCompleluxe adapts dynamically to any display format:
 * **21:9 Ultrawide**: 2560x1080, 3440x1440, 5120x2160
 
 #### Centering and Pillarbox Offsets:
-$$cw = \lfloor 640 \times \text{scale} + 0.5 \rfloor, \quad ch = \lfloor 480 \times \text{scale} + 0.5 \rfloor$$
+```text
+cw = floor(640 * scale + 0.5), ch = floor(480 * scale + 0.5)
+```
 
-$$xo = \frac{W_{\text{target}} - cw}{2}, \quad yo = \frac{H_{\text{target}} - ch}{2}$$
+```text
+xo = (W_target - cw) / 2, yo = (H_target - ch) / 2
+```
 
 1. **Map Screens & Main Menus**:
-   * Screens are centered on the display with offset $(xo, yo)$.
+   * Screens are centered on the display with offset `(xo, yo)`.
    * Interactive buttons, doorways, and labels use local parent offsets `PARENT_LOCAL_X(x) = x * scale` and `PARENT_LOCAL_Y(y) = y * scale`.
    * This guarantees that menus and buttons never warp, distort, or drift out of position on widescreen or ultrawide monitors.
 2. **Universal Dialog Modals (Continue, Options, User Selection)**:
-   * When on menus (`board == NULL`), dialogs center within the 4:3 canvas via $x = (cw - w) / 2$ and $y = (ch - h) / 2$.
-   * When in-game (`board != NULL`), dialogs center across the full display $(W_{\text{target}} - w) / 2$ and $(H_{\text{target}} - h) / 2$.
+   * When on menus (`board == NULL`), dialogs center within the 4:3 canvas via `x = (cw - w) / 2` and `y = (ch - h) / 2`.
+   * When in-game (`board != NULL`), dialogs center across the full display `(W_target - w) / 2` and `(H_target - h) / 2`.
    * Clamped by `minTop` from `layout.xml` to prevent collision with top headers.
 
 ---

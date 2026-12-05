@@ -23,7 +23,7 @@ Configure the following secrets/variables in **GitLab** (`Settings -> CI/CD -> V
 
 ## 2. Windows Trust (`SignPath Foundation` + Microsoft WDSI)
 
-### Step A — Apply to SignPath Foundation (\$0 Official Authenticode)
+### Step A — Apply to SignPath Foundation (Free Official Authenticode)
 1. Apply at **SignPath Foundation**: <https://signpath.org/> (link your **GitHub** / **GitLab** account).
 2. Submit **`https://github.com/rizkybayuu/ZuPather`** and/or **`https://gitlab.com/rizkybayuu/ZuPather`** (`project_slug: zupather`, `signing_policy_slug: release-signing`).
 3. Verify prerequisites already present in this repository:
@@ -36,7 +36,7 @@ Configure the following secrets/variables in **GitLab** (`Settings -> CI/CD -> V
    Get-AuthenticodeSignature .\ZuPather.exe
    ```
 
-### Step B — Clear Microsoft Defender Heuristics (\$0 WDSI)
+### Step B — Clear Microsoft Defender Heuristics (Free WDSI)
 Submit every signed release `.exe` at **Microsoft Security Intelligence**: <https://www.microsoft.com/en-us/wdsi/filesubmission>
 - Select **Software Developer** -> **Incorrectly detected as malware/PUA**.
 - Suggested description:
@@ -62,7 +62,7 @@ Submit every signed release `.exe` at **Microsoft Security Intelligence**: <http
      --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" \
      ZuPather-v0.6-linux.tar.gz
    ```
-3. Optional **\$0 Official Linux Store**: submit a **Flatpak** manifest referencing the public source repository to **Flathub** (<https://flathub.org/>) so desktop software centers (GNOME Software / KDE Discover) install verified signed builds automatically.
+3. Optional **Free Official Linux Store**: submit a **Flatpak** manifest referencing the public source repository to **Flathub** (<https://flathub.org/>) so desktop software centers (GNOME Software / KDE Discover) install verified signed builds automatically.
 
 ---
 

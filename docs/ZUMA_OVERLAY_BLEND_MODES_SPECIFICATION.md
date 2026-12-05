@@ -77,77 +77,77 @@ The 33 blend modes are sequentially numbered from `0` to `32`, strictly aligned 
 ```
 
 ### Mathematical Conventions
-* **$D$ (Destination / Backdrop)**: Underlying pixel channel value in $[0, 255]$ (or normalized $[0.0, 1.0]$).
-* **$S$ (Source / Active Sprite)**: Upper sprite pixel channel value in $[0, 255]$ (or normalized $[0.0, 1.0]$).
-* **$R$ (Result)**: Blended channel value prior to alpha compositing.
-* **$\text{clamp255}(v)$**: Bounds $v$ strictly within $[0, 255]$: $\max(0, \min(255, v))$.
+* **`D` (Destination / Backdrop)**: Underlying pixel channel value in `[0, 255]` (or normalized `[0.0, 1.0]`).
+* **`S` (Source / Active Sprite)**: Upper sprite pixel channel value in `[0, 255]` (or normalized `[0.0, 1.0]`).
+* **`R` (Result)**: Blended channel value prior to alpha compositing.
+* **`clamp255(v)`**: Bounds `v` strictly within `[0, 255]`: `max(0, min(255, v))`.
 
 ---
 
 ### Category 1: Normal Modes (IDs 0–1)
 
-| ID | Blend Mode | Normalized Formula $[0.0, 1.0]$ | 8-Bit Integer Formula $[0, 255]$ | Visual Characteristics |
+| ID | Blend Mode | Normalized Formula `[0.0, 1.0]` | 8-Bit Integer Formula `[0, 255]` | Visual Characteristics |
 |:--:|:-----------|:--------------------------------|:---------------------------------|:-----------------------|
-| **0** | **Normal** | $R = S$ | $R = S$ | Standard sprite overlay modulated by alpha. Default engine mode. |
-| **1** | **Pigment** | $R = 1 - \sqrt{\frac{(1-D)^2 + (1-S)^2}{2}}$ | $mix = \sqrt{\frac{(255-D)^2 + (255-S)^2}{2}}$<br>$R = 255 - \text{clamp255}(mix)$ | Subtractive pigment model (Kubelka-Munk approximation). Blends colors like real oil or acrylic paint, preventing muddy desaturated grays when mixing complementary colors. |
+| **0** | **Normal** | `R = S` | `R = S` | Standard sprite overlay modulated by alpha. Default engine mode. |
+| **1** | **Pigment** | `R = 1 - sqrt(((1-D)^2 + (1-S)^2) / 2)` | `mix = sqrt(((255-D)^2 + (255-S)^2) / 2)`<br>`R = 255 - clamp255(mix)` | Subtractive pigment model (Kubelka-Munk approximation). Blends colors like real oil or acrylic paint, preventing muddy desaturated grays when mixing complementary colors. |
 
 ---
 
 ### Category 2: Darken Modes (IDs 2–6)
-Modes in this group always yield a color that is equal to or darker than the backdrop ($R \le D$). Pure white ($255$) is the neutral identity element.
+Modes in this group always yield a color that is equal to or darker than the backdrop (`R <= D`). Pure white (`255`) is the neutral identity element.
 
-| ID | Blend Mode | Normalized Formula $[0.0, 1.0]$ | 8-Bit Integer Formula $[0, 255]$ | Visual Characteristics |
+| ID | Blend Mode | Normalized Formula `[0.0, 1.0]` | 8-Bit Integer Formula `[0, 255]` | Visual Characteristics |
 |:--:|:-----------|:--------------------------------|:---------------------------------|:-----------------------|
-| **2** | **Darken** | $R = \min(D, S)$ | $R = (D < S) \ ? \ D : S$ | Retains the lowest value on each color channel independently. |
-| **3** | **Multiply** | $R = D \times S$ | $R = \lfloor \frac{D \times S}{255} \rfloor$ | Classical multiplicative darkening. Emulates transparency gels. Guaranteed never to brighten any channel. |
-| **4** | **Color Burn** | $R = \begin{cases} 0 & S = 0 \\ 1 - \min(1, \frac{1 - D}{S}) & S > 0 \end{cases}$ | $R = \begin{cases} 0 & S \le 0 \\ 255 - \min(255, \lfloor \frac{(255 - D) \times 255}{S} \rfloor) & S > 0 \end{cases}$ | Darkens the backdrop and significantly boosts shadow saturation based on source intensity. |
-| **5** | **Linear Burn** | $R = \max(0, D + S - 1)$ | $R = \text{clamp255}(D + S - 255)$ | Decreases brightness linearly. More aggressive in midtones than Multiply. |
-| **6** | **Darker Color** | $R = \begin{cases} S & Lum(S) < Lum(D) \\ D & \text{otherwise} \end{cases}$ | $Lum = 77R + 150G + 29B$<br>$R = (Lum_S < Lum_D) \ ? \ S : D$ | Composite mode. Compares total composite luminance and selects the darker entire pixel without color channel separation. |
+| **2** | **Darken** | `R = min(D, S)` | `R = (D < S) ? D : S` | Retains the lowest value on each color channel independently. |
+| **3** | **Multiply** | `R = D * S` | `R = floor((D * S) / 255)` | Classical multiplicative darkening. Emulates transparency gels. Guaranteed never to brighten any channel. |
+| **4** | **Color Burn** | `R = 0 (if S = 0); 1 - min(1, (1 - D) / S) (if S > 0)` | `R = 0 (if S <= 0); 255 - min(255, floor(((255 - D) * 255) / S)) (if S > 0)` | Darkens the backdrop and significantly boosts shadow saturation based on source intensity. |
+| **5** | **Linear Burn** | `R = max(0, D + S - 1)` | `R = clamp255(D + S - 255)` | Decreases brightness linearly. More aggressive in midtones than Multiply. |
+| **6** | **Darker Color** | `R = S (if Lum(S) < Lum(D)); D (if otherwise)` | `Lum = 77R + 150G + 29B`<br>`R = (Lum_S < Lum_D) ? S : D` | Composite mode. Compares total composite luminance and selects the darker entire pixel without color channel separation. |
 
 ---
 
 ### Category 3: Lighten Modes (IDs 7–11)
-Modes in this group always yield a color that is equal to or lighter than the backdrop ($R \ge D$). Pure black ($0$) is the neutral identity element.
+Modes in this group always yield a color that is equal to or lighter than the backdrop (`R >= D`). Pure black (`0`) is the neutral identity element.
 
-| ID | Blend Mode | Normalized Formula $[0.0, 1.0]$ | 8-Bit Integer Formula $[0, 255]$ | Visual Characteristics |
+| ID | Blend Mode | Normalized Formula `[0.0, 1.0]` | 8-Bit Integer Formula `[0, 255]` | Visual Characteristics |
 |:--:|:-----------|:--------------------------------|:---------------------------------|:-----------------------|
-| **7** | **Lighten** | $R = \max(D, S)$ | $R = (D > S) \ ? \ D : S$ | Retains the highest value on each color channel independently. |
-| **8** | **Screen** | $R = D + S - D \cdot S$ | $R = \text{clamp255}(D + S - \lfloor \frac{D \times S}{255} \rfloor)$ | Mathematical inverse of Multiply. Simulates projecting multiple slide transparencies onto a screen. |
-| **9** | **Color Dodge** | $R = \begin{cases} 1 & S = 1 \\ \min(1, \frac{D}{1 - S}) & S < 1 \end{cases}$ | $R = \begin{cases} 255 & S \ge 255 \\ \min(255, \lfloor \frac{D \times 255}{255 - S} \rfloor) & S < 255 \end{cases}$ | Brightens the backdrop by decreasing contrast between base and source channels. |
-| **10**| **Add (Linear Dodge)** | $R = \min(1, D + S)$ | $R = \min(255, D + S)$ | Direct linear channel addition. Produces high-intensity additive glows and lighting flares. |
-| **11**| **Lighter Color** | $R = \begin{cases} S & Lum(S) > Lum(D) \\ D & \text{otherwise} \end{cases}$ | $Lum = 77R + 150G + 29B$<br>$R = (Lum_S > Lum_D) \ ? \ S : D$ | Composite mode. Compares total composite luminance and selects the lighter entire pixel without channel separation. |
+| **7** | **Lighten** | `R = max(D, S)` | `R = (D > S) ? D : S` | Retains the highest value on each color channel independently. |
+| **8** | **Screen** | `R = D + S - D * S` | `R = clamp255(D + S - floor((D * S) / 255))` | Mathematical inverse of Multiply. Simulates projecting multiple slide transparencies onto a screen. |
+| **9** | **Color Dodge** | `R = 1 (if S = 1); min(1, D / (1 - S)) (if S < 1)` | `R = 255 (if S >= 255); min(255, floor((D * 255) / (255 - S))) (if S < 255)` | Brightens the backdrop by decreasing contrast between base and source channels. |
+| **10**| **Add (Linear Dodge)** | `R = min(1, D + S)` | `R = min(255, D + S)` | Direct linear channel addition. Produces high-intensity additive glows and lighting flares. |
+| **11**| **Lighter Color** | `R = S (if Lum(S) > Lum(D)); D (if otherwise)` | `Lum = 77R + 150G + 29B`<br>`R = (Lum_S > Lum_D) ? S : D` | Composite mode. Compares total composite luminance and selects the lighter entire pixel without channel separation. |
 
 ---
 
 ### Category 4: Contrast Modes (IDs 12–18)
-Modes in this group combine darkening and lightening behaviors centered around 50% neutral gray ($128$).
+Modes in this group combine darkening and lightening behaviors centered around 50% neutral gray (`128`).
 
-| ID | Blend Mode | Normalized Formula $[0.0, 1.0]$ | 8-Bit Integer Formula $[0, 255]$ | Visual Characteristics |
+| ID | Blend Mode | Normalized Formula `[0.0, 1.0]` | 8-Bit Integer Formula `[0, 255]` | Visual Characteristics |
 |:--:|:-----------|:--------------------------------|:---------------------------------|:-----------------------|
-| **12**| **Overlay** | $\begin{cases} 2DS & D < 0.5 \\ 1 - 2(1-D)(1-S) & D \ge 0.5 \end{cases}$ | $\begin{cases} \text{clamp255}(\lfloor \frac{2DS}{255} \rfloor) & D < 128 \\ \text{clamp255}(255 - \lfloor \frac{2(255-D)(255-S)}{255} \rfloor) & D \ge 128 \end{cases}$ | Multiplies or screens based on the **backdrop $D$ brightness**. Preserves shadows and highlights of the base layer. |
-| **13**| **Soft Light** | Pegtop: $(1 - 2S)D^2 + 2SD$ | $num = (255 - 2S)D^2 + 510SD + 32512$<br>$R = \text{clamp255}(\lfloor \frac{num}{65025} \rfloor)$ | Diffuse spotlight effect without harsh contrast thresholds. Continuous across the entire color domain. |
-| **14**| **Hard Light** | $\begin{cases} 2DS & S < 0.5 \\ 1 - 2(1-D)(1-S) & S \ge 0.5 \end{cases}$ | $\begin{cases} \text{clamp255}(\lfloor \frac{2DS}{255} \rfloor) & S < 128 \\ \text{clamp255}(255 - \lfloor \frac{2(255-D)(255-S)}{255} \rfloor) & S \ge 128 \end{cases}$ | Multiplies or screens based on the **source $S$ brightness**. Behaves like a harsh directional spotlight. |
-| **15**| **Vivid Light** | $\begin{cases} \text{ColorBurn}(D, 2S) & S \le 0.5 \\ \text{ColorDodge}(D, 2(S-0.5)) & S > 0.5 \end{cases}$ | $\begin{cases} 255 - \min(255, \lfloor \frac{(255-D) \times 255}{2S} \rfloor) & S \le 128 \\ \min(255, \lfloor \frac{D \times 255}{2(255-S)} \rfloor) & S > 128 \end{cases}$ | Burns or dodges colors by increasing or decreasing contrast depending on the source. |
-| **16**| **Linear Light** | $\min(1, \max(0, D + 2S - 1))$ | $R = \text{clamp255}(D + 2S - 255)$ | Combines Linear Burn and Linear Dodge. Linearly shifts brightness up or down. |
-| **17**| **Pin Light** | $\begin{cases} \min(D, 2S) & S \le 0.5 \\ \max(D, 2(S-0.5)) & S > 0.5 \end{cases}$ | $\begin{cases} \min(D, 2S) & S \le 128 \\ \max(D, 2(S - 128)) & S > 128 \end{cases}$ | Replaces colors based on double-threshold comparison. Useful for stencils and chromatic posterization. |
-| **18**| **Hard Mix** | $\begin{cases} 0 & D + S < 1 \\ 1 & D + S \ge 1 \end{cases}$ | $R = (D + S \ge 255) \ ? \ 255 : 0$ | Extreme thresholding. Forces all RGB channels to binary extremes ($0$ or $255$), producing 8 pure primary/secondary tones. |
+| **12**| **Overlay** | `2DS (if D < 0.5); 1 - 2(1-D)(1-S) (if D >= 0.5)` | `clamp255(floor(2DS / 255)) (if D < 128); clamp255(255 - floor((2(255-D)(255-S)) / 255)) (if D >= 128)` | Multiplies or screens based on the **backdrop `D` brightness**. Preserves shadows and highlights of the base layer. |
+| **13**| **Soft Light** | Pegtop: `(1 - 2S)D^2 + 2SD` | `num = (255 - 2S)D^2 + 510SD + 32512`<br>`R = clamp255(floor(num / 65025))` | Diffuse spotlight effect without harsh contrast thresholds. Continuous across the entire color domain. |
+| **14**| **Hard Light** | `2DS (if S < 0.5); 1 - 2(1-D)(1-S) (if S >= 0.5)` | `clamp255(floor(2DS / 255)) (if S < 128); clamp255(255 - floor((2(255-D)(255-S)) / 255)) (if S >= 128)` | Multiplies or screens based on the **source `S` brightness**. Behaves like a harsh directional spotlight. |
+| **15**| **Vivid Light** | `ColorBurn(D, 2S) (if S <= 0.5); ColorDodge(D, 2(S-0.5)) (if S > 0.5)` | `255 - min(255, floor(((255-D) * 255) / 2S)) (if S <= 128); min(255, floor((D * 255) / (2(255-S)))) (if S > 128)` | Burns or dodges colors by increasing or decreasing contrast depending on the source. |
+| **16**| **Linear Light** | `min(1, max(0, D + 2S - 1))` | `R = clamp255(D + 2S - 255)` | Combines Linear Burn and Linear Dodge. Linearly shifts brightness up or down. |
+| **17**| **Pin Light** | `min(D, 2S) (if S <= 0.5); max(D, 2(S-0.5)) (if S > 0.5)` | `min(D, 2S) (if S <= 128); max(D, 2(S - 128)) (if S > 128)` | Replaces colors based on double-threshold comparison. Useful for stencils and chromatic posterization. |
+| **18**| **Hard Mix** | `0 (if D + S < 1); 1 (if D + S >= 1)` | `R = (D + S >= 255) ? 255 : 0` | Extreme thresholding. Forces all RGB channels to binary extremes (`0` or `255`), producing 8 pure primary/secondary tones. |
 
 ---
 
 ### Category 5: Comparative Modes (IDs 19–22)
 
-| ID | Blend Mode | Normalized Formula $[0.0, 1.0]$ | 8-Bit Integer Formula $[0, 255]$ | Visual Characteristics |
+| ID | Blend Mode | Normalized Formula `[0.0, 1.0]` | 8-Bit Integer Formula `[0, 255]` | Visual Characteristics |
 |:--:|:-----------|:--------------------------------|:---------------------------------|:-----------------------|
-| **19**| **Difference** | $R = \|D - S\|$ | $R = (D > S) \ ? \ (D - S) : (S - D)$ | Absolute subtraction. Blending with white inverts backdrop completely; blending with black produces zero change. |
-| **20**| **Exclusion** | $R = D + S - 2DS$ | $R = \text{clamp255}(D + S - \lfloor \frac{2DS}{255} \rfloor)$ | Softer variation of Difference. Midtones blend toward 50% neutral gray rather than harsh black. |
-| **21**| **Subtract** | $R = \max(0, D - S)$ | $R = (D > S) \ ? \ (D - S) : 0$ | Direct mathematical subtraction of blend colors from the backdrop. |
-| **22**| **Divide** | $R = \begin{cases} 1 & S = 0 \\ \min(1, \frac{D}{S}) & S > 0 \end{cases}$ | $R = (S \le 0) \ ? \ 255 : \min(255, \lfloor \frac{D \times 255}{S} \rfloor)$ | Arithmetic division. Brightens dark tones and flips shadow contrast. |
+| **19**| **Difference** | `R = norm(D - S)` | `R = (D > S) ? (D - S) : (S - D)` | Absolute subtraction. Blending with white inverts backdrop completely; blending with black produces zero change. |
+| **20**| **Exclusion** | `R = D + S - 2DS` | `R = clamp255(D + S - floor(2DS / 255))` | Softer variation of Difference. Midtones blend toward 50% neutral gray rather than harsh black. |
+| **21**| **Subtract** | `R = max(0, D - S)` | `R = (D > S) ? (D - S) : 0` | Direct mathematical subtraction of blend colors from the backdrop. |
+| **22**| **Divide** | `R = 1 (if S = 0); min(1, D / S) (if S > 0)` | `R = (S <= 0) ? 255 : min(255, floor((D * 255) / S))` | Arithmetic division. Brightens dark tones and flips shadow contrast. |
 
 ---
 
 ### Category 6: Component (HSL) Modes (IDs 23–26)
 
-| ID | Blend Mode | Source Component ($S$) | Backdrop Component ($D$) | Visual Effect |
+| ID | Blend Mode | Source Component (`S`) | Backdrop Component (`D`) | Visual Effect |
 |:--:|:-----------|:----------------------|:-------------------------|:--------------|
 | **23**| **Hue** | Hue | Saturation, Luminosity | Replaces the backdrop's hue while preserving its original saturation and luminosity. |
 | **24**| **Saturation** | Saturation | Hue, Luminosity | Modulates the backdrop's color intensity without altering its perceived hue or brightness. |
@@ -158,34 +158,36 @@ Modes in this group combine darkening and lightening behaviors centered around 5
 
 ### Category 7: Affinity Specialized Modes (IDs 27–31)
 
-| ID | Blend Mode | Normalized Formula $[0.0, 1.0]$ | 8-Bit Integer Formula $[0, 255]$ | Visual Characteristics |
+| ID | Blend Mode | Normalized Formula `[0.0, 1.0]` | 8-Bit Integer Formula `[0, 255]` | Visual Characteristics |
 |:--:|:-----------|:--------------------------------|:---------------------------------|:-----------------------|
-| **27**| **Average** | $R = \frac{D + S}{2}$ | $R = \lfloor \frac{D + S}{2} \rfloor$ | Pure mathematical mean average of both layers. Equivalent to a 50% opacity blend without transparency overhead. |
-| **28**| **Negation** | $R = 1 - \|1 - D - S\|$ | $R = 255 - \|255 - D - S\|$ | Complementary inversion. Generates high-contrast surreal inversions with vivid highlight retention. |
-| **29**| **Reflect** | $R = \begin{cases} 1 & S \ge 1 \\ \min(1, \frac{D^2}{1 - S}) & S < 1 \end{cases}$ | $R = (S \ge 255) \ ? \ 255 : \min(255, \lfloor \frac{D^2}{255 - S} \rfloor)$ | Quadratic dodge. Retains shadows while exponentially boosting specular highlights (ideal for water reflections). |
-| **30**| **Glow** | $R = \begin{cases} 1 & D \ge 1 \\ \min(1, \frac{S^2}{1 - D}) & D < 1 \end{cases}$ | $R = (D \ge 255) \ ? \ 255 : \min(255, \lfloor \frac{S^2}{255 - D} \rfloor)$ | Reciprocal of Reflect. Projects source highlights onto the backdrop to produce a self-illuminating neon halo. |
-| **31**| **Contrast Negate** | $\begin{cases} 1 - D & (S > 0.5 \land D < 0.5) \lor (S \le 0.5 \land D \ge 0.5) \\ D & \text{otherwise} \end{cases}$ | $\begin{cases} 255 - D & (S > 128 \land D < 128) \lor (S \le 128 \land D \ge 128) \\ D & \text{otherwise} \end{cases}$ | Dynamic polarity inversion around 50% luminance. Creates a stylized dual-tone posterization effect. |
+| **27**| **Average** | `R = (D + S) / 2` | `R = floor((D + S) / 2)` | Pure mathematical mean average of both layers. Equivalent to a 50% opacity blend without transparency overhead. |
+| **28**| **Negation** | `R = 1 - norm(1 - D - S)` | `R = 255 - norm(255 - D - S)` | Complementary inversion. Generates high-contrast surreal inversions with vivid highlight retention. |
+| **29**| **Reflect** | `R = 1 (if S >= 1); min(1, D^2 / (1 - S)) (if S < 1)` | `R = (S >= 255) ? 255 : min(255, floor(D^2 / (255 - S)))` | Quadratic dodge. Retains shadows while exponentially boosting specular highlights (ideal for water reflections). |
+| **30**| **Glow** | `R = 1 (if D >= 1); min(1, S^2 / (1 - D)) (if D < 1)` | `R = (D >= 255) ? 255 : min(255, floor(S^2 / (255 - D)))` | Reciprocal of Reflect. Projects source highlights onto the backdrop to produce a self-illuminating neon halo. |
+| **31**| **Contrast Negate** | `1 - D (if (S > 0.5 && D < 0.5) OR (S <= 0.5 && D >= 0.5)); D (if otherwise)` | `255 - D (if (S > 128 && D < 128) OR (S <= 128 && D >= 128)); D (if otherwise)` | Dynamic polarity inversion around 50% luminance. Creates a stylized dual-tone posterization effect. |
 
 ---
 
 ### Category 8: Utility & Masking Modes (ID 32)
 
-| ID | Blend Mode | Normalized Formula $[0.0, 1.0]$ | 8-Bit Integer Formula $[0, 255]$ | Visual Characteristics |
+| ID | Blend Mode | Normalized Formula `[0.0, 1.0]` | 8-Bit Integer Formula `[0, 255]` | Visual Characteristics |
 |:--:|:-----------|:--------------------------------|:---------------------------------|:-----------------------|
-| **32**| **Erase** | $A_R = A_D \times (1 - A_S)$ | $A_R = \lfloor \frac{A_D \times (255 - A_S) + 127}{255} \rfloor$ | Alpha mask cutout mode. Carves a transparent hole into the backdrop based on the source sprite silhouette. |
+| **32**| **Erase** | `A_R = A_D * (1 - A_S)` | `A_R = floor((A_D * (255 - A_S) + 127) / 255)` | Alpha mask cutout mode. Carves a transparent hole into the backdrop based on the source sprite silhouette. |
 
 ---
 
 ## 4. Alpha Compositing Standard (W3C Section 3.2)
 
-Following W3C specifications, the blended result $R$ is linearly interpolated with the backdrop color $D$ using the sprite's alpha channel ($\alpha_S$) with half-up integer rounding:
+Following W3C specifications, the blended result `R` is linearly interpolated with the backdrop color `D` using the sprite's alpha channel (`alpha_S`) with half-up integer rounding:
 
-$$C_{\text{final}} = \lfloor \frac{R \cdot \alpha_S + D \cdot (255 - \alpha_S) + 127}{255} \rfloor$$
+```text
+C_final = floor((R * alpha_S + D * (255 - alpha_S) + 127) / 255)
+```
 
 This guarantees:
-* **$\alpha_S = 0$ (Transparent)**: $C_{\text{final}} = D$ (zero alteration).
-* **$\alpha_S = 255$ (Opaque)**: $C_{\text{final}} = R$ (pure blend mode effect).
-* **$0 < \alpha_S < 255$**: Smooth linear transition with zero dark fringing or color banding.
+* **`alpha_S = 0` (Transparent)**: `C_final = D` (zero alteration).
+* **`alpha_S = 255` (Opaque)**: `C_final = R` (pure blend mode effect).
+* **`0 < alpha_S < 255`**: Smooth linear transition with zero dark fringing or color banding.
 
 ---
 

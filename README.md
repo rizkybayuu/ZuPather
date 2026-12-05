@@ -19,16 +19,18 @@ Built entirely in standalone C11 using native Win32 GDI/User32 APIs on Windows a
 ZuPather is built around five foundational engineering principles:
 
 ### 1. Analytical Arc-Length Parameterization & Drift-Free Delta Quantization
-In the *Zuma Deluxe* engine, rolling balls must traverse paths at a strictly uniform physical velocity. Standard parametric Bézier curves $B(t)$ evaluated uniformly across parameter $t \in [0, 1]$ suffer from velocity distortions ($\|B'(t)\| \neq \text{const}$), causing balls to accelerate on long spans and stall in sharp hairpin turns.
-- **Continuous Numerical Integration**: ZuPather calculates cumulative curve arc length $S = \int_0^1 \|B'(t)\| dt$ using adaptive numerical subdivision.
-- **Equidistant Sub-Pixel Resampling**: Paths are resampled at exactly **$\Delta s = 1.0\text{ pixel}$** spacing across the entire trajectory.
+In the *Zuma Deluxe* engine, rolling balls must traverse paths at a strictly uniform physical velocity. Standard parametric Bézier curves `B(t)` evaluated uniformly across parameter `t in [0, 1]` suffer from velocity distortions (`||B'(t)|| != const`), causing balls to accelerate on long spans and stall in sharp hairpin turns.
+- **Continuous Numerical Integration**: ZuPather calculates cumulative curve arc length `S = integral(0..1) ||B'(t)|| dt` using adaptive numerical subdivision.
+- **Equidistant Sub-Pixel Resampling**: Paths are resampled at exactly **`Δs = 1.0 pixel`** spacing across the entire trajectory.
 - **Drift-Free Delta Accumulation**: Coordinates in Zuma's binary `.dat` files are serialized as signed 8-bit relative deltas:
-  $$\Delta x_i = \text{round}\left((x_i - x_{\text{prev}}) \times 100\right), \quad \Delta y_i = \text{round}\left((y_i - y_{\text{prev}}) \times 100\right)$$
+  ```text
+  dx_i = round((x_i - x_prev) * 100),    dy_i = round((y_i - y_prev) * 100)
+  ```
   ZuPather maintains an internal fractional accumulator during rasterization, guaranteeing **zero cumulative floating-point rounding drift** across thousands of waypoints.
 
 ### 2. Standalone Single-Binary Architecture (Zero External Dependencies)
-- **Native Win32 & macOS Subsystems**: ZuPather compiles directly into a standalone ~3.2 MB binary with zero third-party GUI framework overhead (no Electron, no Qt, no .NET runtime).
-- **Embedded Asset Pipeline**: All required UI fonts (Atkinson Hyperlegible, JetBrains Mono), graphical controls, and application icons are compiled directly into the executable via native resource scripts (`res/zupather.rc` / macOS asset bundle).
+- **Native Win32 & Linux GTK3/Cairo Subsystems**: ZuPather compiles directly into a standalone binary (`~5 MB` on Windows, `~6 MB` `ZuPather.AppImage` on Linux; *macOS deprecated starting v0.6*) with zero third-party GUI framework overhead (no Electron, no Qt, no .NET runtime).
+- **Embedded Asset Pipeline**: All required UI fonts (Atkinson Hyperlegible, JetBrains Mono), graphical controls, and application icons are compiled directly into the executable via native resource scripts (`res/zupather.rc` on Windows and bundled `AppDir` resources on Linux).
 - **System-RAM 32-bit DIB Rendering & Streaming WebP Playback**: Persistent 32-bit DIB backbuffer compositing, 16:16 fixed-point direct software blitting/rotation, lightweight RIFF `ANMF` streaming animated WebP decoding with SSE2 compositing and automatic hibernation when hidden or paused, and lazy active-theme overlay masking deliver low-RAM zero-stall interaction on Windows XP SP3 through Windows 11 and Linux (`ZuPather.AppImage`).
 
 ### 3. Non-Destructive Canvas Project Model (`.zupath`) & Live Layer Compositing
@@ -51,9 +53,9 @@ In the *Zuma Deluxe* engine, rolling balls must traverse paths at a strictly uni
 
 ## Keyboard Shortcuts & Controls Reference
 
-ZuPather features a streamlined, context-sensitive hotkey architecture strictly adhering to the **One Function = One Shortcut** standard across both Windows and macOS (with automatic modifier adaptation: `Ctrl` on Windows, `Cmd ⌘` on macOS).
+ZuPather features a streamlined, context-sensitive hotkey architecture strictly adhering to the **One Function = One Shortcut** standard across both Windows and Linux (*macOS deprecated starting v0.6*).
 
-All shortcuts are documented interactively inside the application's 6-card reference dialog via **Help -> Keyboard Shortcuts...** (or by pressing **`Ctrl + H`** / **`Cmd + H`** on macOS), covering editing tools, curve submodes, **Views & Layers**, and numbered **Variants (When)** toggles.
+All shortcuts are documented interactively inside the application's 6-card reference dialog via **Help -> Keyboard Shortcuts...** (or by pressing **`Ctrl + H`**), covering editing tools, curve submodes, **Views & Layers**, and numbered **Variants (When)** toggles.
 
 ---
 
@@ -81,10 +83,14 @@ Byte 2: uint8_t  flags       Bit 0: In-Tunnel flag (1 = under cutout bridge)
 Byte 3: uint8_t  priority    Depth priority tier (0..4 = Vanilla Zuma Deluxe native layers, 5..20 = Extended layers in ZuCompleluxe v0.7+ / Max 20)
 ```
 
-The starting coordinate $(x_0, y_0)$ is reconstructed from the first delta record:
-$$x_0 = \frac{\Delta x_0}{100.0}, \quad y_0 = \frac{\Delta y_0}{100.0}$$
+The starting coordinate `(x_0, y_0)` is reconstructed from the first delta record:
+```text
+x_0 = dx_0 / 100.0,    y_0 = dy_0 / 100.0
+```
 Subsequent coordinates are calculated iteratively:
-$$x_i = x_{i-1} + \frac{\Delta x_i}{100.0}, \quad y_i = y_{i-1} + \frac{\Delta y_i}{100.0}$$
+```text
+x_i = x_{i-1} + dx_i / 100.0,    y_i = y_{i-1} + dy_i / 100.0
+```
 
 ### 3. Extended Hybrid `ZPV1` Unconstrained Float32 Trailer (Optional)
 
@@ -108,9 +114,9 @@ Offset       Type       Field        Description
 | Feature / Dynamic | Zuma Deluxe Retail (2003) | ZuCompleluxe <= v0.6.1.4 | ZuCompleluxe v0.7+ (`zumapathattr.dll` & `zumapriolayer.dll`) |
 | :--- | :--- | :--- | :--- |
 | **Active Curve Tracks** | Max 3 tracks | Max 3 tracks (or 4 with mod) | **Up to 10 active tracks** (`curve1` .. `curve10`) |
-| **Max Ball Spacing** | **40.6 px** (Clamped to vanilla limit) | 40.6 px (Clamped to vanilla limit) | **Dynamic Loose Spacing** ($\ge 40.7\text{ px}$ up to 57.5 px; introduced in v0.6.2) |
+| **Max Ball Spacing** | **40.6 px** (Clamped to vanilla limit) | 40.6 px (Clamped to vanilla limit) | **Dynamic Loose Spacing** (`>= 40.7 px` up to `57.5 px`; introduced in v0.6.2) |
 | **Portal Teleportation** | Unsupported (Falls back to max speed) | Unsupported (Falls back to max speed) | **Full Native Instant Portal Teleportation** (`+1.00`; introduced in v0.6.2 `zumateleport.dll`) |
-| **Depth Priority Layers** | Tiers `0 .. 4` only (Heap overflow on $\ge 5$) | Tiers `0 .. 4` only (v0.6: `0..20` for Sprites/Cutouts) | **Extended Tiers `0 .. 20`** (Balls, Shadows, Holes, Sparkles, Sprites & Cutouts) |
+| **Depth Priority Layers** | Tiers `0 .. 4` only (Heap overflow on `>= 5`) | Tiers `0 .. 4` only (v0.6: `0..20` for Sprites/Cutouts) | **Extended Tiers `0 .. 20`** (Balls, Shadows, Holes, Sparkles, Sprites & Cutouts) |
 | **Overlay Blend Modes** | 0 (Normal only) | Basic D3D7 Add/Multiply | **All 33 Affinity Blend Modes** (Zero-halo lock blending; introduced in v0.6) |
 | **Animated Backgrounds** | Static images only (`.jpg` / `.png`) | Static images only | **Multi-Frame Animated WebP** (`zumawebpbg.dll`) |
 
@@ -132,7 +138,7 @@ ZuPather/
 │       ├── SMALLFROGonPAD.png    # Central frog shooter icon
 │       └── ZUpather.ico          # Multi-resolution application icon
 ├── cmake/                        # Modular CMake build scripts
-│   └── sources.cmake             # Source file manifests for Windows & macOS
+│   └── sources.cmake             # Source file manifests for Windows & Linux
 ├── docs/                         # Reverse engineering specifications & signing guides
 │   ├── SIGNING_AND_TRUST.md      # SignPath Foundation, CI signing & verification guide
 │   ├── ZUMA_CURV_ATTRIBUTE_MODE_DESIGN.md
@@ -203,7 +209,7 @@ ZuPather/
 
 ## Build Instructions
 
-ZuPather builds out-of-the-box on both Windows and macOS using native compilers without external dependencies.
+ZuPather builds out-of-the-box on both Windows and Linux using native compilers without external dependencies.
 
 ### 1. Windows Native Build (`build_windows.bat`)
 Run the self-contained automated build script in a command prompt:

@@ -218,7 +218,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Hybrid ZPV1 Trailer Engine & Sub-Pixel Waypoint Reconstruction (`src/bezier_path.c`, `src/bezier_path.h`)**:
   - Implemented lossless `ZPV1` EOF trailer serialization appended to CURV Version 2 containers, embedding unconstrained IEEE 754 32-bit float coordinates (`x`, `y`), tunnel flags, visual layer priorities, and departure portal flags (`ZPV1_FLAG_TELEPORT` = `0x80`).
   - Added continuous Bezier curve reconstruction across portal gaps during `bezier_path_import_dat_ex`, dynamically reconstructing smooth control points and tangent handles directly from the primary CURV stream when a trailer is detected.
-  - Implemented sub-pixel arc-length ($S$) coordinate projection along cached path waypoints (`path->cache.S`), ensuring portal exit points on short spans (such as 10 px intervals) roundtrip with sub-pixel precision.
+  - Implemented sub-pixel arc-length (`S`) coordinate projection along cached path waypoints (`path->cache.S`), ensuring portal exit points on short spans (such as 10 px intervals) roundtrip with sub-pixel precision.
 - **Instant Portal Teleportation Authoring & Clump Integration (`src/canvas_render.c`, `src/hud_overlay.c`, `src/zupather_state.c`)**:
   - Added instant portal teleportation authoring via dedicated Clump `+1.00` mode (`[1] Button` in HUD, Clump Brush, and property edit boxes).
   - Integrated ZuCompleluxe v0.6.2+ detection badges and canvas tooltips informing users that portal teleportation is active.
@@ -500,7 +500,7 @@ Targeted engine release introducing the adaptive Zuma engine `.dat` curve import
 
 ### Fixed
 - **Attribute Span Half-Open Interval Boundary**:
-  - Corrected `attrs_at` boundary evaluation (`s < (b[k].s_d - 1e-5)`) to strictly conform to half-open interval $[s_c, s_d)$, preventing false attribute overlaps at segment transition boundaries.
+  - Corrected `attrs_at` boundary evaluation (`s < (b[k].s_d - 1e-5)`) to strictly conform to half-open interval `[s_c, s_d)`, preventing false attribute overlaps at segment transition boundaries.
 
 ### Changed
 - **Version & Metadata Alignment**:
@@ -560,7 +560,7 @@ Major feature and stability release introducing cross-toolchain CMake and GitHub
   - Enforced strict modifier condition: holding <kbd>Alt</kbd> (or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>) over a curve segment displays an interactive cyan target reticle and floating badge `+Insert Node (Alt+LMB) [X, Y]`.
   - Pure Left Click (LMB) remains strictly reserved for drawing curves and adding new anchor nodes without any interruption or hijacking.
   - Enforced strict <kbd>Ctrl</kbd> requirement for selecting anchor nodes (`Ctrl + Click` / `Ctrl + Drag Marquee`).
-  - Added <kbd>Insert</kbd> keyboard shortcut to subdivide the segment between the active selected node ($k$) and the previous node on the path ($k-1$) at midpoint ($t = 0.5$).
+  - Added <kbd>Insert</kbd> keyboard shortcut to subdivide the segment between the active selected node (`k`) and the previous node on the path (`k-1`) at midpoint (`t = 0.5`).
 - **Overlay Mode Stacked Layer Cycling**:
   - Added <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+Left Click to cycle selections through overlapping/stacked overlay objects (Cutouts, Sprites, Alpha Masks) from top layer to bottom layer with circular wrap-around.
 
@@ -645,7 +645,7 @@ Initial milestone release establishing the complete, standalone vector path edit
 
 - **Vector Bézier Core & Arc-Length Parameterization**:
   - High-precision cubic Bézier curve calculation with analytical tangent and curvature derivatives.
-  - Numerical arc-length integration with uniform equidistant resampling ($Δs = 1.0 px$) guaranteeing uniform ball rolling speed in-game.
+  - Numerical arc-length integration with uniform equidistant resampling (`Δs = 1.0 px`) guaranteeing uniform ball rolling speed in-game.
   - Drift-free delta quantization tracking cumulative fractional sub-pixel errors to eliminate positional drift across thousands of path waypoints.
   - Multi-track curve architecture supporting from 1 path up to 10 independent active curves per level (`curve` through `curve10`), fully compatible with the *ZuCompleluxe* multi-curve engine.
 

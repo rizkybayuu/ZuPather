@@ -9,7 +9,7 @@
 
 ## 1. Executive Summary & Problem Scope
 
-In the Zuma Deluxe engine, paths (`.dat` files) do not merely store $(x, y)$ coordinate trajectories. Each sampled point ($\sim 1.0\text{ px}$ step) carries two critical gameplay attributes:
+In the Zuma Deluxe engine, paths (`.dat` files) do not merely store `(x, y)` coordinate trajectories. Each sampled point (`~ 1.0 px` step) carries two critical gameplay attributes:
 1. **`in_tunnel`** (`uint8_t`, `0` or `1`): Determines whether the rolling sphere chain is obscured beneath scenery tunnels/bridges. Spheres in tunnels cannot be targeted or hit by the player's frog shooter.
 2. **`priority`** (`uint8_t`, `0` or `1`): Determines track crossover Z-ordering when paths intersect or cross over bridges (`1` = renders above / overpass, `0` = renders below / underpass).
 
@@ -21,9 +21,9 @@ Historically, early editor implementations assigned these flags either per-node 
 To solve this, this document specifies the **Curve Attribute System ("Variable Mode")**, featuring:
 1. **Dual-Mode Workflow**: Seamless switching between **Draw Mode** (geometry authoring) and **Variable Mode** (tunnel & priority authoring).
 2. **Minimizable HUD Overlays**: Floating Top-Right (Mode Switcher) and Top-Left (Contextual Shortcuts) panels with 50% collapsed / 100% expanded alpha-blended opacity.
-3. **Arc-Length Parameterized Attribute Spans**: Anchored offsets along the 1D curve parameter $s \in [0, L]$, decoupled from 2D Euclidean distance, resilient to anchor edits, with non-destructive temporary collapse and painter's algorithm precedence.
+3. **Arc-Length Parameterized Attribute Spans**: Anchored offsets along the 1D curve parameter `s in [0, L]`, decoupled from 2D Euclidean distance, resilient to anchor edits, with non-destructive temporary collapse and painter's algorithm precedence.
 4. **Locality Window Tracking**: Eliminating crossover ambiguity during 1D mouse drags.
-5. **Unified High-Resolution `PathCache`**: A single tolerance $0.05\text{ px}$ polyline cache shared across rendering, mouse projection, span baking, and binary export.
+5. **Unified High-Resolution `PathCache`**: A single tolerance `0.05 px` polyline cache shared across rendering, mouse projection, span baking, and binary export.
 
 ---
 
@@ -31,15 +31,15 @@ To solve this, this document specifies the **Curve Attribute System ("Variable M
 
 ### 2.1 Catmull-Rom Spline Parametrization Benchmark (`coaster.dat`)
 
-To ensure spline mathematical reconstruction does not introduce deviation into retail trajectories, empirical benchmarking was performed against the retail reference `coaster.dat` (3,659 discrete points, integrated arc length $L_{\text{total}} = 3,676.15\text{ px}$, 72 control points):
+To ensure spline mathematical reconstruction does not introduce deviation into retail trajectories, empirical benchmarking was performed against the retail reference `coaster.dat` (3,659 discrete points, integrated arc length `L_total = 3,676.15 px`, 72 control points):
 
 | Parametrization Model | Points Count | Total Length (px) | Avg Error (px) | Max Error (px) | Evaluation |
 | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Uniform ($\alpha = 0.0$)** | **3,676** | **3,674.85** | **0.3465** | **1.3081** | **Primary Choice (Zuma Vanilla Default)** |
-| **Centripetal ($\alpha = 0.5$)** | 3,675 | 3,673.86 | 0.3943 | 1.3269 | Stable alternative |
-| **Chordal ($\alpha = 1.0$)** | 3,676 | 3,674.74 | 0.5018 | 2.3319 | Excessive curve flattening in tight turns |
+| **Uniform (`alpha = 0.0`)** | **3,676** | **3,674.85** | **0.3465** | **1.3081** | **Primary Choice (Zuma Vanilla Default)** |
+| **Centripetal (`alpha = 0.5`)** | 3,675 | 3,673.86 | 0.3943 | 1.3269 | Stable alternative |
+| **Chordal (`alpha = 1.0`)** | 3,676 | 3,674.74 | 0.5018 | 2.3319 | Excessive curve flattening in tight turns |
 
-*Conclusion*: The **Uniform ($\alpha = 0.0$)** Catmull-Rom formulation produces the lowest average reconstruction error ($0.34\text{ px}$) and exact trajectory fidelity.
+*Conclusion*: The **Uniform (`alpha = 0.0`)** Catmull-Rom formulation produces the lowest average reconstruction error (`0.34 px`) and exact trajectory fidelity.
 
 ---
 
@@ -49,17 +49,17 @@ Byte-level inspection of `coaster.dat` and automated cross-analysis of all 25 re
 
 #### 1. Case Study: `coaster.dat`
 - **Tunnel Run 1 (`points` indices `[1466 .. 1619]`, length = 154 points)**:
-  - Entrance point `1466` is **$0.15\text{ px}$** from **`CP[29]`** ($x=160, y=77$, `in_tunnel=1`).
-  - Exit point `1619` is **$0.47\text{ px}$** from **`CP[32]`** ($x=57, y=184$, `in_tunnel=0`).
+  - Entrance point `1466` is **`0.15 px`** from **`CP[29]`** (`x=160, y=77`, `in_tunnel=1`).
+  - Exit point `1619` is **`0.47 px`** from **`CP[32]`** (`x=57, y=184`, `in_tunnel=0`).
   - Enclosed control points: `CP[29]`, `CP[30]`, `CP[31]` are all marked `in_tunnel=1`.
 - **Tunnel Run 2 (`points` indices `[2687 .. 2840]`, length = 154 points)**:
-  - Entrance point `2687` is **$0.16\text{ px}$** from **`CP[51]`** ($x=575, y=94$, `in_tunnel=1`).
-  - Exit point `2840` is **$0.45\text{ px}$** from **`CP[55]`** ($x=464, y=123$, `in_tunnel=0`).
+  - Entrance point `2687` is **`0.16 px`** from **`CP[51]`** (`x=575, y=94`, `in_tunnel=1`).
+  - Exit point `2840` is **`0.45 px`** from **`CP[55]`** (`x=464, y=123`, `in_tunnel=0`).
   - Enclosed control points: `CP[51]`, `CP[52]`, `CP[53]`, `CP[54]` are all marked `in_tunnel=1`.
 - **Priority 1 Runs in `coaster.dat`**:
-  - `[   0 .. 1434]` (1,435 points): Drops to 0 at point 1434 ($5\text{ px}$ before `CP[28]`).
-  - `[1665 .. 2639]` (975 points): Starts at point 1665 ($1\text{ px}$ after `CP[33]`).
-  - `[2874 .. 3658]` (785 points): Starts at point 2874 ($d = 0.00\text{ px}$ exactly at `CP[56]`).
+  - `[   0 .. 1434]` (1,435 points): Drops to 0 at point 1434 (`5 px` before `CP[28]`).
+  - `[1665 .. 2639]` (975 points): Starts at point 1665 (`1 px` after `CP[33]`).
+  - `[2874 .. 3658]` (785 points): Starts at point 2874 (`d = 0.00 px` exactly at `CP[56]`).
 
 #### 2. Cross-Level Statistical Survey (All 25 Retail Levels)
 - **Distinct Priority Values**: Strictly **`{0, 1}`** across all vanilla levels. No retail level uses priority 2 or higher.
@@ -72,7 +72,7 @@ Byte-level inspection of `coaster.dat` and automated cross-analysis of all 25 re
   - Maximum length: **331 points** (`tunnellevel.dat`).
   - Mean length: **197.3 points**.
   - Most frequent lengths: **154 points** (2 levels) and **159 points** (2 levels).
-- **Coincidence with Control Points ($\le 1.0\text{ px}$)**:
+- **Coincidence with Control Points (`<= 1.0 px`)**:
   - Tunnel start boundary aligns with a CP: **19 / 20 (95.0%)**.
   - Tunnel end boundary aligns with a CP: **20 / 20 (100.0%)**.
   - Both boundaries align with CPs: **19 / 20 (95.0%)**.
@@ -110,10 +110,10 @@ Byte-level inspection of `coaster.dat` and automated cross-analysis of all 25 re
 
 ### 3.1 Workspace HUD Panels
 
-Both panels reside in the workspace immediately beneath the main toolbar ($y = \text{TOOLBAR\_HEIGHT} + 8\text{ px}$):
+Both panels reside in the workspace immediately beneath the main toolbar (`y = TOOLBAR_HEIGHT + 8 px`):
 
 1. **Top-Right HUD: Mode Switcher & Attribute Palette**
-   - **Position**: Top-right corner ($x = \text{client\_w} - 280\text{ px}, y = 42\text{ px}$).
+   - **Position**: Top-right corner (`x = client_w - 280 px, y = 42 px`).
    - **Mode Selector Buttons**:
      - `[Draw Mode]`: Default mode. Handles bezier node creation, anchor dragging, tangent manipulation, marquee selection.
      - `[Variable Mode]`: Locks node geometry to prevent accidental displacement. Activates 1D arc-length mouse dragging and span manipulation.
@@ -122,11 +122,11 @@ Both panels reside in the workspace immediately beneath the main toolbar ($y = \
      - Priority Toggle: `[Priority: 0]` / `[Priority: 1]`.
    - **Collapse / Expand Behavior**:
      - Header toggle button (`▲` collapse / `▼` expand).
-     - **Expanded State**: 100% opacity ($\alpha = 255$).
-     - **Collapsed State**: 50% opacity ($\alpha = 128$), minimal pill displaying the active mode indicator.
+     - **Expanded State**: 100% opacity (`alpha = 255`).
+     - **Collapsed State**: 50% opacity (`alpha = 128`), minimal pill displaying the active mode indicator.
 
 2. **Top-Left HUD: Contextual Shortcut Cheat-Sheet**
-   - **Position**: Top-left corner ($x = 12\text{ px}, y = 42\text{ px}$).
+   - **Position**: Top-left corner (`x = 12 px, y = 42 px`).
    - **Dynamic Content**:
      - *In Draw Mode*:
        - `Left-Click`: Append node / Start curve
@@ -138,11 +138,11 @@ Both panels reside in the workspace immediately beneath the main toolbar ($y = \
        - `Left-Drag on curve`: Paint tunnel / priority span
        - `Ctrl+Click on span`: Inspect span attributes
        - `Right-Click on span`: Delete span (revert to underlying track)
-       - `Shift+Drag edge`: Adjust $d_{AC}$ or $d_{BD}$ offsets
+       - `Shift+Drag edge`: Adjust `d_AC` or `d_BD` offsets
    - **Collapse / Expand Behavior**:
      - Header toggle button (`▲` / `▼`).
-     - **Expanded**: 100% opacity ($\alpha = 255$).
-     - **Collapsed**: 50% opacity ($\alpha = 128$), compact `[?] Shortcuts` badge.
+     - **Expanded**: 100% opacity (`alpha = 255`).
+     - **Collapsed**: 50% opacity (`alpha = 128`), compact `[?] Shortcuts` badge.
 
 3. **Win32 GDI Alpha Blending**:
    - Implemented via `GdiAlphaBlend` using `AC_SRC_OVER` and `SourceConstantAlpha` set to 128 (collapsed) or 255 (expanded).
@@ -153,9 +153,9 @@ Both panels reside in the workspace immediately beneath the main toolbar ($y = \
 
 ### 4.1 1D Arc-Length Coordinate Space & Unified `PathCache`
 
-To eliminate discrepancies between viewport rendering and binary export, ZuPather maintains a single high-resolution `PathCache` per path evaluated at tolerance $\text{tol} = 0.05\text{ px}$:
-- Dynamic polyline buffers $x[k], y[k]$ ($k \in [0, N-1]$).
-- Cumulative arc-length table $S[k] = \sum_{j=1}^k \|\mathbf{p}_j - \mathbf{p}_{j-1}\|$, with $L_{\text{total}} = S[N-1]$.
+To eliminate discrepancies between viewport rendering and binary export, ZuPather maintains a single high-resolution `PathCache` per path evaluated at tolerance `tol = 0.05 px`:
+- Dynamic polyline buffers `x[k], y[k]` (`k in [0, N-1]`).
+- Cumulative arc-length table `S[k] = sum_j=1^k norm(p_j - p_j-1)`, with `L_total = S[N-1]`.
 - Anchor node cumulative positions: `node_s[i]`.
 - Array of pre-evaluated `BakedSpan` intervals.
 
@@ -166,51 +166,57 @@ To eliminate discrepancies between viewport rendering and binary export, ZuPathe
 Binding spans to raw array indices (`start_anchor_idx`, `end_anchor_idx`) causes catastrophic corruption whenever nodes are inserted or deleted.
 - Every `BezierNode` contains a stable `uint32_t id` generated monotonically by `path->next_node_id`.
 - Attribute spans reference `node_c_id` and `node_d_id`.
-- Resolving `id` $\to$ current array index is a simple linear search ($N < 200$, sub-microsecond).
+- Resolving `id` `->` current array index is a simple linear search (`N < 200`, sub-microsecond).
 
 ---
 
 ### 4.3 Anchor-Relative Span Definition
 
-A span $S$ is defined parametrically relative to two bounding anchors:
-- **Start Anchor $C$** (`node_c_id`, cumulative position $s_C$).
-- **End Anchor $D$** (`node_d_id`, cumulative position $s_D$, where $s_D \ge s_C$).
-- **Forward Offset $d_{AC} \ge 0$**: Arc-length distance measured forward along the curve from Anchor $C$:
-  $$s_{\text{start}} = s_C + \text{off}_c$$
-- **Backward Offset $d_{BD} \ge 0$**: Arc-length distance measured backward along the curve from Anchor $D$:
-  $$s_{\text{end}} = s_D - \text{off}_d$$
+A span `S` is defined parametrically relative to two bounding anchors:
+- **Start Anchor `C`** (`node_c_id`, cumulative position `s_C`).
+- **End Anchor `D`** (`node_d_id`, cumulative position `s_D`, where `s_D >= s_C`).
+- **Forward Offset `d_AC >= 0`**: Arc-length distance measured forward along the curve from Anchor `C`:
+  ```text
+  s_start = s_C + off_c
+  ```
+- **Backward Offset `d_BD >= 0`**: Arc-length distance measured backward along the curve from Anchor `D`:
+  ```text
+  s_end = s_D - off_d
+  ```
 
 #### Effective Span Width:
-$$W = s_{\text{end}} - s_{\text{start}} = (s_D - s_C) - (\text{off}_c + \text{off}_d)$$
+```text
+W = s_end - s_start = (s_D - s_C) - (off_c + off_d)
+```
 
 ---
 
 ### 4.4 Non-Destructive Collapse during Dragging & Snapshot Undo
 
-When an author drags an anchor such that the curve shortens below threshold ($W \le 0$):
+When an author drags an anchor such that the curve shortens below threshold (`W <= 0`):
 1. **Interactive Drag State**: The span is marked `active = false`. It is temporarily excluded from rendering and baking.
-2. **Reversibility**: If the author drags the anchor back before releasing the mouse such that $W > 0$, the span automatically reactivates (`active = true`) with its attributes intact.
-3. **Commit on Mouse-Up**: Permanent pruning occurs strictly on `WM_LBUTTONUP` if $W \le 0$.
+2. **Reversibility**: If the author drags the anchor back before releasing the mouse such that `W > 0`, the span automatically reactivates (`active = true`) with its attributes intact.
+3. **Commit on Mouse-Up**: Permanent pruning occurs strictly on `WM_LBUTTONUP` if `W <= 0`.
 4. **Snapshot Undo**: A full path struct snapshot is pushed to the undo stack before every drag transaction.
 
 ---
 
 ### 4.5 Locality Window Tracking (Eliminating Crossover Ambiguity)
 
-At track intersections (crossovers), a global $\arg\min_{s} \|C(s) - \mathbf{p}_{\text{mouse}}\|$ is mathematically ambiguous: two crossing curve branches can have identical Euclidean distances ($0\text{ px}$), causing mouse tracking to jump between tracks mid-drag.
+At track intersections (crossovers), a global `argmin_s norm(C(s) - p_mouse)` is mathematically ambiguous: two crossing curve branches can have identical Euclidean distances (`0 px`), causing mouse tracking to jump between tracks mid-drag.
 
 #### Locality Window Algorithm:
 1. **Initial Mouse-Down**:
    - Perform global search.
-   - If two candidates differ in Euclidean distance by $< 1.0\text{ px}$, pick the smaller $s$ deterministically.
-   - Initialize $s_{\text{prev}} = s^*$.
+   - If two candidates differ in Euclidean distance by `< 1.0 px`, pick the smaller `s` deterministically.
+   - Initialize `s_prev = s^*`.
 2. **Active Drag (`WM_MOUSEMOVE`)**:
-   - Restrict projection search to the arc-length window $s \in [s_{\text{prev}} - 40\text{ px}, \; s_{\text{prev}} + 40\text{ px}]$.
-   - Binary search $S[]$ in `PathCache` to locate index range $[i_0, i_1]$.
-   - Linear scan over polyline segments $i \in [i_0, i_1-1]$ to find closest point $s^*$.
-   - **Global Fallback**: If the screen distance from cursor to projected curve exceeds $40\text{ px}$, fall back to global polyline search.
+   - Restrict projection search to the arc-length window `s in [s_prev - 40 px, s_prev + 40 px]`.
+   - Binary search `S[]` in `PathCache` to locate index range `[i_0, i_1]`.
+   - Linear scan over polyline segments `i in [i_0, i_1-1]` to find closest point `s^*`.
+   - **Global Fallback**: If the screen distance from cursor to projected curve exceeds `40 px`, fall back to global polyline search.
 3. **Integer Snapping**:
-   - Snap $s^*$ to integer values ($\operatorname{round}(s^*)$) matching Zuma's $1.0\text{ px}$ discrete sampling rate.
+   - Snap `s^*` to integer values (`round(s^*)`) matching Zuma's `1.0 px` discrete sampling rate.
 
 ---
 
@@ -218,7 +224,7 @@ At track intersections (crossovers), a global $\arg\min_{s} \|C(s) - \mathbf{p}_
 
 - The legacy fields `in_tunnel` and `priority` are **completely removed from `BezierNode`**.
 - The redundant `layer` field is eliminated.
-- **Array Order = Painting Order**: Spans are evaluated in array index order ($k = 0, \dots, M-1$). Later spans overwrite earlier ones.
+- **Array Order = Painting Order**: Spans are evaluated in array index order (`k = 0, ..., M-1`). Later spans overwrite earlier ones.
 - When a child span collapses, the underlying region automatically reverts to the parent span's attributes.
 
 #### Instantaneous Attribute Query:
@@ -240,18 +246,26 @@ static inline void attrs_at(const BakedSpan *b, int n, double s, uint8_t *out_tu
 ### 4.7 Symmetrical Re-Anchoring Rules on Node Deletion
 
 When an anchor node is deleted:
-1. **Pre-Compute**: Record all anchor and span arc-length positions $s$ using the **old** curve geometry.
+1. **Pre-Compute**: Record all anchor and span arc-length positions `s` using the **old** curve geometry.
 2. **Remove Node**: Delete the node from `path->nodes`.
 3. **Re-Anchor Spans**:
-   - If start anchor $A$ was deleted: re-anchor to preceding surviving anchor $A_{\text{prev}}$:
-     $$\text{off}_c' = \text{off}_c + L(A_{\text{prev}} \to A)$$
-     If $A$ was the very first node (no predecessor), clamp to 0 against the new first node:
-     $$\text{off}_c' = \max\left(0.0f, \; \text{off}_c - L(A \to A_{\text{next}})\right)$$
-   - If end anchor $B$ was deleted: re-anchor to succeeding surviving anchor $B_{\text{next}}$:
-     $$\text{off}_d' = \text{off}_d + L(B \to B_{\text{next}})$$
-     If $B$ was the very last node (no successor), clamp to 0 against the new last node:
-     $$\text{off}_d' = \max\left(0.0f, \; \text{off}_d - L(B_{\text{prev}} \to B)\right)$$
-4. **Node Insertion**: When inserting a node along an existing segment, perform De Casteljau subdivision at the split parameter $t$. The curve geometry does not change, and stable node IDs ensure existing spans remain untouched.
+   - If start anchor `A` was deleted: re-anchor to preceding surviving anchor `A_prev`:
+     ```text
+     off_c' = off_c + L(A_prev -> A)
+     ```
+     If `A` was the very first node (no predecessor), clamp to 0 against the new first node:
+     ```text
+     off_c' = max(0.0f, off_c - L(A -> A_next))
+     ```
+   - If end anchor `B` was deleted: re-anchor to succeeding surviving anchor `B_next`:
+     ```text
+     off_d' = off_d + L(B -> B_next)
+     ```
+     If `B` was the very last node (no successor), clamp to 0 against the new last node:
+     ```text
+     off_d' = max(0.0f, off_d - L(B_prev -> B))
+     ```
+4. **Node Insertion**: When inserting a node along an existing segment, perform De Casteljau subdivision at the split parameter `t`. The curve geometry does not change, and stable node IDs ensure existing spans remain untouched.
 
 ---
 
@@ -357,9 +371,9 @@ typedef struct {
 
 ### 6.1 Zuma Deluxe Binary CURV (`.dat`)
 During arc-length resampling (`bezier_path_resample`):
-- For each discrete point $k$ at arc-length $s_k = k \times 1.0\text{ px}$:
+- For each discrete point `k` at arc-length `s_k = k * 1.0 px`:
   - Query `attrs_at(path->cache.baked_spans, path->cache.baked_span_count, s_k, &t, &p)`.
-  - Write evaluated `in_tunnel` (byte) and `priority` (byte) into Point #$k$.
+  - Write evaluated `in_tunnel` (byte) and `priority` (byte) into Point #`k`.
 - For control points in `edit_data`:
   - Query `attrs_at(path->cache.baked_spans, path->cache.baked_span_count, path->cache.node_s[i], &t, &p)`.
   - Write into the 10-byte control point record.

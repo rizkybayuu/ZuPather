@@ -35,12 +35,13 @@ build_windows:
     - |
       dnf install -y --setopt=install_weak_deps=False \
         gcc gcc-c++ cmake make curl tar gzip python3 \
-        mingw32-gcc mingw32-winpthreads-static mingw32-zlib-static
+        mingw32-gcc mingw32-gcc-c++ mingw32-winpthreads-static mingw32-zlib-static
     - |
       cat > /tmp/zp_mingw32_tc.cmake <<'EOF'
       set(CMAKE_SYSTEM_NAME Windows)
       set(CMAKE_SYSTEM_PROCESSOR i686)
       set(CMAKE_C_COMPILER i686-w64-mingw32-gcc)
+      set(CMAKE_CXX_COMPILER i686-w64-mingw32-g++)
       set(CMAKE_RC_COMPILER i686-w64-mingw32-windres)
       set(CMAKE_FIND_ROOT_PATH /usr/i686-w64-mingw32/sys-root/mingw)
       set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
@@ -50,7 +51,7 @@ build_windows:
     - |
       DEPS_DIR="$PWD/.ci_mingw32_deps"
       mkdir -p "$DEPS_DIR/lib" "$DEPS_DIR/include"
-      if [ ! -f "$DEPS_DIR/lib/libwebp.a" ] || [ ! -f "$DEPS_DIR/lib/libwebpmux.a" ]; then
+      if [ ! -f "$DEPS_DIR/lib/libwebp.a" ] || [ ! -f "$DEPS_DIR/lib/libwebpmux.a" ] || [ ! -f "$DEPS_DIR/lib/libsharpyuv.a" ]; then
         curl -fsSL https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.4.0.tar.gz -o /tmp/libwebp.tar.gz
         tar -xzf /tmp/libwebp.tar.gz -C /tmp
         cmake -S /tmp/libwebp-1.4.0 -B /tmp/b_webp \
@@ -77,22 +78,16 @@ build_windows:
       if [ ! -f "$DEPS_DIR/lib/libzstd.a" ]; then
         curl -fsSL https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz -o /tmp/zstd.tar.gz
         tar -xzf /tmp/zstd.tar.gz -C /tmp
-        cmake -S /tmp/zstd-1.5.6/build/cmake -B /tmp/b_zstd \
-          -DCMAKE_TOOLCHAIN_FILE=/tmp/zp_mingw32_tc.cmake \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_INSTALL_PREFIX="$DEPS_DIR" \
-          -DCMAKE_INSTALL_LIBDIR=lib \
-          -DCMAKE_C_FLAGS="-march=i686 -mno-sse -mno-sse2 -D_WIN32_WINNT=0x0501" \
-          -DZSTD_BUILD_SHARED=OFF \
-          -DZSTD_BUILD_STATIC=ON \
-          -DZSTD_BUILD_PROGRAMS=OFF \
-          -DZSTD_BUILD_TESTS=OFF \
-          -DZSTD_BUILD_CONTRIB=OFF \
-          -DZSTD_MULTITHREAD_SUPPORT=OFF
-        cmake --build /tmp/b_zstd --parallel
-        cmake --install /tmp/b_zstd
-        rm -rf /tmp/zstd.tar.gz /tmp/zstd-1.5.6 /tmp/b_zstd
+        make -C /tmp/zstd-1.5.6/lib libzstd.a -j"$(nproc)" \
+          CC=i686-w64-mingw32-gcc \
+          AR=i686-w64-mingw32-ar \
+          RANLIB=i686-w64-mingw32-ranlib \
+          MOREFLAGS="-march=i686 -mno-sse -mno-sse2 -D_WIN32_WINNT=0x0501 -DZSTD_MULTITHREAD=0"
+        cp -f /tmp/zstd-1.5.6/lib/libzstd.a "$DEPS_DIR/lib/libzstd.a"
+        cp -f /tmp/zstd-1.5.6/lib/zstd.h /tmp/zstd-1.5.6/lib/zdict.h /tmp/zstd-1.5.6/lib/zstd_errors.h "$DEPS_DIR/include/"
+        rm -rf /tmp/zstd.tar.gz /tmp/zstd-1.5.6
       fi
+      ls -lh "$DEPS_DIR/lib" "$DEPS_DIR/include"
     - mkdir -p dist/windows
     - |
       cmake -S . -B .ci_build_win32 \
