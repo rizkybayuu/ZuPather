@@ -15,6 +15,7 @@ set(ZUPATHER_SOURCES
     src/svg_path.c
     src/undo_redo.c
     src/ui/zupather_clay.c
+    src/zupather_error_report.c
     src/zupather_state.c
     src/zupather_ui.c
 )
@@ -33,5 +34,6 @@ set(ZUPATHER_HEADERS
     src/ui/clay.h
     src/ui/zupather_clay.h
     src/undo_redo.h
+    src/zupather_error_report.h
     src/zupather_state.h
 )

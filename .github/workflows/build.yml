@@ -2,16 +2,15 @@ name: Build ZuPather CI
 
 on:
   push:
-    branches: [ "main", "master", "windows", "macos" ]
+    branches: [ "main" ]
     tags: [ "v*" ]
   pull_request:
-    branches: [ "main", "master" ]
+    branches: [ "main" ]
   workflow_dispatch:
 
 jobs:
   build-windows:
     name: Windows - ${{ matrix.name }}
-    if: github.ref_name != 'macos'
     runs-on: windows-2022
     strategy:
       fail-fast: false
@@ -19,7 +18,7 @@ jobs:
         include:
           - name: "MSVC (x64)"
             toolchain: "msvc"
-          - name: "MinGW-w64 (x64)"
+          - name: "MinGW-w64 (x86 WinXP SP3)"
             toolchain: "mingw"
 
     steps:
@@ -30,16 +29,16 @@ jobs:
         if: matrix.toolchain == 'mingw'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: MINGW32
           update: false
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-make
-            mingw-w64-x86_64-libwebp
-            mingw-w64-x86_64-zstd
-            mingw-w64-x86_64-binutils
-            mingw-w64-x86_64-zlib
+            mingw-w64-i686-gcc
+            mingw-w64-i686-cmake
+            mingw-w64-i686-make
+            mingw-w64-i686-libwebp
+            mingw-w64-i686-zstd
+            mingw-w64-i686-binutils
+            mingw-w64-i686-zlib
 
       - name: Install vcpkg dependencies (MSVC)
         if: matrix.toolchain == 'msvc'
@@ -74,94 +73,184 @@ jobs:
         if: matrix.toolchain == 'mingw'
         uses: actions/upload-artifact@v4
         with:
-          name: ZuPather-MinGW-x64
+          name: ZuPather-MinGW-x86
           path: build/ZuPather.exe
 
-  build-macos:
-    name: macOS (Apple Silicon / Intel)
-    if: github.ref_name != 'windows'
-    runs-on: macos-latest
+      - name: Verify WinXP SP3 PE & Static System Imports (MinGW)
+        if: matrix.toolchain == 'mingw'
+        shell: python
+        run: |
+          import struct, sys
+
+          ALLOWED = {
+              "kernel32.dll", "user32.dll", "gdi32.dll", "comctl32.dll",
+              "shell32.dll", "ole32.dll", "advapi32.dll", "wininet.dll",
+              "msvcrt.dll", "version.dll", "winmm.dll", "comdlg32.dll",
+              "oleaut32.dll", "msimg32.dll", "ws2_32.dll", "crypt32.dll",
+          }
+
+          def rva_to_off(sections, rva):
+              for vaddr, vsize, rptr, rsize in sections:
+                  span = max(vsize, rsize)
+                  if vaddr <= rva < vaddr + span:
+                      return rva - vaddr + rptr
+              return None
+
+          def read_cstr(data, off):
+              if off is None or off < 0 or off >= len(data):
+                  return ""
+              end = data.find(b"\x00", off)
+              if end < 0:
+                  end = len(data)
+              return data[off:end].decode("ascii", errors="replace")
+
+          path = "build/ZuPather.exe"
+          with open(path, "rb") as f:
+              data = f.read()
+          e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+          assert data[e_lfanew:e_lfanew + 4] == b"PE\x00\x00"
+          machine = struct.unpack_from("<H", data, e_lfanew + 4)[0]
+          num_sec = struct.unpack_from("<H", data, e_lfanew + 6)[0]
+          opt_size = struct.unpack_from("<H", data, e_lfanew + 20)[0]
+          opt_off = e_lfanew + 24
+          magic = struct.unpack_from("<H", data, opt_off)[0]
+          os_maj, os_min = struct.unpack_from("<HH", data, opt_off + 40)
+          sub_maj, sub_min = struct.unpack_from("<HH", data, opt_off + 48)
+          assert machine == 0x014C and magic == 0x010B, f"Expected 32-bit x86 PE, got machine=0x{machine:x} magic=0x{magic:x}"
+          assert (os_maj, os_min) == (5, 1) and (sub_maj, sub_min) == (5, 1), f"Expected WinXP SP3 os/sub 5.1, got os={os_maj}.{os_min} sub={sub_maj}.{sub_min}"
+          dd_off = opt_off + 96
+          imp_rva, imp_size = struct.unpack_from("<II", data, dd_off + 8)
+          sec_off = opt_off + opt_size
+          sections = []
+          for i in range(num_sec):
+              off = sec_off + i * 40
+              vsize, vaddr, rsize, rptr = struct.unpack_from("<IIII", data, off + 8)
+              sections.append((vaddr, vsize, rptr, rsize))
+          imp_off = rva_to_off(sections, imp_rva)
+          imports = []
+          pos = imp_off
+          while pos is not None and pos + 20 <= len(data):
+              orig_ft, ts, fwd, name_rva, ft = struct.unpack_from("<IIIII", data, pos)
+              if orig_ft == 0 and name_rva == 0 and ft == 0:
+                  break
+              dll_name = read_cstr(data, rva_to_off(sections, name_rva)).lower()
+              if dll_name:
+                  imports.append(dll_name)
+              pos += 20
+          bad = [d for d in imports if d not in ALLOWED]
+          if bad:
+              print(f"FAIL {path}: non-WinXP or non-system DLL imports: {bad} (all={imports})")
+              sys.exit(1)
+          print(f"PASS {path}: x86 WinXP SP3 (os=5.1 sub=5.1), {len(imports)} Windows system imports ({', '.join(imports)})")
+
+  build-linux:
+    name: Linux - GTK3/Cairo AppImage (x86_64)
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install Dependencies
+      - name: Install Linux Dependencies
         run: |
-          brew install webp zstd
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config ca-certificates curl python3 squashfs-tools \
+            libgtk-3-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev \
+            libfontconfig1-dev libwebp-dev libzstd-dev zlib1g-dev
 
-      - name: Configure CMake
+      - name: Build Standalone ZuPather.AppImage
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          bash compat/linux/build_linux.sh
+          test -f compat/linux/build/ZuPather.AppImage
+          chmod 0755 compat/linux/build/ZuPather.AppImage
 
-      - name: Build macOS App Bundle
-        run: |
-          cmake --build build --config Release
-
-      - name: Verify Self-Contained Static Linking & Resources
-        run: |
-          otool -L build/ZuPather.app/Contents/MacOS/ZuPather
-          if otool -L build/ZuPather.app/Contents/MacOS/ZuPather | grep -E "homebrew|usr/local|libwebp|libzstd"; then
-            echo "ERROR: Dynamic Homebrew library dependency detected!"
-            exit 1
-          fi
-          test -f build/ZuPather.app/Contents/Resources/ZuPather.icns
-
-      - name: Package macOS App Bundle
-        run: |
-          cd build
-          zip -ry ZuPather-macOS.zip ZuPather.app
-
-      - name: Upload macOS App Bundle Artifact
+      - name: Upload Linux AppImage Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ZuPather-macOS-Bundle
-          path: build/ZuPather-macOS.zip
+          name: ZuPather-Linux-AppImage
+          path: compat/linux/build/ZuPather.AppImage
+
+  sign-windows-signpath:
+    name: Sign Windows Binary (SignPath Foundation)
+    needs: [build-windows]
+    if: startsWith(github.ref, 'refs/tags/v') && secrets.SIGNPATH_API_TOKEN != '' && vars.SIGNPATH_ORGANIZATION_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Submit SignPath Signing Request
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: 'zupather'
+          signing-policy-slug: 'release-signing'
+          github-artifact-name: 'ZuPather-MinGW-x86'
+          output-artifact-directory: 'signed-windows'
+          wait-for-completion: true
+
+      - name: Upload Signed Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZuPather-MinGW-x86-Signed
+          path: signed-windows/ZuPather.exe
 
   publish-release:
     name: Publish Release Packages
-    needs: [build-windows, build-macos]
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-linux, sign-windows-signpath]
+    if: >-
+      always() &&
+      startsWith(github.ref, 'refs/tags/v') &&
+      needs.build-windows.result == 'success' &&
+      needs.build-linux.result == 'success' &&
+      (needs.sign-windows-signpath.result == 'success' || needs.sign-windows-signpath.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      id-token: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download Windows Artifact (MinGW)
+      - name: Download Signed Windows Artifact (if available)
+        if: needs.sign-windows-signpath.result == 'success'
         uses: actions/download-artifact@v4
         with:
-          name: ZuPather-MinGW-x64
+          name: ZuPather-MinGW-x86-Signed
           path: artifact-windows
 
-      - name: Download macOS Artifact
+      - name: Download Unsigned Windows Artifact (fallback)
+        if: needs.sign-windows-signpath.result != 'success'
         uses: actions/download-artifact@v4
         with:
-          name: ZuPather-macOS-Bundle
-          path: artifact-macos
+          name: ZuPather-MinGW-x86
+          path: artifact-windows
 
-      - name: Prepare Release Archives
+      - name: Download Linux AppImage Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ZuPather-Linux-AppImage
+          path: artifact-linux
+
+      - name: Prepare & Checksum Release Packages
         run: |
-          mkdir -p dist
-          # Package Windows zip (100% self-contained static binary)
-          cp artifact-windows/ZuPather.exe dist/
-          cp README.md CHANGELOG.md LICENSE.md dist/
+          mkdir -p dist win-stage linux-stage
+          cp artifact-windows/ZuPather.exe win-stage/
+          cp README.md CHANGELOG.md LICENSE.md SECURITY.md win-stage/
+          (cd win-stage && zip -r "../dist/ZuPather-${{ github.ref_name }}-windows.zip" ZuPather.exe README.md CHANGELOG.md LICENSE.md SECURITY.md)
+          cp artifact-linux/ZuPather.AppImage linux-stage/
+          chmod 0755 linux-stage/ZuPather.AppImage
+          cp README.md CHANGELOG.md LICENSE.md SECURITY.md linux-stage/
+          tar --owner=0 --group=0 -C linux-stage -czf "dist/ZuPather-${{ github.ref_name }}-linux.tar.gz" ZuPather.AppImage README.md CHANGELOG.md LICENSE.md SECURITY.md
+          cp KEYS.asc dist/
           cd dist
-          zip -r "ZuPather-${{ github.ref_name }}-windows.zip" ZuPather.exe README.md CHANGELOG.md LICENSE.md
-          rm -f ZuPather.exe README.md CHANGELOG.md LICENSE.md
-          cd ..
-          # Package macOS zip
-          unzip artifact-macos/ZuPather-macOS.zip -d macos-tmp
-          cp README.md CHANGELOG.md LICENSE.md macos-tmp/
-          cd macos-tmp
-          zip -r "../dist/ZuPather-${{ github.ref_name }}-macos.zip" ZuPather.app README.md CHANGELOG.md LICENSE.md
-          cd ..
-          rm -rf macos-tmp
+          sha256sum "ZuPather-${{ github.ref_name }}-windows.zip" "ZuPather-${{ github.ref_name }}-linux.tar.gz" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
 
       - name: Upload Assets to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/ZuPather-*-windows.zip
-            dist/ZuPather-*-macos.zip
+            dist/ZuPather-*-linux.tar.gz
+            dist/SHA256SUMS.txt
+            dist/KEYS.asc
           generate_release_notes: false

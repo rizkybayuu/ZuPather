@@ -1,7 +1,11 @@
 #include "zupather_state.h"
+#include "zupather_error_report.h"
 #include "dialog_modals.h"
 #include "svg_path.h"
 #include "undo_redo.h"
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 /* Global State Variable Definitions */
 /* Font Handles */
@@ -59,9 +63,17 @@ const ThemeColors g_theme_dark = {
 };
 
 /* Active Application State */
-AppThemePreference g_theme_preference = THEME_PREF_DARK;
-AppTheme g_current_theme = THEME_DARK;
+AppThemePreference g_theme_preference = THEME_PREF_SYSTEM;
+AppTheme g_current_theme = THEME_LIGHT;
 AutoUpdateMode g_auto_update_mode = AUTO_UPDATE_ASK; /* Default: Always Ask */
+
+/* Main Window Placement Persistence ([Window] in canvas/zupathconf.inf) */
+bool g_win_placement_loaded = false;
+int  g_win_normal_x = 0;
+int  g_win_normal_y = 0;
+int  g_win_normal_w = 980;
+int  g_win_normal_h = 720;
+bool g_win_maximized = false;
 
 /* Canvas State (Initial launch has NO canvas) */
 bool        g_has_canvas       = false;
@@ -151,6 +163,7 @@ int           g_hovered_sprite_idx      = -1;
 int           g_selected_sprite_idx     = 0;
 int           g_pending_sprite_pri      = 1;
 int           g_pending_sprite_blend_mode = 0;
+float         g_pending_sprite_opacity    = 1.0f;
 int           g_pending_sprite_xml_order  = -1;
 CanvasImage   g_default_sprite_img;
 bool          g_has_default_sprite_img  = false;
@@ -159,6 +172,16 @@ bool          g_has_default_sprite_img  = false;
 CanvasImage   g_pending_sprite_img;
 bool          g_has_pending_sprite_img    = false;
 char          g_pending_sprite_filepath[MAX_PATH] = "";
+char          g_pending_cutout_when[128]  = "";
+char          g_pending_sprite_when[128]  = "";
+char          g_pending_bgalpha_when[128] = "";
+char          g_pending_coin_when[128]    = "";
+
+/* Level Variant Metadata & Preview Filter (ZuCompleluxe v0.8.1+ ExtraVar) */
+LevelVariantDef g_level_variants[MAX_LEVEL_VARIANTS];
+int           g_level_variant_count       = 0;
+char          g_hidden_preview_vars[MAX_LEVEL_VARIANTS * 2][64];
+int           g_hidden_preview_var_count  = 0;
 
 /* Canvas Mode State */
 bool          g_mode_canvas             = false;
@@ -178,9 +201,11 @@ bool          g_level_preview_stored_state  = false;
 float         g_preview_anim_distance       = 0.0f;
 float         g_preview_ball_speed          = 1.0f;
 DWORD         g_preview_elapsed_ms          = 0;
+DWORD         g_coin_anim_elapsed_ms        = 0;
 bool          g_in_preview_ball_speed_update = false;
 MapAttrHoverItem g_hud_map_attr_hover       = MAP_ATTR_HOVER_NONE;
 int           g_hud_map_attr_hover_y        = 0;
+HudHoverTooltip g_hud_tool_tooltip          = { 0 };
 
 /* Overlay Mode Toolbar & Canvas State */
 bool          g_mode_element            = false; /* Element Mode (Frog & Coins) */
@@ -231,6 +256,363 @@ uint8_t      g_var_hover_tun           = 0;
 uint8_t      g_var_hover_prio          = 1;
 float        g_var_hover_clamp         = 0.0f;
 bool         g_is_dragging_clamp_slider= false;
+
+ZrCurveParams g_zr_staging_params;
+bool          g_zr_staging_enabled = false;
+
+static void ensure_zr_staging_initialized(void) {
+    static bool s_inited = false;
+    if (!s_inited) {
+        zr_curve_params_init_defaults(&g_zr_staging_params);
+        s_inited = true;
+    }
+}
+
+ZrCurveParams *get_active_zr_params(bool **out_has_flag, int *out_path_idx) {
+    ensure_zr_staging_initialized();
+    if (g_path_count > 0) {
+        int idx = (g_active_path_idx >= 0 && g_active_path_idx < g_path_count) ? g_active_path_idx : 0;
+        if (out_has_flag) *out_has_flag = &g_paths[idx].has_zr_params;
+        if (out_path_idx) *out_path_idx = idx;
+        return &g_paths[idx].zr_params;
+    }
+    if (out_has_flag) *out_has_flag = &g_zr_staging_enabled;
+    if (out_path_idx) *out_path_idx = -1;
+    return &g_zr_staging_params;
+}
+
+void toggle_zr_diff_enabled_active(void) {
+    bool *has_flag = NULL;
+    int pidx = -1;
+    ZrCurveParams *p = get_active_zr_params(&has_flag, &pidx);
+    if (!p || !has_flag) return;
+    undo_ensure_baseline();
+    *has_flag = !(*has_flag);
+    if (pidx >= 0 && pidx < g_path_count) {
+        g_paths[pidx].skullrot = (*has_flag) ? (int)zr_skull_rot_to_zp(p->skull_rotation) : -1;
+        undo_snapshot_capture("Toggle ZR Path Difficulty");
+    }
+}
+
+void toggle_zr_skull_rot_fixed_active(void) {
+    bool *has_flag = NULL;
+    int pidx = -1;
+    ZrCurveParams *p = get_active_zr_params(&has_flag, &pidx);
+    if (!p || !has_flag) return;
+    undo_ensure_baseline();
+    *has_flag = true;
+    if (p->skull_rotation < 0) {
+        p->skull_rotation = (p->last_skull_rotation >= 0 && p->last_skull_rotation < 360)
+                          ? p->last_skull_rotation
+                          : 180;
+    } else {
+        p->last_skull_rotation = ((p->skull_rotation % 360) + 360) % 360;
+        p->skull_rotation = -1;
+    }
+    if (pidx >= 0 && pidx < g_path_count) {
+        g_paths[pidx].skullrot = (int)zr_skull_rot_to_zp(p->skull_rotation);
+        undo_snapshot_capture("Toggle ZR Skull Angle Auto/Fixed");
+    }
+}
+
+void apply_zr_diff_preset_active(ZrDiffPreset preset) {
+    bool *has_flag = NULL;
+    int pidx = -1;
+    ZrCurveParams *p = get_active_zr_params(&has_flag, &pidx);
+    if (!p || !has_flag) return;
+    undo_ensure_baseline();
+    *has_flag = true;
+    zr_curve_params_apply_preset(p, preset);
+    if (pidx >= 0 && pidx < g_path_count) {
+        g_paths[pidx].skullrot = (int)zr_skull_rot_to_zp(p->skull_rotation);
+        undo_snapshot_capture("Apply ZR Difficulty Preset");
+    }
+}
+
+void step_zr_diff_field(int field_idx, int dir, bool shift_held) {
+    if (dir == 0) return;
+    bool *has_flag = NULL;
+    int pidx = -1;
+    ZrCurveParams *p = get_active_zr_params(&has_flag, &pidx);
+    if (!p || !has_flag) return;
+    undo_ensure_baseline();
+    *has_flag = true;
+    bool ctrl_held = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    int s = (dir > 0) ? 1 : -1;
+    switch (field_idx) {
+        case 0: { /* Ball Speed */
+            float step = ctrl_held ? 1.00f : (shift_held ? 0.25f : 0.05f);
+            float v = roundf((p->speed + s * step) * 100.0f) / 100.0f;
+            if (v < 0.01f) v = 0.01f;
+            if (v > 999.00f) v = 999.00f;
+            p->speed = v;
+            break;
+        }
+        case 1: { /* Ball Colors (ZumasRevenge.exe CurveMgr+0x15c is fixed int[6], main.pak has 6 colors) */
+            int v = p->num_colors + s;
+            if (v < 1) v = 1;
+            if (v > 6) v = 6;
+            p->num_colors = v;
+            break;
+        }
+        case 2: { /* Zuma Score */
+            int step = ctrl_held ? 2500 : (shift_held ? 500 : 100);
+            int v = p->score_target + s * step;
+            if (v < 0) v = 0;
+            if (v > 9999999) v = 9999999;
+            p->score_target = v;
+            break;
+        }
+        case 3: { /* Color Repeat % */
+            int step = ctrl_held ? 25 : (shift_held ? 10 : 2);
+            int v = p->ball_repeat + s * step;
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            p->ball_repeat = v;
+            break;
+        }
+        case 4: { /* Max Single */
+            int step = ctrl_held ? 25 : (shift_held ? 5 : 1);
+            int v = p->max_single + s * step;
+            if (v < 0) v = 0;
+            if (v > 9999) v = 9999;
+            p->max_single = v;
+            break;
+        }
+        case 5: { /* Max Clump */
+            int step = ctrl_held ? 25 : (shift_held ? 5 : 1);
+            int v = p->max_clump_size + s * step;
+            if (v < 1) v = 1;
+            if (v > 9999) v = 9999;
+            p->max_clump_size = v;
+            break;
+        }
+        case 6: { /* Start Fill % */
+            int step = ctrl_held ? 25 : (shift_held ? 10 : 5);
+            int v = p->start_distance + s * step;
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            p->start_distance = v;
+            break;
+        }
+        case 7: { /* Danger Dist */
+            int step = ctrl_held ? 500 : (shift_held ? 100 : 20);
+            int v = p->danger_distance + s * step;
+            if (v < -9999) v = -9999;
+            if (v > 99999) v = 99999;
+            p->danger_distance = v;
+            break;
+        }
+        case 8: { /* Zuma Back */
+            int step = ctrl_held ? 1000 : (shift_held ? 200 : 50);
+            int v = p->zuma_back + s * step;
+            if (v < 0) v = 0;
+            if (v > 99999) v = 99999;
+            p->zuma_back = v;
+            break;
+        }
+        case 9: { /* Zuma Slow */
+            int step = ctrl_held ? 1000 : (shift_held ? 200 : 50);
+            int v = p->zuma_slow + s * step;
+            if (v < 0) v = 0;
+            if (v > 999999) v = 999999;
+            p->zuma_slow = v;
+            break;
+        }
+        case 10: { /* Slow Factor */
+            float step = ctrl_held ? 5.00f : (shift_held ? 1.00f : 0.25f);
+            float v = roundf((p->slow_factor + s * step) * 100.0f) / 100.0f;
+            if (v < 0.05f) v = 0.05f;
+            if (v > 999.00f) v = 999.00f;
+            p->slow_factor = v;
+            break;
+        }
+        case 11: { /* Global Powerup Freq */
+            int step = ctrl_held ? 1000 : (shift_held ? 250 : 50);
+            int v = p->global_powerup_freq + s * step;
+            if (v < 0) v = 0;
+            if (v > 999999) v = 999999;
+            p->global_powerup_freq = v;
+            break;
+        }
+        case 12: { /* Powerup Tier */
+            int cur_tier = zr_curve_params_get_powerup_tier(p);
+            int tier = (cur_tier < 0) ? ((s > 0) ? 1 : 0) : (cur_tier + s);
+            if (tier < 0) tier = 0;
+            if (tier > 3) tier = 3;
+            zr_curve_params_set_powerup_tier(p, tier);
+            break;
+        }
+        case 13: { /* Skull Angle (Fixed 0..359 ZR deg; Auto -1 is toggled via checkbox) */
+            int step = ctrl_held ? 45 : (shift_held ? 15 : 1);
+            int base = (p->skull_rotation < 0)
+                     ? ((p->last_skull_rotation >= 0 && p->last_skull_rotation < 360) ? p->last_skull_rotation : 180)
+                     : p->skull_rotation;
+            int v = ((base + s * step) % 360 + 360) % 360;
+            p->skull_rotation = v;
+            p->last_skull_rotation = v;
+            break;
+        }
+        default:
+            break;
+    }
+    if (pidx >= 0 && pidx < g_path_count) {
+        g_paths[pidx].skullrot = (int)zr_skull_rot_to_zp(p->skull_rotation);
+        undo_snapshot_capture("Edit ZR Path Difficulty");
+    }
+}
+
+void toggle_zr_diff_flag_active(int flag_idx) {
+    bool *has_flag = NULL;
+    int pidx = -1;
+    ZrCurveParams *p = get_active_zr_params(&has_flag, &pidx);
+    if (!p || !has_flag) return;
+    undo_ensure_baseline();
+    *has_flag = true;
+    p->draw_curve = 1;
+    p->draw_tunnels = 1;
+    switch (flag_idx) {
+        case 0: p->destroy_all = p->destroy_all ? 0 : 1; break; /* Checked = Auto-Destroy (0) */
+        case 1: p->draw_pit    = p->draw_pit    ? 0 : 1; break; /* Checked = Hide Skull Pit (0) */
+        case 2: p->die_at_end  = p->die_at_end  ? 0 : 1; break; /* Checked = Invincible (0) */
+        default: break;
+    }
+    if (pidx >= 0) {
+        undo_snapshot_capture("Toggle ZR Difficulty Flag");
+    }
+}
+
+void sync_zr_diff_to_all_paths(void) {
+    if (g_path_count <= 1) return;
+    bool *src_has = NULL;
+    int src_idx = -1;
+    const ZrCurveParams *src = get_active_zr_params(&src_has, &src_idx);
+    if (!src) return;
+    undo_ensure_baseline();
+    if (src_has) *src_has = true;
+    for (int i = 0; i < g_path_count; ++i) {
+        int32_t rot = g_paths[i].zr_params.skull_rotation;
+        int32_t last_rot = g_paths[i].zr_params.last_skull_rotation;
+        g_paths[i].zr_params = *src;
+        g_paths[i].zr_params.skull_rotation = rot;
+        g_paths[i].zr_params.last_skull_rotation = last_rot;
+        g_paths[i].has_zr_params = true;
+        g_paths[i].skullrot = (int)zr_skull_rot_to_zp(rot);
+    }
+    undo_snapshot_capture("Sync ZR Difficulty to All Curves");
+}
+
+void format_zr_diff_field_value(const ZrCurveParams *zr, int field_idx, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    out[0] = '\0';
+    if (!zr) return;
+    static const char *pow_names[4] = { "Off", "Basic 4", "Std 7", "Heroic 7" };
+    switch (field_idx) {
+        case 0:  snprintf(out, out_sz, "%.2f", zr->speed); break;
+        case 1:  snprintf(out, out_sz, "%d", (int)zr->num_colors); break;
+        case 2:  snprintf(out, out_sz, "%d", (int)zr->score_target); break;
+        case 3:  snprintf(out, out_sz, "%d", (int)zr->ball_repeat); break;
+        case 4:  snprintf(out, out_sz, "%d", (int)zr->max_single); break;
+        case 5:  snprintf(out, out_sz, "%d", (int)zr->max_clump_size); break;
+        case 6:  snprintf(out, out_sz, "%d", (int)zr->start_distance); break;
+        case 7:  snprintf(out, out_sz, "%d", (int)zr->danger_distance); break;
+        case 8:  snprintf(out, out_sz, "%d", (int)zr->zuma_back); break;
+        case 9:  snprintf(out, out_sz, "%d", (int)zr->zuma_slow); break;
+        case 10: snprintf(out, out_sz, "%.2f", zr->slow_factor); break;
+        case 11: snprintf(out, out_sz, "%d", (int)zr->global_powerup_freq); break;
+        case 12: {
+            int t = zr_curve_params_get_powerup_tier(zr);
+            snprintf(out, out_sz, "%s", (t >= 0 && t <= 3) ? pow_names[t] : "Custom");
+            break;
+        }
+        case 13:
+            if (zr->skull_rotation < 0) snprintf(out, out_sz, "Auto");
+            else snprintf(out, out_sz, "%d", (int)zr->skull_rotation);
+            break;
+        default:
+            break;
+    }
+}
+
+bool set_zr_diff_field_from_text(int field_idx, const char *text, bool capture_undo) {
+    if (!text || field_idx == 12 || field_idx < 0 || field_idx > 13) return false;
+    while (*text == ' ' || *text == '\t') text++;
+    if (*text == '\0') return false;
+    if ((text[0] == '-' || text[0] == '+' || text[0] == '.') && text[1] == '\0') return false;
+    if (text[0] == '-' && text[1] == '.' && text[2] == '\0') return false;
+
+    bool is_float = (field_idx == 0 || field_idx == 10);
+    double fval = 0.0;
+    long ival = 0;
+    if (is_float) {
+        char buf[64];
+        size_t n = 0;
+        while (text[n] && n + 1 < sizeof(buf)) {
+            buf[n] = (text[n] == ',') ? '.' : text[n];
+            n++;
+        }
+        buf[n] = '\0';
+        char *endp = NULL;
+        fval = strtod(buf, &endp);
+        if (endp == buf || !isfinite(fval)) return false;
+        while (*endp == ' ' || *endp == '\t') endp++;
+        if (*endp != '\0') return false;
+    } else {
+        char *endp = NULL;
+        ival = strtol(text, &endp, 10);
+        if (endp == text) return false;
+        while (*endp == ' ' || *endp == '\t') endp++;
+        if (*endp != '\0') return false;
+    }
+
+    bool *has_flag = NULL;
+    int pidx = -1;
+    ZrCurveParams *p = get_active_zr_params(&has_flag, &pidx);
+    if (!p || !has_flag) return false;
+    undo_ensure_baseline();
+    *has_flag = true;
+
+    switch (field_idx) {
+        case 0: {
+            float v = (float)fval;
+            if (v < 0.01f) v = 0.01f;
+            if (v > 999.00f) v = 999.00f;
+            p->speed = v;
+            break;
+        }
+        case 1:  p->num_colors = (int32_t)(ival < 1 ? 1 : (ival > 6 ? 6 : ival)); break;
+        case 2:  p->score_target = (int32_t)(ival < 0 ? 0 : (ival > 9999999 ? 9999999 : ival)); break;
+        case 3:  p->ball_repeat = (int32_t)(ival < 0 ? 0 : (ival > 100 ? 100 : ival)); break;
+        case 4:  p->max_single = (int32_t)(ival < 0 ? 0 : (ival > 9999 ? 9999 : ival)); break;
+        case 5:  p->max_clump_size = (int32_t)(ival < 1 ? 1 : (ival > 9999 ? 9999 : ival)); break;
+        case 6:  p->start_distance = (int32_t)(ival < 0 ? 0 : (ival > 100 ? 100 : ival)); break;
+        case 7:  p->danger_distance = (int32_t)(ival < -9999 ? -9999 : (ival > 99999 ? 99999 : ival)); break;
+        case 8:  p->zuma_back = (int32_t)(ival < 0 ? 0 : (ival > 99999 ? 99999 : ival)); break;
+        case 9:  p->zuma_slow = (int32_t)(ival < 0 ? 0 : (ival > 999999 ? 999999 : ival)); break;
+        case 10: {
+            float v = (float)fval;
+            if (v < 0.05f) v = 0.05f;
+            if (v > 999.00f) v = 999.00f;
+            p->slow_factor = v;
+            break;
+        }
+        case 11: p->global_powerup_freq = (int32_t)(ival < 0 ? 0 : (ival > 999999 ? 999999 : ival)); break;
+        case 13: {
+            int v = ((int)(ival % 360) + 360) % 360;
+            p->skull_rotation = v;
+            p->last_skull_rotation = v;
+            if (pidx >= 0 && pidx < g_path_count) {
+                g_paths[pidx].skullrot = (int)zr_skull_rot_to_zp(v);
+            }
+            break;
+        }
+        default: break;
+    }
+    if (capture_undo && pidx >= 0 && pidx < g_path_count) {
+        undo_snapshot_capture("Edit ZR Path Difficulty");
+    }
+    return true;
+}
 
 int          g_hovered_curve_seg_path  = -1;
 int          g_hovered_curve_seg_idx   = -1;
@@ -287,6 +669,9 @@ HWND g_edit_cv_w          = NULL;
 HWND g_edit_cv_h          = NULL;
 HWND g_edit_prio          = NULL;
 bool g_in_prio_update     = false;
+HWND g_edit_overlay_opacity = NULL;
+bool g_in_opacity_update    = false;
+bool g_is_dragging_opacity_slider = false;
 HWND g_edit_clamp_dist    = NULL;
 bool g_in_clamp_dist_update = false;
 
@@ -466,19 +851,36 @@ bool g_is_dragging_prev_info_bg            = false;
 int  g_drag_prev_info_bg_mouse_start_y     = 0;
 int  g_drag_prev_info_bg_scroll_start      = 0;
 
+/* Persistent Shared Selection & Scroll State ([UIState] in canvas/zupathconf.inf) */
+char g_ui_open_canvas_sel[128]   = "";
+int  g_ui_open_canvas_scroll     = 0;
+char g_ui_mapmgr_zuma_sel[128]   = "";
+int  g_ui_mapmgr_zuma_scroll     = 0;
+char g_ui_mapmgr_canvas_sel[128] = "";
+int  g_ui_mapmgr_canvas_scroll   = 0;
+int  g_ui_mapmgr_focused_pane    = 0;
+char g_ui_save_asset_sel[64]     = "";
+int  g_ui_save_asset_scroll_x    = 0;
+char g_ui_variants_sel[64]       = "";
+int  g_ui_variants_scroll        = 0;
+
 /* Level Preview Assets (Adaptive Rolling Balls & Skull; 6 default, up to 256 from Zuma folder) */
 int         g_preview_ball_color_count                = DEFAULT_PREVIEW_BALL_COLORS;
 CanvasImage g_ball_imgs[MAX_PREVIEW_BALL_COLORS];
 bool        g_has_ball_imgs[MAX_PREVIEW_BALL_COLORS]  = { false };
 int         g_ball_rows[MAX_PREVIEW_BALL_COLORS]      = { 1 };
+int         g_ball_cb_indices[MAX_PREVIEW_BALL_COLORS] = { 0 };
 CanvasImage g_skull_img;
 bool        g_has_skull_img                           = false;
+CanvasImage g_cb_symbol_imgs[COLORBLIND_SYMBOL_COUNT];
+bool        g_has_cb_symbol_imgs[COLORBLIND_SYMBOL_COUNT] = { false };
 HWND        g_edit_preview_title                   = NULL;
 
 /* Map / Graphics Attributes */
 bool  g_map_has_skullrot        = false;
 float g_map_skullrot            = 0.0f;
 bool  g_map_is_space            = false;
+char  g_map_custom_dir[128]     = "";
 
 /* Developer Attributes (Testing Kit) */
 bool  g_dev_has_drawcurve       = false;
@@ -505,11 +907,14 @@ HWND  g_edit_dev_bgcolor        = NULL;
 HWND  g_edit_dev_huerot         = NULL;
 HWND  g_edit_dev_treasurefreq   = NULL;
 HWND  g_edit_dev_partime        = NULL;
+HWND  g_edit_zr_diff[14]        = {0};
+bool  g_in_zr_diff_edit_update  = false;
 
 void reset_map_and_dev_attributes(void) {
     g_map_has_skullrot = false;
     g_map_skullrot = 0.0f;
     g_map_is_space = false;
+    g_map_custom_dir[0] = '\0';
     g_dev_has_drawcurve = false;
     g_dev_drawcurve = false;
     g_dev_has_drawtunnels = false;
@@ -526,6 +931,9 @@ void reset_map_and_dev_attributes(void) {
     g_dev_treasurefreq = 1000;
     g_dev_has_partime = false;
     g_dev_partime = 300;
+    zr_curve_params_init_defaults(&g_zr_staging_params);
+    g_zr_staging_enabled = false;
+    zupather_reset_variants_state();
 }
 
 CanvasHandleType g_hovered_canvas_handle = CANVAS_HANDLE_NONE;
@@ -547,7 +955,17 @@ bool g_perf_hud_cache = true;
 bool g_perf_smooth_scroll = true;
 int  g_undo_limit = 64;
 
-bool  g_show_grid      = true;
+bool  g_show_grid          = true;
+bool  g_show_curve         = true;
+bool  g_show_skull         = true;
+bool  g_show_frog          = true;
+bool  g_show_coin          = true;
+bool  g_show_cutout        = true;
+bool  g_show_sprite        = true;
+bool  g_show_bgalpha       = true;
+bool  g_show_rolling_balls = false;
+bool  g_animate_media      = true;
+bool  g_colorblind_mode    = false;
 float g_zoom           = 1.0f;
 float g_pan_x          = 0.0f;
 float g_pan_y          = 0.0f;
@@ -586,11 +1004,12 @@ void deselect_all_objects(void) {
 
 int get_active_selected_bgalpha_idx(void) {
     if (!g_mode_overlay) return -1;
-    if (g_selected_bgalpha_idx >= 0 && g_selected_bgalpha_idx < g_bg_alpha_count && g_bg_alphas[g_selected_bgalpha_idx].selected) {
+    if (g_selected_bgalpha_idx >= 0 && g_selected_bgalpha_idx < g_bg_alpha_count &&
+        g_bg_alphas[g_selected_bgalpha_idx].selected && zupather_is_bgalpha_visible(g_selected_bgalpha_idx)) {
         return g_selected_bgalpha_idx;
     }
     for (int i = 0; i < g_bg_alpha_count; ++i) {
-        if (g_bg_alphas[i].selected) {
+        if (g_bg_alphas[i].selected && zupather_is_bgalpha_visible(i)) {
             g_selected_bgalpha_idx = i;
             return i;
         }
@@ -600,11 +1019,12 @@ int get_active_selected_bgalpha_idx(void) {
 
 int get_active_selected_cutout_idx(void) {
     if (!g_mode_overlay) return -1;
-    if (g_selected_cutout_idx >= 0 && g_selected_cutout_idx < g_cutout_count && g_cutouts[g_selected_cutout_idx].selected) {
+    if (g_selected_cutout_idx >= 0 && g_selected_cutout_idx < g_cutout_count &&
+        g_cutouts[g_selected_cutout_idx].selected && zupather_is_cutout_visible(g_selected_cutout_idx)) {
         return g_selected_cutout_idx;
     }
     for (int i = 0; i < g_cutout_count; ++i) {
-        if (g_cutouts[i].selected) {
+        if (g_cutouts[i].selected && zupather_is_cutout_visible(i)) {
             g_selected_cutout_idx = i;
             return i;
         }
@@ -614,11 +1034,12 @@ int get_active_selected_cutout_idx(void) {
 
 int get_active_selected_sprite_idx(void) {
     if (!g_mode_overlay) return -1;
-    if (g_selected_sprite_idx >= 0 && g_selected_sprite_idx < g_sprite_count && g_sprites[g_selected_sprite_idx].selected) {
+    if (g_selected_sprite_idx >= 0 && g_selected_sprite_idx < g_sprite_count &&
+        g_sprites[g_selected_sprite_idx].selected && zupather_is_sprite_visible(g_selected_sprite_idx)) {
         return g_selected_sprite_idx;
     }
     for (int i = 0; i < g_sprite_count; ++i) {
-        if (g_sprites[i].selected) {
+        if (g_sprites[i].selected && zupather_is_sprite_visible(i)) {
             g_selected_sprite_idx = i;
             return i;
         }
@@ -941,8 +1362,70 @@ void snapshot_object_selection(void) {
     for (int i = 0; i < g_bg_alpha_count; ++i) g_snap_bgalpha_selected[i] = g_bg_alphas[i].selected;
 }
 
+#if defined(_WIN32) && !defined(__APPLE__)
+static void zp_get_os_version(DWORD *out_maj, DWORD *out_min, DWORD *out_bld) {
+    static volatile LONG s_init = 0;
+    static DWORD s_maj = 5, s_min = 1, s_bld = 2600;
+    if (InterlockedCompareExchange(&s_init, 1, 0) == 0) {
+        HMODULE hNtdll = GetModuleHandleA("ntdll.dll");
+        if (hNtdll) {
+            typedef struct {
+                ULONG dwOSVersionInfoSize;
+                ULONG dwMajorVersion;
+                ULONG dwMinorVersion;
+                ULONG dwBuildNumber;
+                ULONG dwPlatformId;
+                WCHAR szCSDVersion[128];
+            } ZP_RTL_OSVERSIONINFOW;
+            typedef LONG (WINAPI *PFN_RtlGetVersion)(ZP_RTL_OSVERSIONINFOW *);
+            PFN_RtlGetVersion pRtlGetVersion = (PFN_RtlGetVersion)(void *)GetProcAddress(hNtdll, "RtlGetVersion");
+            if (pRtlGetVersion) {
+                ZP_RTL_OSVERSIONINFOW vi;
+                memset(&vi, 0, sizeof(vi));
+                vi.dwOSVersionInfoSize = sizeof(vi);
+                if (pRtlGetVersion(&vi) == 0) {
+                    s_maj = vi.dwMajorVersion;
+                    s_min = vi.dwMinorVersion;
+                    s_bld = vi.dwBuildNumber;
+                }
+            }
+        }
+        InterlockedExchange(&s_init, 2);
+    } else {
+        while (InterlockedCompareExchange(&s_init, 2, 2) != 2) Sleep(0);
+    }
+    if (out_maj) *out_maj = s_maj;
+    if (out_min) *out_min = s_min;
+    if (out_bld) *out_bld = s_bld;
+}
+#endif
+
+bool zp_is_win10_dark_mode_supported(void) {
+#if defined(_WIN32) && !defined(__APPLE__)
+    DWORD maj = 0, min = 0, bld = 0;
+    zp_get_os_version(&maj, &min, &bld);
+    (void)min;
+    return (maj > 10 || (maj == 10 && bld >= 18362));
+#else
+    return false;
+#endif
+}
+
+bool zp_is_winxp_or_older(void) {
+#if defined(_WIN32) && !defined(__APPLE__)
+    DWORD maj = 0, min = 0, bld = 0;
+    zp_get_os_version(&maj, &min, &bld);
+    (void)min;
+    (void)bld;
+    return (maj < 6);
+#else
+    return false;
+#endif
+}
+
 bool is_system_dark_mode(void) {
 #if defined(_WIN32) && !defined(__APPLE__)
+    if (!zp_is_win10_dark_mode_supported()) return false;
     HKEY hKey;
     DWORD value = 1;
     DWORD size = sizeof(value);
@@ -951,6 +1434,73 @@ bool is_system_dark_mode(void) {
         RegCloseKey(hKey);
     }
     return (value == 0);
+#elif defined(__linux__)
+    const char *gtk_env = getenv("GTK_THEME");
+    if (gtk_env && gtk_env[0]) {
+        for (const char *p = gtk_env; *p; ++p) {
+            if (_strnicmp(p, "dark", 4) == 0) return true;
+        }
+    }
+    const char *home = getenv("HOME");
+    if (home && home[0]) {
+        char cfg[1024];
+        snprintf(cfg, sizeof(cfg), "%s/.config/gtk-3.0/settings.ini", home);
+        FILE *fg = fopen(cfg, "r");
+        if (fg) {
+            char line[512];
+            while (fgets(line, sizeof(line), fg)) {
+                if (strstr(line, "gtk-application-prefer-dark-theme")) {
+                    char *eq = strchr(line, '=');
+                    if (eq) {
+                        eq++;
+                        while (*eq == ' ' || *eq == '\t') eq++;
+                        if (*eq == '1' || _strnicmp(eq, "true", 4) == 0) {
+                            fclose(fg);
+                            return true;
+                        }
+                    }
+                } else if (strstr(line, "gtk-theme-name")) {
+                    for (const char *p = line; *p; ++p) {
+                        if (_strnicmp(p, "dark", 4) == 0) {
+                            fclose(fg);
+                            return true;
+                        }
+                    }
+                }
+            }
+            fclose(fg);
+        }
+        snprintf(cfg, sizeof(cfg), "%s/.config/kdeglobals", home);
+        FILE *fk = fopen(cfg, "r");
+        if (fk) {
+            char line[512];
+            bool in_win_colors = false;
+            while (fgets(line, sizeof(line), fk)) {
+                if (line[0] == '[') {
+                    in_win_colors = (strncmp(line, "[Colors:Window]", 15) == 0);
+                    continue;
+                }
+                if (strstr(line, "ColorScheme")) {
+                    for (const char *p = line; *p; ++p) {
+                        if (_strnicmp(p, "dark", 4) == 0) {
+                            fclose(fk);
+                            return true;
+                        }
+                    }
+                }
+                if (in_win_colors && strncmp(line, "BackgroundNormal=", 17) == 0) {
+                    int r = 255, g = 255, b = 255;
+                    if (sscanf(line + 17, "%d,%d,%d", &r, &g, &b) == 3) {
+                        fclose(fk);
+                        int lum = (r * 299 + g * 587 + b * 114) / 1000;
+                        return (lum < 128);
+                    }
+                }
+            }
+            fclose(fk);
+        }
+    }
+    return false;
 #else
     return false;
 #endif
@@ -961,38 +1511,104 @@ const ThemeColors *get_theme(void) {
 }
 
 void draw_menu_nc_bottom_line(HWND hWnd, COLORREF bg_color) {
+    if (!hWnd || !IsWindow(hWnd)) return;
     MENUBARINFO mbi;
     memset(&mbi, 0, sizeof(mbi));
     mbi.cbSize = sizeof(mbi);
     if (!GetMenuBarInfo(hWnd, OBJID_MENU, 0, &mbi)) return;
+    if (IsRectEmpty(&mbi.rcBar)) return;
+
+    RECT rcWindow = { 0 };
+    GetWindowRect(hWnd, &rcWindow);
 
     RECT rcClient = { 0 };
     GetClientRect(hWnd, &rcClient);
     MapWindowPoints(hWnd, NULL, (POINT*)&rcClient, 2);
 
-    RECT rcWindow = { 0 };
-    GetWindowRect(hWnd, &rcWindow);
-
+    RECT rcBar = mbi.rcBar;
+    OffsetRect(&rcBar, -rcWindow.left, -rcWindow.top);
     OffsetRect(&rcClient, -rcWindow.left, -rcWindow.top);
 
-    RECT rcLine = rcClient;
-    rcLine.bottom = rcLine.top;
-    rcLine.top--;
+    HMENU hmenu = GetMenu(hWnd);
+    int count = hmenu ? GetMenuItemCount(hmenu) : 0;
 
     HDC hdc = GetWindowDC(hWnd);
-    if (hdc) {
-        HBRUSH br = CreateSolidBrush(bg_color);
-        FillRect(hdc, &rcLine, br);
+    if (!hdc) return;
+
+    HBRUSH br = CreateSolidBrush(bg_color);
+    if (br) {
+        if (count > 0) {
+            MENUBARINFO mbi_first;
+            memset(&mbi_first, 0, sizeof(mbi_first));
+            mbi_first.cbSize = sizeof(mbi_first);
+            if (GetMenuBarInfo(hWnd, OBJID_MENU, 1, &mbi_first)) {
+                RECT rcFirst = mbi_first.rcBar;
+                OffsetRect(&rcFirst, -rcWindow.left, -rcWindow.top);
+                if (rcFirst.left > rcBar.left) {
+                    RECT rcLeft = { rcBar.left, rcBar.top, rcFirst.left, rcBar.bottom };
+                    FillRect(hdc, &rcLeft, br);
+                }
+            }
+
+            MENUBARINFO mbi_last;
+            memset(&mbi_last, 0, sizeof(mbi_last));
+            mbi_last.cbSize = sizeof(mbi_last);
+            if (GetMenuBarInfo(hWnd, OBJID_MENU, count, &mbi_last)) {
+                RECT rcLast = mbi_last.rcBar;
+                OffsetRect(&rcLast, -rcWindow.left, -rcWindow.top);
+                if (rcLast.right < rcBar.right) {
+                    RECT rcRight = { rcLast.right, rcBar.top, rcBar.right, rcBar.bottom };
+                    FillRect(hdc, &rcRight, br);
+                }
+            }
+        }
+
+        if (rcClient.top > rcBar.top) {
+            RECT rcBottom = { rcClient.left, rcClient.top - 1, rcClient.right, rcClient.top };
+            if (rcBar.bottom < rcClient.top) {
+                rcBottom.top = rcBar.bottom;
+            }
+            FillRect(hdc, &rcBottom, br);
+        }
         DeleteObject(br);
-        ReleaseDC(hWnd, hdc);
     }
+
+    ReleaseDC(hWnd, hdc);
 }
 
 #if defined(_WIN32) && !defined(__APPLE__)
+HRESULT zp_dwm_set_window_attribute(HWND hwnd, DWORD attr, LPCVOID val, DWORD cb) {
+    typedef HRESULT (WINAPI *PFN_DwmSetWindowAttribute)(HWND, DWORD, LPCVOID, DWORD);
+    static PFN_DwmSetWindowAttribute s_fn = NULL;
+    static bool s_init = false;
+    if (!s_init) {
+        s_init = true;
+        HMODULE h = GetModuleHandleA("dwmapi.dll");
+        if (!h) h = LoadLibraryA("dwmapi.dll");
+        if (h) s_fn = (PFN_DwmSetWindowAttribute)(void*)GetProcAddress(h, "DwmSetWindowAttribute");
+    }
+    if (s_fn) return s_fn(hwnd, attr, val, cb);
+    return E_NOTIMPL;
+}
+
+HRESULT zp_set_window_theme(HWND hwnd, LPCWSTR subApp, LPCWSTR subId) {
+    typedef HRESULT (WINAPI *PFN_SetWindowTheme)(HWND, LPCWSTR, LPCWSTR);
+    static PFN_SetWindowTheme s_fn = NULL;
+    static bool s_init = false;
+    if (!s_init) {
+        s_init = true;
+        HMODULE h = GetModuleHandleA("uxtheme.dll");
+        if (!h) h = LoadLibraryA("uxtheme.dll");
+        if (h) s_fn = (PFN_SetWindowTheme)(void*)GetProcAddress(h, "SetWindowTheme");
+    }
+    if (s_fn) return s_fn(hwnd, subApp, subId);
+    return E_NOTIMPL;
+}
+
 void update_window_theme_attributes(HWND hwnd, bool is_dark) {
     BOOL dwm_dark = is_dark ? TRUE : FALSE;
-    DwmSetWindowAttribute(hwnd, 20, &dwm_dark, sizeof(dwm_dark));
-    DwmSetWindowAttribute(hwnd, 19, &dwm_dark, sizeof(dwm_dark));
+    zp_dwm_set_window_attribute(hwnd, 20, &dwm_dark, sizeof(dwm_dark));
+    zp_dwm_set_window_attribute(hwnd, 19, &dwm_dark, sizeof(dwm_dark));
 
     HMODULE hUxTheme = GetModuleHandleA("uxtheme.dll");
     if (!hUxTheme) hUxTheme = LoadLibraryA("uxtheme.dll");
@@ -1019,8 +1635,8 @@ void update_window_theme_attributes(HWND hwnd, bool is_dark) {
 void apply_control_dark_mode(HWND hwnd_ctrl, bool is_dark) {
     if (!hwnd_ctrl) return;
     BOOL dwm_dark = is_dark ? TRUE : FALSE;
-    DwmSetWindowAttribute(hwnd_ctrl, 20, &dwm_dark, sizeof(dwm_dark));
-    DwmSetWindowAttribute(hwnd_ctrl, 19, &dwm_dark, sizeof(dwm_dark));
+    zp_dwm_set_window_attribute(hwnd_ctrl, 20, &dwm_dark, sizeof(dwm_dark));
+    zp_dwm_set_window_attribute(hwnd_ctrl, 19, &dwm_dark, sizeof(dwm_dark));
 
     HMODULE hUxTheme = GetModuleHandleA("uxtheme.dll");
     if (!hUxTheme) hUxTheme = LoadLibraryA("uxtheme.dll");
@@ -1031,14 +1647,14 @@ void apply_control_dark_mode(HWND hwnd_ctrl, bool is_dark) {
             pAllowDarkModeForWindow(hwnd_ctrl, is_dark ? TRUE : FALSE);
         }
     }
-    SetWindowTheme(hwnd_ctrl, is_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+    zp_set_window_theme(hwnd_ctrl, is_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
 
     /* Recursively theme internal child windows of ComboBoxes (ComboLBox dropdown and Edit controls) */
     COMBOBOXINFO cbi = { sizeof(COMBOBOXINFO) };
     if (GetComboBoxInfo(hwnd_ctrl, &cbi)) {
         if (cbi.hwndList && cbi.hwndList != hwnd_ctrl) {
-            DwmSetWindowAttribute(cbi.hwndList, 20, &dwm_dark, sizeof(dwm_dark));
-            DwmSetWindowAttribute(cbi.hwndList, 19, &dwm_dark, sizeof(dwm_dark));
+            zp_dwm_set_window_attribute(cbi.hwndList, 20, &dwm_dark, sizeof(dwm_dark));
+            zp_dwm_set_window_attribute(cbi.hwndList, 19, &dwm_dark, sizeof(dwm_dark));
             if (hUxTheme) {
                 typedef BOOL (WINAPI *pfnAllowDarkModeForWindow)(HWND, BOOL);
                 pfnAllowDarkModeForWindow pAllowDarkModeForWindow = (pfnAllowDarkModeForWindow)(void*)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(133));
@@ -1046,11 +1662,11 @@ void apply_control_dark_mode(HWND hwnd_ctrl, bool is_dark) {
                     pAllowDarkModeForWindow(cbi.hwndList, is_dark ? TRUE : FALSE);
                 }
             }
-            SetWindowTheme(cbi.hwndList, is_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+            zp_set_window_theme(cbi.hwndList, is_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
         }
         if (cbi.hwndItem && cbi.hwndItem != hwnd_ctrl) {
-            DwmSetWindowAttribute(cbi.hwndItem, 20, &dwm_dark, sizeof(dwm_dark));
-            DwmSetWindowAttribute(cbi.hwndItem, 19, &dwm_dark, sizeof(dwm_dark));
+            zp_dwm_set_window_attribute(cbi.hwndItem, 20, &dwm_dark, sizeof(dwm_dark));
+            zp_dwm_set_window_attribute(cbi.hwndItem, 19, &dwm_dark, sizeof(dwm_dark));
             if (hUxTheme) {
                 typedef BOOL (WINAPI *pfnAllowDarkModeForWindow)(HWND, BOOL);
                 pfnAllowDarkModeForWindow pAllowDarkModeForWindow = (pfnAllowDarkModeForWindow)(void*)GetProcAddress(hUxTheme, MAKEINTRESOURCEA(133));
@@ -1058,11 +1674,19 @@ void apply_control_dark_mode(HWND hwnd_ctrl, bool is_dark) {
                     pAllowDarkModeForWindow(cbi.hwndItem, is_dark ? TRUE : FALSE);
                 }
             }
-            SetWindowTheme(cbi.hwndItem, is_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
+            zp_set_window_theme(cbi.hwndItem, is_dark ? L"DarkMode_Explorer" : L"Explorer", NULL);
         }
     }
 }
 #else
+HRESULT zp_dwm_set_window_attribute(HWND hwnd, DWORD attr, LPCVOID val, DWORD cb) {
+    (void)hwnd; (void)attr; (void)val; (void)cb;
+    return 0;
+}
+HRESULT zp_set_window_theme(HWND hwnd, LPCWSTR subApp, LPCWSTR subId) {
+    (void)hwnd; (void)subApp; (void)subId;
+    return 0;
+}
 void update_window_theme_attributes(HWND hwnd, bool is_dark) {
     (void)hwnd; (void)is_dark;
     DrawMenuBar(hwnd);
@@ -1535,12 +2159,15 @@ void reload_all_game_assets(void) {
             g_has_ball_imgs[i] = false;
         }
         g_ball_rows[i] = 1;
+        g_ball_cb_indices[i] = i % COLORBLIND_SYMBOL_COUNT;
     }
+    free_colorblind_symbols();
     g_preview_ball_color_count = DEFAULT_PREVIEW_BALL_COLORS;
 
     load_frog_sprite();
     load_coin_sprite();
     load_level_preview_assets();
+    load_colorblind_symbols();
 }
 
 void load_frog_sprite(void) {
@@ -1671,54 +2298,552 @@ void free_bgalpha(LevelBackgroundAlpha *ba) {
     }
 }
 
-void sync_cutout_image_names(void) {
-    for (int i = 0; i < g_cutout_count; ++i) {
-        if (g_cutout_count == 1) {
-            snprintf(g_cutouts[i].image_name, sizeof(g_cutouts[i].image_name), "tunnel");
-        } else {
-            snprintf(g_cutouts[i].image_name, sizeof(g_cutouts[i].image_name), "tunnel%d", i + 1);
+static bool zp_is_auto_indexed_name(const char *name, const char *prefix) {
+    if (!name || !name[0]) return true;
+    if (!prefix || !prefix[0]) return false;
+    size_t plen = strlen(prefix);
+    if (_strnicmp(name, prefix, plen) != 0) return false;
+    const char *tail = name + plen;
+    if (!*tail) return true;
+    for (const char *p = tail; *p; ++p) {
+        if (!isdigit((unsigned char)*p)) return false;
+    }
+    return true;
+}
+
+static bool zp_files_identical_bytes(const char *path_a, const char *path_b) {
+    if (!path_a || !path_a[0] || !path_b || !path_b[0]) return false;
+    FILE *fa = fopen(path_a, "rb");
+    FILE *fb = fopen(path_b, "rb");
+    if (!fa || !fb) {
+        if (fa) fclose(fa);
+        if (fb) fclose(fb);
+        return false;
+    }
+    fseek(fa, 0, SEEK_END);
+    long sza = ftell(fa);
+    fseek(fb, 0, SEEK_END);
+    long szb = ftell(fb);
+    if (sza <= 0 || sza != szb) {
+        fclose(fa);
+        fclose(fb);
+        return false;
+    }
+    rewind(fa);
+    rewind(fb);
+    uint8_t bufa[16384];
+    uint8_t bufb[16384];
+    bool same = true;
+    size_t n1, n2;
+    while ((n1 = fread(bufa, 1, sizeof(bufa), fa)) > 0) {
+        n2 = fread(bufb, 1, n1, fb);
+        if (n1 != n2 || memcmp(bufa, bufb, n1) != 0) {
+            same = false;
+            break;
         }
+    }
+    fclose(fa);
+    fclose(fb);
+    return same;
+}
+
+static bool zp_same_unresized_source(
+    const char *path_a, const CanvasImage *img_a, bool has_a,
+    const char *path_b, const CanvasImage *img_b, bool has_b
+) {
+    if (has_a && has_b && img_a && img_b &&
+        (img_a->width != img_b->width || img_a->height != img_b->height || img_a->frame_count != img_b->frame_count)) {
+        return false;
+    }
+    bool ra = (has_a && img_a && (img_a->orig_bits || img_a->webp_ctx) &&
+               (img_a->width != img_a->orig_width || img_a->height != img_a->orig_height));
+    bool rb = (has_b && img_b && (img_b->orig_bits || img_b->webp_ctx) &&
+               (img_b->width != img_b->orig_width || img_b->height != img_b->orig_height));
+    if (ra || rb) return false;
+
+    if (path_a && path_a[0] && path_b && path_b[0]) {
+        if (zupather_paths_equal(path_a, path_b)) return true;
+        if (zp_files_identical_bytes(path_a, path_b)) return true;
+    }
+    if (has_a && has_b && img_a && img_b && img_a->bits && img_b->bits &&
+        img_a->frame_count <= 1 && img_b->frame_count <= 1 &&
+        img_a->width > 0 && img_a->height > 0) {
+        size_t bytes = (size_t)img_a->width * (size_t)img_a->height * 4;
+        if (memcmp(img_a->bits, img_b->bits, bytes) == 0) return true;
+    }
+    return false;
+}
+
+static bool zp_cutout_name_used_elsewhere(int self_idx, const char *cand) {
+    for (int j = 0; j < g_cutout_count; ++j) {
+        if (j != self_idx && g_cutouts[j].image_name[0] && _stricmp(g_cutouts[j].image_name, cand) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool zp_sprite_name_used_elsewhere(int self_idx, const char *cand) {
+    for (int j = 0; j < g_sprite_count; ++j) {
+        if (j != self_idx && g_sprites[j].image_name[0] && _stricmp(g_sprites[j].image_name, cand) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool zp_bgalpha_name_used_elsewhere(int self_idx, const char *cand) {
+    for (int j = 0; j < g_bg_alpha_count; ++j) {
+        if (j != self_idx && g_bg_alphas[j].image_name[0] && _stricmp(g_bg_alphas[j].image_name, cand) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void zp_extract_local_stem_from_custom(const char *raw_path, const char *fallback, bool strip_underscore, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    out[0] = '\0';
+    if (!raw_path || !raw_path[0]) {
+        snprintf(out, out_sz, "%s", (fallback && fallback[0]) ? fallback : "asset");
+        return;
+    }
+    const char *p1 = strrchr(raw_path, '/');
+    const char *p2 = strrchr(raw_path, '\\');
+    const char *bn = (p1 && p2) ? (p1 > p2 ? p1 + 1 : p2 + 1)
+                   : (p1 ? p1 + 1 : (p2 ? p2 + 1 : raw_path));
+    if (strip_underscore && bn[0] == '_') bn++;
+    char raw[128];
+    snprintf(raw, sizeof(raw), "%s", bn);
+    char *dot = strrchr(raw, '.');
+    if (dot) {
+        const char *ext = dot + 1;
+        if (_stricmp(ext, "png") == 0 || _stricmp(ext, "jpg") == 0 || _stricmp(ext, "jpeg") == 0 ||
+            _stricmp(ext, "gif") == 0 || _stricmp(ext, "webp") == 0 || _stricmp(ext, "bmp") == 0) {
+            *dot = '\0';
+        }
+    }
+    size_t d = 0;
+    for (size_t i = 0; raw[i] && d + 1 < out_sz; ++i) {
+        unsigned char c = (unsigned char)raw[i];
+        if (isalnum(c) || c == '_' || c == '-') out[d++] = (char)c;
+        else out[d++] = '_';
+    }
+    out[d] = '\0';
+    if (!out[0]) {
+        snprintf(out, out_sz, "%s", (fallback && fallback[0]) ? fallback : "asset");
+    }
+}
+
+void sync_cutout_image_names(void) {
+    /* 0. Localize any resolved external custom paths into unique bare local names */
+    char orig_custom[MAX_CUTOUTS][128];
+    memset(orig_custom, 0, sizeof(orig_custom));
+    for (int i = 0; i < g_cutout_count; ++i) {
+        if (!zupather_is_custom_asset_path(g_cutouts[i].image_name)) continue;
+        const char *pi = g_cutouts[i].source_filepath[0] ? g_cutouts[i].source_filepath : g_cutouts[i].img.filepath;
+        bool has_media = (g_cutouts[i].has_img && g_cutouts[i].img.hbm) ||
+                         (pi[0] && GetFileAttributesA(pi) != INVALID_FILE_ATTRIBUTES);
+        if (!has_media) continue;
+        snprintf(orig_custom[i], sizeof(orig_custom[i]), "%s", g_cutouts[i].image_name);
+
+        bool matched = false;
+        for (int j = 0; j < i; ++j) {
+            if (orig_custom[j][0] && _stricmp(orig_custom[j], orig_custom[i]) == 0 &&
+                !zupather_is_custom_asset_path(g_cutouts[j].image_name)) {
+                snprintf(g_cutouts[i].image_name, sizeof(g_cutouts[i].image_name), "%s", g_cutouts[j].image_name);
+                matched = true;
+                break;
+            }
+            if (!g_cutouts[j].image_name[0] || zupather_is_custom_asset_path(g_cutouts[j].image_name)) continue;
+            const char *pj = g_cutouts[j].source_filepath[0] ? g_cutouts[j].source_filepath : g_cutouts[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_cutouts[i].img, g_cutouts[i].has_img, pj, &g_cutouts[j].img, g_cutouts[j].has_img)) {
+                snprintf(g_cutouts[i].image_name, sizeof(g_cutouts[i].image_name), "%s", g_cutouts[j].image_name);
+                matched = true;
+                break;
+            }
+        }
+        if (matched) continue;
+
+        char base_stem[128];
+        zp_extract_local_stem_from_custom(orig_custom[i], "tunnel", true, base_stem, sizeof(base_stem));
+        char cand[128];
+        snprintf(cand, sizeof(cand), "%s", base_stem);
+        int suf = 2;
+        while (zp_cutout_name_used_elsewhere(i, cand)) {
+            snprintf(cand, sizeof(cand), "%s%d", base_stem, suf++);
+        }
+        snprintf(g_cutouts[i].image_name, sizeof(g_cutouts[i].image_name), "%s", cand);
+    }
+
+    /* 1. Unify already-named auto-indexed cutouts if their underlying image bytes/pixels match */
+    for (int i = 0; i < g_cutout_count; ++i) {
+        if (!g_cutouts[i].image_name[0] || zupather_is_custom_asset_path(g_cutouts[i].image_name)) continue;
+        if (!zp_is_auto_indexed_name(g_cutouts[i].image_name, "tunnel")) continue;
+        const char *pi = g_cutouts[i].source_filepath[0] ? g_cutouts[i].source_filepath : g_cutouts[i].img.filepath;
+        for (int j = 0; j < i; ++j) {
+            if (!g_cutouts[j].image_name[0] || zupather_is_custom_asset_path(g_cutouts[j].image_name)) continue;
+            if (_stricmp(g_cutouts[i].image_name, g_cutouts[j].image_name) == 0) break;
+            const char *pj = g_cutouts[j].source_filepath[0] ? g_cutouts[j].source_filepath : g_cutouts[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_cutouts[i].img, g_cutouts[i].has_img, pj, &g_cutouts[j].img, g_cutouts[j].has_img)) {
+                snprintf(g_cutouts[i].image_name, sizeof(g_cutouts[i].image_name), "%s", g_cutouts[j].image_name);
+                break;
+            }
+        }
+    }
+
+    /* 2. Reuse existing name from earlier cutout sharing same unresized source file */
+    for (int i = 0; i < g_cutout_count; ++i) {
+        if (g_cutouts[i].image_name[0]) continue;
+        const char *pi = g_cutouts[i].source_filepath[0] ? g_cutouts[i].source_filepath : g_cutouts[i].img.filepath;
+        for (int j = 0; j < i; ++j) {
+            if (!g_cutouts[j].image_name[0]) continue;
+            const char *pj = g_cutouts[j].source_filepath[0] ? g_cutouts[j].source_filepath : g_cutouts[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_cutouts[i].img, g_cutouts[i].has_img, pj, &g_cutouts[j].img, g_cutouts[j].has_img)) {
+                snprintf(g_cutouts[i].image_name, sizeof(g_cutouts[i].image_name), "%s", g_cutouts[j].image_name);
+                break;
+            }
+        }
+    }
+
+    /* 2. Count unique unnamed groups + existing named count */
+    int unique_total = 0;
+    for (int i = 0; i < g_cutout_count; ++i) {
+        const char *pi = g_cutouts[i].source_filepath[0] ? g_cutouts[i].source_filepath : g_cutouts[i].img.filepath;
+        bool dup = false;
+        for (int j = 0; j < i; ++j) {
+            if (g_cutouts[i].image_name[0] && g_cutouts[j].image_name[0] &&
+                _stricmp(g_cutouts[i].image_name, g_cutouts[j].image_name) == 0) {
+                dup = true; break;
+            }
+            const char *pj = g_cutouts[j].source_filepath[0] ? g_cutouts[j].source_filepath : g_cutouts[j].img.filepath;
+            if (!g_cutouts[i].image_name[0] && !g_cutouts[j].image_name[0] &&
+                zp_same_unresized_source(pi, &g_cutouts[i].img, g_cutouts[i].has_img, pj, &g_cutouts[j].img, g_cutouts[j].has_img)) {
+                dup = true; break;
+            }
+        }
+        if (!dup) unique_total++;
+    }
+
+    int seq = 1;
+    for (int i = 0; i < g_cutout_count; ++i) {
+        if (g_cutouts[i].image_name[0]) continue;
+        const char *pi = g_cutouts[i].source_filepath[0] ? g_cutouts[i].source_filepath : g_cutouts[i].img.filepath;
+        for (int j = 0; j < i; ++j) {
+            if (!g_cutouts[j].image_name[0]) continue;
+            const char *pj = g_cutouts[j].source_filepath[0] ? g_cutouts[j].source_filepath : g_cutouts[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_cutouts[i].img, g_cutouts[i].has_img, pj, &g_cutouts[j].img, g_cutouts[j].has_img)) {
+                snprintf(g_cutouts[i].image_name, sizeof(g_cutouts[i].image_name), "%s", g_cutouts[j].image_name);
+                break;
+            }
+        }
+        if (g_cutouts[i].image_name[0]) continue;
+        char cand[128];
+        if (unique_total <= 1 && !zp_cutout_name_used_elsewhere(i, "tunnel")) {
+            snprintf(cand, sizeof(cand), "tunnel");
+        } else {
+            do {
+                snprintf(cand, sizeof(cand), "tunnel%d", seq++);
+            } while (zp_cutout_name_used_elsewhere(i, cand));
+        }
+        snprintf(g_cutouts[i].image_name, sizeof(g_cutouts[i].image_name), "%s", cand);
     }
 }
 
 void sync_sprite_image_names(void) {
-    int sprite_count = 0;
-    int overlay_count = 0;
+    /* 0. Localize any resolved external custom paths into unique bare local names */
+    char orig_custom[MAX_SPRITES][128];
+    memset(orig_custom, 0, sizeof(orig_custom));
     for (int i = 0; i < g_sprite_count; ++i) {
-        int pri = overlay_effective_pri(g_sprites[i].pri);
-        if (pri >= 10) overlay_count++;
-        else sprite_count++;
-    }
+        if (!zupather_is_custom_asset_path(g_sprites[i].image_name)) continue;
+        const char *pi = g_sprites[i].source_filepath[0] ? g_sprites[i].source_filepath : g_sprites[i].img.filepath;
+        bool has_media = (g_sprites[i].has_img && g_sprites[i].img.hbm) ||
+                         (pi[0] && GetFileAttributesA(pi) != INVALID_FILE_ATTRIBUTES);
+        if (!has_media) continue;
+        snprintf(orig_custom[i], sizeof(orig_custom[i]), "%s", g_sprites[i].image_name);
+        bool is_ov_i = (overlay_effective_pri(g_sprites[i].pri) >= 10);
 
-    int cur_s = 0;
-    int cur_o = 0;
-    for (int i = 0; i < g_sprite_count; ++i) {
-        int pri = overlay_effective_pri(g_sprites[i].pri);
-        if (pri >= 10) {
-            cur_o++;
-            if (overlay_count == 1) {
-                snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "overlay");
-            } else {
-                snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "overlay%d", cur_o);
+        bool matched = false;
+        for (int j = 0; j < i; ++j) {
+            if (orig_custom[j][0] && _stricmp(orig_custom[j], orig_custom[i]) == 0 &&
+                !zupather_is_custom_asset_path(g_sprites[j].image_name)) {
+                snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "%s", g_sprites[j].image_name);
+                matched = true;
+                break;
             }
-        } else {
-            cur_s++;
-            if (sprite_count == 1) {
-                snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "sprite");
-            } else {
-                snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "sprite%d", cur_s);
+            bool is_ov_j = (overlay_effective_pri(g_sprites[j].pri) >= 10);
+            if (is_ov_i != is_ov_j) continue;
+            if (!g_sprites[j].image_name[0] || zupather_is_custom_asset_path(g_sprites[j].image_name)) continue;
+            const char *pj = g_sprites[j].source_filepath[0] ? g_sprites[j].source_filepath : g_sprites[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_sprites[i].img, g_sprites[i].has_img, pj, &g_sprites[j].img, g_sprites[j].has_img)) {
+                snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "%s", g_sprites[j].image_name);
+                matched = true;
+                break;
             }
         }
+        if (matched) continue;
+
+        if (is_ov_i) {
+            /* Overlays (pri >= 10) always use clean standardized overlay / overlay1..N naming */
+            g_sprites[i].image_name[0] = '\0';
+        } else {
+            char base_stem[128];
+            zp_extract_local_stem_from_custom(orig_custom[i], "sprite", true, base_stem, sizeof(base_stem));
+            char cand[128];
+            snprintf(cand, sizeof(cand), "%s", base_stem);
+            int suf = 2;
+            while (zp_sprite_name_used_elsewhere(i, cand)) {
+                snprintf(cand, sizeof(cand), "%s%d", base_stem, suf++);
+            }
+            snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "%s", cand);
+        }
+    }
+
+    /* 1. Clear auto-indexed names from the wrong pri category (pri >= 10 must be overlay*, pri < 10 must be sprite*) */
+    for (int i = 0; i < g_sprite_count; ++i) {
+        if (!g_sprites[i].image_name[0] || zupather_is_custom_asset_path(g_sprites[i].image_name)) continue;
+        bool is_ov = (overlay_effective_pri(g_sprites[i].pri) >= 10);
+        if (is_ov && zp_is_auto_indexed_name(g_sprites[i].image_name, "sprite")) {
+            g_sprites[i].image_name[0] = '\0';
+        } else if (!is_ov && zp_is_auto_indexed_name(g_sprites[i].image_name, "overlay")) {
+            g_sprites[i].image_name[0] = '\0';
+        }
+    }
+
+    /* 1b. Unify already-named auto-indexed sprites/overlays if underlying image bytes/pixels match */
+    for (int i = 0; i < g_sprite_count; ++i) {
+        if (!g_sprites[i].image_name[0] || zupather_is_custom_asset_path(g_sprites[i].image_name)) continue;
+        bool is_ov_i = (overlay_effective_pri(g_sprites[i].pri) >= 10);
+        if (!zp_is_auto_indexed_name(g_sprites[i].image_name, is_ov_i ? "overlay" : "sprite")) continue;
+        const char *pi = g_sprites[i].source_filepath[0] ? g_sprites[i].source_filepath : g_sprites[i].img.filepath;
+        for (int j = 0; j < i; ++j) {
+            if (!g_sprites[j].image_name[0] || zupather_is_custom_asset_path(g_sprites[j].image_name)) continue;
+            bool is_ov_j = (overlay_effective_pri(g_sprites[j].pri) >= 10);
+            if (is_ov_i != is_ov_j) continue;
+            if (_stricmp(g_sprites[i].image_name, g_sprites[j].image_name) == 0) break;
+            const char *pj = g_sprites[j].source_filepath[0] ? g_sprites[j].source_filepath : g_sprites[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_sprites[i].img, g_sprites[i].has_img, pj, &g_sprites[j].img, g_sprites[j].has_img)) {
+                snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "%s", g_sprites[j].image_name);
+                break;
+            }
+        }
+    }
+
+    /* 2. Reuse existing name from earlier sprite in same category with identical unresized source file */
+    for (int i = 0; i < g_sprite_count; ++i) {
+        if (g_sprites[i].image_name[0]) continue;
+        bool is_ov_i = (overlay_effective_pri(g_sprites[i].pri) >= 10);
+        const char *pi = g_sprites[i].source_filepath[0] ? g_sprites[i].source_filepath : g_sprites[i].img.filepath;
+        for (int j = 0; j < i; ++j) {
+            if (!g_sprites[j].image_name[0]) continue;
+            bool is_ov_j = (overlay_effective_pri(g_sprites[j].pri) >= 10);
+            if (is_ov_i != is_ov_j) continue;
+            const char *pj = g_sprites[j].source_filepath[0] ? g_sprites[j].source_filepath : g_sprites[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_sprites[i].img, g_sprites[i].has_img, pj, &g_sprites[j].img, g_sprites[j].has_img)) {
+                snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "%s", g_sprites[j].image_name);
+                break;
+            }
+        }
+    }
+
+    /* 2b. Re-normalize auto-indexed overlay names (overlay when 1 unique, overlay1/overlay2/... when > 1) */
+    char prev_auto_ov_name[MAX_SPRITES][128];
+    memset(prev_auto_ov_name, 0, sizeof(prev_auto_ov_name));
+    for (int i = 0; i < g_sprite_count; ++i) {
+        bool is_ov_i = (overlay_effective_pri(g_sprites[i].pri) >= 10);
+        if (is_ov_i && g_sprites[i].image_name[0] && !zupather_is_custom_asset_path(g_sprites[i].image_name) &&
+            zp_is_auto_indexed_name(g_sprites[i].image_name, "overlay")) {
+            snprintf(prev_auto_ov_name[i], sizeof(prev_auto_ov_name[i]), "%s", g_sprites[i].image_name);
+            g_sprites[i].image_name[0] = '\0';
+        }
+    }
+
+    /* 3. Count unique local overlay/sprite assets across groups */
+    int unique_sprite_total = 0;
+    int unique_overlay_total = 0;
+    for (int i = 0; i < g_sprite_count; ++i) {
+        bool is_ov_i = (overlay_effective_pri(g_sprites[i].pri) >= 10);
+        const char *pi = g_sprites[i].source_filepath[0] ? g_sprites[i].source_filepath : g_sprites[i].img.filepath;
+        bool dup = false;
+        for (int j = 0; j < i; ++j) {
+            bool is_ov_j = (overlay_effective_pri(g_sprites[j].pri) >= 10);
+            if (is_ov_i != is_ov_j) continue;
+            if (g_sprites[i].image_name[0] && g_sprites[j].image_name[0] &&
+                _stricmp(g_sprites[i].image_name, g_sprites[j].image_name) == 0) {
+                dup = true; break;
+            }
+            if (is_ov_i && prev_auto_ov_name[i][0] && prev_auto_ov_name[j][0] &&
+                _stricmp(prev_auto_ov_name[i], prev_auto_ov_name[j]) == 0) {
+                dup = true; break;
+            }
+            const char *pj = g_sprites[j].source_filepath[0] ? g_sprites[j].source_filepath : g_sprites[j].img.filepath;
+            if (!g_sprites[i].image_name[0] && !g_sprites[j].image_name[0] &&
+                zp_same_unresized_source(pi, &g_sprites[i].img, g_sprites[i].has_img, pj, &g_sprites[j].img, g_sprites[j].has_img)) {
+                dup = true; break;
+            }
+        }
+        if (!dup) {
+            if (is_ov_i) unique_overlay_total++;
+            else unique_sprite_total++;
+        }
+    }
+
+    /* 4. Assign auto-names for remaining unnamed entries while deduplicating shared source files */
+    int cur_s = 1;
+    int cur_o = 1;
+    for (int i = 0; i < g_sprite_count; ++i) {
+        if (g_sprites[i].image_name[0]) continue;
+        bool is_ov_i = (overlay_effective_pri(g_sprites[i].pri) >= 10);
+        const char *pi = g_sprites[i].source_filepath[0] ? g_sprites[i].source_filepath : g_sprites[i].img.filepath;
+        for (int j = 0; j < i; ++j) {
+            if (!g_sprites[j].image_name[0]) continue;
+            bool is_ov_j = (overlay_effective_pri(g_sprites[j].pri) >= 10);
+            if (is_ov_i != is_ov_j) continue;
+            if (is_ov_i && prev_auto_ov_name[i][0] && prev_auto_ov_name[j][0] &&
+                _stricmp(prev_auto_ov_name[i], prev_auto_ov_name[j]) == 0) {
+                snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "%s", g_sprites[j].image_name);
+                break;
+            }
+            const char *pj = g_sprites[j].source_filepath[0] ? g_sprites[j].source_filepath : g_sprites[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_sprites[i].img, g_sprites[i].has_img, pj, &g_sprites[j].img, g_sprites[j].has_img)) {
+                snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "%s", g_sprites[j].image_name);
+                break;
+            }
+        }
+        if (g_sprites[i].image_name[0]) continue;
+
+        char cand[128];
+        if (is_ov_i) {
+            if (unique_overlay_total <= 1 && !zp_sprite_name_used_elsewhere(i, "overlay")) {
+                snprintf(cand, sizeof(cand), "overlay");
+            } else {
+                do {
+                    snprintf(cand, sizeof(cand), "overlay%d", cur_o++);
+                } while (zp_sprite_name_used_elsewhere(i, cand));
+            }
+        } else {
+            if (unique_sprite_total <= 1 && !zp_sprite_name_used_elsewhere(i, "sprite")) {
+                snprintf(cand, sizeof(cand), "sprite");
+            } else {
+                do {
+                    snprintf(cand, sizeof(cand), "sprite%d", cur_s++);
+                } while (zp_sprite_name_used_elsewhere(i, cand));
+            }
+        }
+        snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "%s", cand);
     }
 }
 
 void sync_bgalpha_image_names(void) {
+    /* 0. Localize any resolved external custom paths into unique bare local names */
+    char orig_custom[MAX_BG_ALPHAS][128];
+    memset(orig_custom, 0, sizeof(orig_custom));
     for (int i = 0; i < g_bg_alpha_count; ++i) {
-        if (g_bg_alpha_count == 1) {
-            snprintf(g_bg_alphas[i].image_name, sizeof(g_bg_alphas[i].image_name), "quake");
-        } else {
-            snprintf(g_bg_alphas[i].image_name, sizeof(g_bg_alphas[i].image_name), "quake%d", i + 1);
+        if (!zupather_is_custom_asset_path(g_bg_alphas[i].image_name)) continue;
+        const char *pi = g_bg_alphas[i].source_filepath[0] ? g_bg_alphas[i].source_filepath : g_bg_alphas[i].img.filepath;
+        bool has_media = (g_bg_alphas[i].has_img && g_bg_alphas[i].img.hbm) ||
+                         (pi[0] && GetFileAttributesA(pi) != INVALID_FILE_ATTRIBUTES);
+        if (!has_media) continue;
+        snprintf(orig_custom[i], sizeof(orig_custom[i]), "%s", g_bg_alphas[i].image_name);
+
+        bool matched = false;
+        for (int j = 0; j < i; ++j) {
+            if (orig_custom[j][0] && _stricmp(orig_custom[j], orig_custom[i]) == 0 &&
+                !zupather_is_custom_asset_path(g_bg_alphas[j].image_name)) {
+                snprintf(g_bg_alphas[i].image_name, sizeof(g_bg_alphas[i].image_name), "%s", g_bg_alphas[j].image_name);
+                matched = true;
+                break;
+            }
+            if (!g_bg_alphas[j].image_name[0] || zupather_is_custom_asset_path(g_bg_alphas[j].image_name)) continue;
+            const char *pj = g_bg_alphas[j].source_filepath[0] ? g_bg_alphas[j].source_filepath : g_bg_alphas[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_bg_alphas[i].img, g_bg_alphas[i].has_img, pj, &g_bg_alphas[j].img, g_bg_alphas[j].has_img)) {
+                snprintf(g_bg_alphas[i].image_name, sizeof(g_bg_alphas[i].image_name), "%s", g_bg_alphas[j].image_name);
+                matched = true;
+                break;
+            }
         }
+        if (matched) continue;
+
+        char base_stem[128];
+        zp_extract_local_stem_from_custom(orig_custom[i], "quake", true, base_stem, sizeof(base_stem));
+        char cand[128];
+        snprintf(cand, sizeof(cand), "%s", base_stem);
+        int suf = 2;
+        while (zp_bgalpha_name_used_elsewhere(i, cand)) {
+            snprintf(cand, sizeof(cand), "%s%d", base_stem, suf++);
+        }
+        snprintf(g_bg_alphas[i].image_name, sizeof(g_bg_alphas[i].image_name), "%s", cand);
+    }
+
+    /* 1. Unify already-named auto-indexed bgalphas if underlying image bytes/pixels match */
+    for (int i = 0; i < g_bg_alpha_count; ++i) {
+        if (!g_bg_alphas[i].image_name[0] || zupather_is_custom_asset_path(g_bg_alphas[i].image_name)) continue;
+        if (!zp_is_auto_indexed_name(g_bg_alphas[i].image_name, "quake")) continue;
+        const char *pi = g_bg_alphas[i].source_filepath[0] ? g_bg_alphas[i].source_filepath : g_bg_alphas[i].img.filepath;
+        for (int j = 0; j < i; ++j) {
+            if (!g_bg_alphas[j].image_name[0] || zupather_is_custom_asset_path(g_bg_alphas[j].image_name)) continue;
+            if (_stricmp(g_bg_alphas[i].image_name, g_bg_alphas[j].image_name) == 0) break;
+            const char *pj = g_bg_alphas[j].source_filepath[0] ? g_bg_alphas[j].source_filepath : g_bg_alphas[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_bg_alphas[i].img, g_bg_alphas[i].has_img, pj, &g_bg_alphas[j].img, g_bg_alphas[j].has_img)) {
+                snprintf(g_bg_alphas[i].image_name, sizeof(g_bg_alphas[i].image_name), "%s", g_bg_alphas[j].image_name);
+                break;
+            }
+        }
+    }
+
+    for (int i = 0; i < g_bg_alpha_count; ++i) {
+        if (g_bg_alphas[i].image_name[0]) continue;
+        const char *pi = g_bg_alphas[i].source_filepath[0] ? g_bg_alphas[i].source_filepath : g_bg_alphas[i].img.filepath;
+        for (int j = 0; j < i; ++j) {
+            if (!g_bg_alphas[j].image_name[0]) continue;
+            const char *pj = g_bg_alphas[j].source_filepath[0] ? g_bg_alphas[j].source_filepath : g_bg_alphas[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_bg_alphas[i].img, g_bg_alphas[i].has_img, pj, &g_bg_alphas[j].img, g_bg_alphas[j].has_img)) {
+                snprintf(g_bg_alphas[i].image_name, sizeof(g_bg_alphas[i].image_name), "%s", g_bg_alphas[j].image_name);
+                break;
+            }
+        }
+    }
+
+    int unique_total = 0;
+    for (int i = 0; i < g_bg_alpha_count; ++i) {
+        const char *pi = g_bg_alphas[i].source_filepath[0] ? g_bg_alphas[i].source_filepath : g_bg_alphas[i].img.filepath;
+        bool dup = false;
+        for (int j = 0; j < i; ++j) {
+            if (g_bg_alphas[i].image_name[0] && g_bg_alphas[j].image_name[0] &&
+                _stricmp(g_bg_alphas[i].image_name, g_bg_alphas[j].image_name) == 0) {
+                dup = true; break;
+            }
+            const char *pj = g_bg_alphas[j].source_filepath[0] ? g_bg_alphas[j].source_filepath : g_bg_alphas[j].img.filepath;
+            if (!g_bg_alphas[i].image_name[0] && !g_bg_alphas[j].image_name[0] &&
+                zp_same_unresized_source(pi, &g_bg_alphas[i].img, g_bg_alphas[i].has_img, pj, &g_bg_alphas[j].img, g_bg_alphas[j].has_img)) {
+                dup = true; break;
+            }
+        }
+        if (!dup) unique_total++;
+    }
+
+    int seq = 1;
+    for (int i = 0; i < g_bg_alpha_count; ++i) {
+        if (g_bg_alphas[i].image_name[0]) continue;
+        const char *pi = g_bg_alphas[i].source_filepath[0] ? g_bg_alphas[i].source_filepath : g_bg_alphas[i].img.filepath;
+        for (int j = 0; j < i; ++j) {
+            if (!g_bg_alphas[j].image_name[0]) continue;
+            const char *pj = g_bg_alphas[j].source_filepath[0] ? g_bg_alphas[j].source_filepath : g_bg_alphas[j].img.filepath;
+            if (zp_same_unresized_source(pi, &g_bg_alphas[i].img, g_bg_alphas[i].has_img, pj, &g_bg_alphas[j].img, g_bg_alphas[j].has_img)) {
+                snprintf(g_bg_alphas[i].image_name, sizeof(g_bg_alphas[i].image_name), "%s", g_bg_alphas[j].image_name);
+                break;
+            }
+        }
+        if (g_bg_alphas[i].image_name[0]) continue;
+        char cand[128];
+        if (unique_total <= 1 && !zp_bgalpha_name_used_elsewhere(i, "quake")) {
+            snprintf(cand, sizeof(cand), "quake");
+        } else {
+            do {
+                snprintf(cand, sizeof(cand), "quake%d", seq++);
+            } while (zp_bgalpha_name_used_elsewhere(i, cand));
+        }
+        snprintf(g_bg_alphas[i].image_name, sizeof(g_bg_alphas[i].image_name), "%s", cand);
     }
 }
 
@@ -1734,6 +2859,7 @@ void free_pending_cutout(void) {
     g_pending_cutout_filepath[0] = '\0';
     g_pending_cutout_blend_mode = 0;
     g_pending_cutout_xml_order = -1;
+    g_pending_cutout_when[0] = '\0';
 }
 
 void free_pending_sprite(void) {
@@ -1743,7 +2869,9 @@ void free_pending_sprite(void) {
     }
     g_pending_sprite_filepath[0] = '\0';
     g_pending_sprite_blend_mode = 0;
+    g_pending_sprite_opacity = 1.0f;
     g_pending_sprite_xml_order = -1;
+    g_pending_sprite_when[0] = '\0';
 }
 
 int overlay_effective_pri(int raw_pri) {
@@ -2555,6 +3683,24 @@ static bool try_load_zuma_ball_in_dir(const char *dir, const char *stem, CanvasI
     return load_zuma_game_image_with_alpha(dir, stem, "_ballalpha", out_img);
 }
 
+static int resolve_ball_cb_index_from_stem(const char *stem, int fallback_idx) {
+    if (stem && stem[0]) {
+        if (strstr(stem, "Blue")   || strstr(stem, "blue"))   return 0;
+        if (strstr(stem, "Yellow") || strstr(stem, "yellow")) return 1;
+        if (strstr(stem, "Red")    || strstr(stem, "red"))    return 2;
+        if (strstr(stem, "Green")  || strstr(stem, "green"))  return 3;
+        if (strstr(stem, "Purple") || strstr(stem, "purple")) return 4;
+        if (strstr(stem, "White")  || strstr(stem, "white"))  return 5;
+        if (strstr(stem, "Orange") || strstr(stem, "orange")) return 6;
+        if (strstr(stem, "Navy")   || strstr(stem, "navy"))   return 7;
+        if (strstr(stem, "Cyan")   || strstr(stem, "cyan"))   return 8;
+        if (strstr(stem, "Black")  || strstr(stem, "black"))  return 9;
+        if (strstr(stem, "Cream")  || strstr(stem, "cream"))  return 10;
+        if (strstr(stem, "Brown")  || strstr(stem, "brown"))  return 11;
+    }
+    return ((fallback_idx % COLORBLIND_SYMBOL_COUNT) + COLORBLIND_SYMBOL_COUNT) % COLORBLIND_SYMBOL_COUNT;
+}
+
 void load_level_preview_assets(void) {
     static bool s_prev_loaded = false;
     static bool s_prev_use_zuma = false;
@@ -2571,6 +3717,7 @@ void load_level_preview_assets(void) {
                 g_has_ball_imgs[i] = false;
             }
             g_ball_rows[i] = 1;
+            g_ball_cb_indices[i] = i % COLORBLIND_SYMBOL_COUNT;
         }
         if (g_has_skull_img) {
             image_free(&g_skull_img);
@@ -2665,6 +3812,7 @@ void load_level_preview_assets(void) {
                         rows = tmp.height / tmp.width;
                     }
                     g_ball_rows[loaded_count] = (rows > 0) ? rows : 1;
+                    g_ball_cb_indices[loaded_count] = resolve_ball_cb_index_from_stem(cands[i].stem, loaded_count);
                     loaded_count++;
                 }
             }
@@ -2688,6 +3836,7 @@ void load_level_preview_assets(void) {
                 if (image_load_from_resource(IDR_SPRITE_BALL_BASE + i, &g_ball_imgs[i])) {
                     g_has_ball_imgs[i] = true;
                     g_ball_rows[i] = (g_ball_imgs[i].height > g_ball_imgs[i].width && g_ball_imgs[i].width > 0) ? (g_ball_imgs[i].height / g_ball_imgs[i].width) : 1;
+                    g_ball_cb_indices[i] = resolve_ball_cb_index_from_stem(s_default_balls[i], i);
                     continue;
                 }
 
@@ -2703,6 +3852,7 @@ void load_level_preview_assets(void) {
                 }
                 if (g_has_ball_imgs[i]) {
                     g_ball_rows[i] = (g_ball_imgs[i].height > g_ball_imgs[i].width && g_ball_imgs[i].width > 0) ? (g_ball_imgs[i].height / g_ball_imgs[i].width) : 1;
+                    g_ball_cb_indices[i] = resolve_ball_cb_index_from_stem(s_default_balls[i], i);
                 }
             }
         }
@@ -2744,6 +3894,7 @@ void enter_preview_mode(HWND hwnd) {
     if (g_edit_cv_w) ShowWindow(g_edit_cv_w, SW_HIDE);
     if (g_edit_cv_h) ShowWindow(g_edit_cv_h, SW_HIDE);
     if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+    if (g_edit_overlay_opacity) ShowWindow(g_edit_overlay_opacity, SW_HIDE);
 
     deselect_all_objects();
     deselect_all_canvas_handles();
@@ -2762,25 +3913,23 @@ void enter_preview_mode(HWND hwnd) {
 }
 
 void sync_level_preview_state(void) {
-    bool is_preview_mode = (!g_mode_canvas && !g_mode_element && !g_mode_curve && !g_mode_overlay);
-    if (is_preview_mode) {
-        g_level_preview_active = g_level_preview_stored_state;
-    } else {
-        g_level_preview_active = false;
-    }
+    g_level_preview_active = g_show_rolling_balls;
+    g_level_preview_stored_state = g_show_rolling_balls;
 }
 
 void toggle_level_preview(HWND hwnd) {
     if (!g_has_canvas) return;
-    g_level_preview_stored_state = !g_level_preview_stored_state;
-    bool is_preview_mode = (!g_mode_canvas && !g_mode_element && !g_mode_curve && !g_mode_overlay);
-    if (g_level_preview_stored_state && !is_preview_mode) {
-        enter_preview_mode(hwnd);
-    }
+    g_show_rolling_balls = !g_show_rolling_balls;
     sync_level_preview_state();
-    if (g_level_preview_active) {
+    if (g_show_rolling_balls) {
         g_preview_anim_distance = 0.0f;
         g_preview_elapsed_ms = 0;
+        load_level_preview_assets();
+    }
+    HMENU hmenu = hwnd ? GetMenu(hwnd) : NULL;
+    if (hmenu) {
+        CheckMenuItem(hmenu, ID_MENU_LEVEL_PREVIEW, g_show_rolling_balls ? MF_CHECKED : MF_UNCHECKED);
+        CheckMenuItem(hmenu, ID_MENU_VIEW_ROLLING_BALLS, g_show_rolling_balls ? MF_CHECKED : MF_UNCHECKED);
     }
     InvalidateRect(hwnd, NULL, FALSE);
     update_status_bar();
@@ -2844,53 +3993,99 @@ void sync_canvas_title_everywhere(const char *new_title, HWND sender_hwnd) {
     s_in_title_sync = false;
 }
 
-bool resolve_cutout_image_in_folder(const char *folder, const char *image_name, CanvasImage *out_img) {
-    if (!folder || !folder[0] || !image_name || !image_name[0]) return false;
-    const char *prefixes[] = {"_", ""};
-    const char *exts[] = {"gif", "png", "jpg", "jpeg", "webp", "bmp"};
+static void zp_split_rel_dir_base(const char *raw_name, char *out_dir, size_t dir_sz, char *out_base, size_t base_sz) {
+    if (out_dir && dir_sz > 0) out_dir[0] = '\0';
+    if (out_base && base_sz > 0) out_base[0] = '\0';
+    if (!raw_name || !raw_name[0]) return;
+    char norm[256];
+    snprintf(norm, sizeof(norm), "%s", raw_name);
+    for (int i = 0; norm[i]; ++i) {
+        if (norm[i] == '\\') norm[i] = '/';
+    }
+    const char *slash = strrchr(norm, '/');
+    if (slash) {
+        size_t dl = (size_t)(slash - norm + 1);
+        if (out_dir && dir_sz > 0) {
+            if (dl >= dir_sz) dl = dir_sz - 1;
+            memcpy(out_dir, norm, dl);
+            out_dir[dl] = '\0';
+        }
+        const char *bn = slash + 1;
+        if (*bn == '_') bn++;
+        if (out_base && base_sz > 0) {
+            snprintf(out_base, base_sz, "%s", bn);
+        }
+    } else {
+        const char *bn = (norm[0] == '_') ? (norm + 1) : norm;
+        if (out_base && base_sz > 0) {
+            snprintf(out_base, base_sz, "%s", bn);
+        }
+    }
+}
+
+static bool zp_resolve_overlay_in_folder_ex(const char *folder, const char *image_name, bool prefer_underscore, const char *const *exts, int ext_count, CanvasImage *out_img) {
+    if (!folder || !folder[0] || !image_name || !image_name[0] || !out_img) return false;
+
+    char rel_dir[160] = {0}, base_name[128] = {0};
+    zp_split_rel_dir_base(image_name, rel_dir, sizeof(rel_dir), base_name, sizeof(base_name));
+    if (!base_name[0]) return false;
+
+    const char *prefixes[2];
+    if (prefer_underscore) { prefixes[0] = "_"; prefixes[1] = ""; }
+    else                   { prefixes[0] = "";  prefixes[1] = "_"; }
+
     char path[MAX_PATH];
     for (int p = 0; p < 2; ++p) {
-        for (int e = 0; e < 6; ++e) {
-            snprintf(path, sizeof(path), "%s\\%s%s.%s", folder, prefixes[p], image_name, exts[e]);
+        if (exts) {
+            for (int e = 0; e < ext_count; ++e) {
+                snprintf(path, sizeof(path), "%s/%s%s%s.%s", folder, rel_dir, prefixes[p], base_name, exts[e]);
+                if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+                    if (image_load_from_file(path, out_img)) return true;
+                }
+            }
+        }
+        /* Direct extension already present in image_name */
+        if (strchr(base_name, '.') != NULL) {
+            snprintf(path, sizeof(path), "%s/%s%s%s", folder, rel_dir, prefixes[p], base_name);
             if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
                 if (image_load_from_file(path, out_img)) return true;
             }
         }
     }
+
+    if (zupather_is_custom_asset_path(image_name) && g_has_zuma_dir && g_zuma_levels_dir[0]) {
+        char folder_clean[MAX_PATH];
+        snprintf(folder_clean, sizeof(folder_clean), "%s", folder);
+        size_t flen = strlen(folder_clean);
+        while (flen > 0 && (folder_clean[flen - 1] == '/' || folder_clean[flen - 1] == '\\')) {
+            folder_clean[--flen] = '\0';
+        }
+        const char *f_p1 = strrchr(folder_clean, '\\');
+        const char *f_p2 = strrchr(folder_clean, '/');
+        const char *folder_base = (f_p2 && (!f_p1 || f_p2 > f_p1)) ? (f_p2 + 1)
+                                : (f_p1 ? (f_p1 + 1) : folder_clean);
+        const char *base_ctx = (g_map_custom_dir[0]) ? g_map_custom_dir
+                             : ((folder_base && folder_base[0]) ? folder_base : g_canvas_name);
+        if (zupather_resolve_zuma_custom_path(g_zuma_levels_dir, base_ctx, image_name, prefer_underscore, exts, ext_count, path, sizeof(path))) {
+            if (image_load_from_file(path, out_img)) return true;
+        }
+    }
     return false;
+}
+
+bool resolve_cutout_image_in_folder(const char *folder, const char *image_name, CanvasImage *out_img) {
+    static const char *const kExts[] = {"webp", "gif", "png", "jpg", "jpeg", "bmp"};
+    return zp_resolve_overlay_in_folder_ex(folder, image_name, true, kExts, 6, out_img);
 }
 
 bool resolve_sprite_image_in_folder(const char *folder, const char *image_name, CanvasImage *out_img) {
-    if (!folder || !folder[0] || !image_name || !image_name[0]) return false;
-    const char *prefixes[] = {"", "_"};
-    const char *exts[] = {"png", "jpg", "jpeg", "gif", "webp", "bmp"};
-    char path[MAX_PATH];
-    for (int p = 0; p < 2; ++p) {
-        for (int e = 0; e < 6; ++e) {
-            snprintf(path, sizeof(path), "%s\\%s%s.%s", folder, prefixes[p], image_name, exts[e]);
-            if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
-                if (image_load_from_file(path, out_img)) return true;
-            }
-        }
-    }
-    return false;
+    static const char *const kExts[] = {"webp", "png", "jpg", "jpeg", "gif", "bmp"};
+    return zp_resolve_overlay_in_folder_ex(folder, image_name, false, kExts, 6, out_img);
 }
 
 bool resolve_bgalpha_image_in_folder(const char *folder, const char *image_name, CanvasImage *out_img) {
-    if (!folder || !folder[0] || !image_name || !image_name[0]) return false;
-    const char *clean_name = (image_name[0] == '_') ? (image_name + 1) : image_name;
-    const char *prefixes[] = {"_", ""}; /* BackgroundAlpha in folder strictly uses leading underscore */
-    const char *exts[] = {"png", "jpg", "jpeg", "gif", "webp", "bmp"};
-    char path[MAX_PATH];
-    for (int p = 0; p < 2; ++p) {
-        for (int e = 0; e < 6; ++e) {
-            snprintf(path, sizeof(path), "%s\\%s%s.%s", folder, prefixes[p], clean_name, exts[e]);
-            if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
-                if (image_load_from_file(path, out_img)) return true;
-            }
-        }
-    }
-    return false;
+    static const char *const kExts[] = {"webp", "png", "jpg", "jpeg", "gif", "bmp"};
+    return zp_resolve_overlay_in_folder_ex(folder, image_name, true, kExts, 6, out_img);
 }
 
 void toggle_overlay_mode(HWND hwnd) {
@@ -2929,6 +4124,7 @@ void toggle_overlay_mode(HWND hwnd) {
         free_pending_sprite();
         free_pending_bgalpha();
         if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+        if (g_edit_overlay_opacity) ShowWindow(g_edit_overlay_opacity, SW_HIDE);
     }
     HMENU hmenu = GetMenu(hwnd);
     if (hmenu) {
@@ -3261,6 +4457,116 @@ void trigger_add_bgalpha(HWND hwnd) {
     SetFocus(hwnd);
 }
 
+bool trigger_replace_selected_overlay_image(HWND hwnd) {
+    if (!g_has_canvas || !g_mode_overlay) return false;
+    int sel_ba = get_active_selected_bgalpha_idx();
+    int sel_co = get_active_selected_cutout_idx();
+    int sel_sp = get_active_selected_sprite_idx();
+
+    int target_kind = -1; /* 0 = Cutout, 1 = Sprite, 2 = BgAlpha */
+    int target_idx  = -1;
+    if (sel_sp >= 0 && sel_sp < g_sprite_count && (g_overlay_active_tab == 1 || (sel_co < 0 && sel_ba < 0))) {
+        target_kind = 1; target_idx = sel_sp;
+    } else if (sel_co >= 0 && sel_co < g_cutout_count && (g_overlay_active_tab == 0 || (sel_sp < 0 && sel_ba < 0))) {
+        target_kind = 0; target_idx = sel_co;
+    } else if (sel_ba >= 0 && sel_ba < g_bg_alpha_count) {
+        target_kind = 2; target_idx = sel_ba;
+    } else if (sel_co >= 0) {
+        target_kind = 0; target_idx = sel_co;
+    } else if (sel_sp >= 0) {
+        target_kind = 1; target_idx = sel_sp;
+    }
+
+    if (target_kind < 0 || target_idx < 0) {
+        show_themed_notice_dialog(hwnd, "Replace Overlay Image - ZuPather", "No Overlay Selected",
+                                  "Select a Cutout, Sprite, or BackgroundAlpha overlay first to replace its image.", 440, 0);
+        return false;
+    }
+
+    char filepath[MAX_PATH] = {0};
+    OPENFILENAMEA ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner   = hwnd;
+    ofn.lpstrFilter = ZUPATHER_MEDIA_FILTER;
+    ofn.lpstrFile   = filepath;
+    ofn.nMaxFile    = sizeof(filepath);
+    ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (target_kind == 0)      ofn.lpstrTitle = "Replace Cutout Image";
+    else if (target_kind == 1) ofn.lpstrTitle = "Replace Sprite Image";
+    else                       ofn.lpstrTitle = "Replace BackgroundAlpha Image";
+
+    if (!GetOpenFileNameA(&ofn)) {
+        return false;
+    }
+
+    CanvasImage temp_img;
+    memset(&temp_img, 0, sizeof(temp_img));
+    if (!image_load_from_file(filepath, &temp_img)) {
+        show_themed_notice_dialog(
+            hwnd,
+            "Load Failed - ZuPather",
+            "Replace Overlay Media Error",
+            "Failed to load selected media.\n\nPlease ensure the file format is supported and not corrupted.",
+            480, 240
+        );
+        return false;
+    }
+
+    if (temp_img.is_video) {
+        show_video_load_warning(hwnd);
+    } else {
+        char ext[16] = {0};
+        image_get_extension(filepath, ext, sizeof(ext));
+        if (_stricmp(ext, "webp") == 0) {
+            show_webp_patch_warning(hwnd);
+        }
+    }
+
+    undo_ensure_baseline();
+    if (target_kind == 0) {
+        LevelCutout *co = &g_cutouts[target_idx];
+        free_cutout(co);
+        co->img = temp_img;
+        co->has_img = true;
+        snprintf(co->source_filepath, sizeof(co->source_filepath), "%s", filepath);
+        co->image_name[0] = '\0';
+        generate_cutout_masks_internal(
+            co->img.hbm, co->img.width, co->img.height,
+            &co->hbm_mask_light, &co->hdc_mask_light,
+            &co->hbm_mask_dark, &co->hdc_mask_dark
+        );
+        sync_cutout_image_names();
+        undo_snapshot_capture("Replace Cutout Image");
+    } else if (target_kind == 1) {
+        LevelSprite *sp = &g_sprites[target_idx];
+        free_sprite(sp);
+        sp->img = temp_img;
+        sp->has_img = true;
+        snprintf(sp->source_filepath, sizeof(sp->source_filepath), "%s", filepath);
+        sp->image_name[0] = '\0';
+        sync_sprite_image_names();
+        undo_snapshot_capture("Replace Sprite Image");
+    } else {
+        LevelBackgroundAlpha *ba = &g_bg_alphas[target_idx];
+        free_bgalpha(ba);
+        ba->img = temp_img;
+        ba->has_img = true;
+        snprintf(ba->source_filepath, sizeof(ba->source_filepath), "%s", filepath);
+        ba->image_name[0] = '\0';
+        ba->mask_dirty_light = true;
+        ba->mask_dirty_dark = true;
+        sync_bgalpha_image_names();
+        undo_snapshot_capture("Replace BackgroundAlpha Image");
+    }
+
+    invalidate_hud_cache();
+    InvalidateRect(hwnd, NULL, FALSE);
+    update_status_bar();
+    SetFocus(hwnd);
+    return true;
+}
+
 static HANDLE s_hfont_mem[4] = {NULL, NULL, NULL, NULL};
 
 static void load_embedded_font_res(int res_id, int slot) {
@@ -3404,6 +4710,7 @@ void update_status_bar(void) {
         if (g_curve_submode == CURVE_SUBMODE_PRIORITY) sub_name = "Priority Mode";
         else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) sub_name = "Tunnel Mode";
         else if (g_curve_submode == CURVE_SUBMODE_CLAMP) sub_name = "Clump Mode";
+        else if (g_curve_submode == CURVE_SUBMODE_DIFF) sub_name = "ZR Difficulty (Zuma's Revenge Only)";
         int sel_node_cnt = 0;
         for (int p = 0; p < g_path_count; ++p) {
             for (int i = 0; i < g_paths[p].node_count; ++i) {
@@ -3418,6 +4725,18 @@ void update_status_bar(void) {
             snprintf(buf_info, sizeof(buf_info),
                      "Curve [%s] | %d Selected Node%s | Delete: Remove | Arrows: Nudge 1px | Ctrl+D: Deselect",
                      sub_name, sel_node_cnt, sel_node_cnt > 1 ? "s" : "");
+        } else if (g_curve_submode == CURVE_SUBMODE_DIFF) {
+            bool *zr_en = NULL;
+            int pidx = -1;
+            const ZrCurveParams *zr = get_active_zr_params(&zr_en, &pidx);
+            const char *pname = (pidx >= 0 && pidx < MAX_PATHS) ? g_paths[pidx].name : "No Curve Yet";
+            snprintf(buf_info, sizeof(buf_info),
+                     "Curve [%.48s] | %s [%.32s] | %s | Spd %.2f | %dc | %d",
+                     sub_name,
+                     (pidx >= 0 && pidx < MAX_PATHS) ? "Path" : "Staging",
+                     pname,
+                     (zr_en && *zr_en) ? "Enabled" : "Optional",
+                     zr->speed, zr->num_colors, zr->score_target);
         } else if (g_active_path_idx >= 0 && g_active_path_idx < g_path_count) {
             if (g_curve_submode == CURVE_SUBMODE_DRAW) {
                 snprintf(buf_info, sizeof(buf_info),
@@ -3541,14 +4860,14 @@ void update_status_bar(void) {
         snprintf(buf_info, sizeof(buf_info), "Canvas: %s | Overlay Mode | Cutouts: %d | Sprites: %d | BgAlpha: %d | Pri: %d | Ctrl+Shift+O: Exit",
                  g_canvas_name, g_cutout_count, g_sprite_count, g_bg_alpha_count, g_overlay_current_prio);
     } else {
-        if (g_level_preview_active) {
-            snprintf(buf_info, sizeof(buf_info), "Canvas: %s | Level Preview Active (Simulating Ball Trains & Skulls) | Click [Stop Level Preview] to exit",
-                     g_canvas_name);
-        } else if (g_hud_map_attr_hover != MAP_ATTR_HOVER_NONE) {
+        if (g_hud_map_attr_hover != MAP_ATTR_HOVER_NONE) {
             const char *h_status = get_map_attr_hover_status(g_hud_map_attr_hover);
             snprintf(buf_info, sizeof(buf_info), "Canvas: %s | %s", g_canvas_name, h_status ? h_status : "");
+        } else if (g_show_rolling_balls) {
+            snprintf(buf_info, sizeof(buf_info), "Canvas: %s (%dx%d) | Preview Mode | Rolling Balls: ON (Ctrl+L to hide) | 1: Canvas | 2: Curve | 3: Element | 4: Overlay",
+                     g_canvas_name, g_canvas_w, g_canvas_h);
         } else {
-            snprintf(buf_info, sizeof(buf_info), "Canvas: %s (%dx%d) | Preview Mode | 1: Canvas | 2: Curve | 3: Element | 4: Overlay | M: Pan",
+            snprintf(buf_info, sizeof(buf_info), "Canvas: %s (%dx%d) | Preview Mode | 1: Canvas | 2: Curve | 3: Element | 4: Overlay | Ctrl+L: Rolling Balls",
                      g_canvas_name, g_canvas_w, g_canvas_h);
         }
     }
@@ -3703,23 +5022,31 @@ void handle_select_all(HWND hwnd) {
     if (g_mode_canvas) {
         select_all_canvas_handles();
     } else if (g_mode_curve) {
-        for (int p = 0; p < g_path_count; ++p) {
-            for (int i = 0; i < g_paths[p].node_count; ++i) {
-                g_paths[p].nodes[i].selected = true;
+        if (g_show_curve) {
+            for (int p = 0; p < g_path_count; ++p) {
+                for (int i = 0; i < g_paths[p].node_count; ++i) {
+                    g_paths[p].nodes[i].selected = true;
+                }
+            }
+            if (g_active_path_idx < 0 && g_path_count > 0) {
+                g_active_path_idx = 0;
             }
         }
-        if (g_active_path_idx < 0 && g_path_count > 0) {
-            g_active_path_idx = 0;
-        }
     } else if (g_mode_element) {
-        if (g_has_frog) g_frog_selected = true;
+        if (zupather_is_frog_visible()) g_frog_selected = true;
         for (int i = 0; i < g_treasure_point_count; ++i) {
-            g_treasure_points[i].selected = true;
+            if (zupather_is_coin_visible(i)) g_treasure_points[i].selected = true;
         }
     } else if (g_mode_overlay) {
-        for (int i = 0; i < g_cutout_count; ++i) g_cutouts[i].selected = true;
-        for (int i = 0; i < g_sprite_count; ++i) g_sprites[i].selected = true;
-        for (int i = 0; i < g_bg_alpha_count; ++i) g_bg_alphas[i].selected = true;
+        for (int i = 0; i < g_cutout_count; ++i) {
+            if (zupather_is_cutout_visible(i)) g_cutouts[i].selected = true;
+        }
+        for (int i = 0; i < g_sprite_count; ++i) {
+            if (zupather_is_sprite_visible(i)) g_sprites[i].selected = true;
+        }
+        for (int i = 0; i < g_bg_alpha_count; ++i) {
+            if (zupather_is_bgalpha_visible(i)) g_bg_alphas[i].selected = true;
+        }
     }
     InvalidateRect(hwnd, NULL, FALSE);
     update_status_bar();
@@ -3730,27 +5057,36 @@ void handle_invert_selection(HWND hwnd) {
     if (g_mode_canvas) {
         invert_canvas_handle_selection();
     } else if (g_mode_curve) {
-        int first_sel_path = -1;
-        for (int p = 0; p < g_path_count; ++p) {
-            for (int i = 0; i < g_paths[p].node_count; ++i) {
-                g_paths[p].nodes[i].selected = !g_paths[p].nodes[i].selected;
-                if (g_paths[p].nodes[i].selected && first_sel_path < 0) {
-                    first_sel_path = p;
+        if (g_show_curve) {
+            int first_sel_path = -1;
+            for (int p = 0; p < g_path_count; ++p) {
+                for (int i = 0; i < g_paths[p].node_count; ++i) {
+                    g_paths[p].nodes[i].selected = !g_paths[p].nodes[i].selected;
+                    if (g_paths[p].nodes[i].selected && first_sel_path < 0) {
+                        first_sel_path = p;
+                    }
                 }
             }
-        }
-        if (first_sel_path >= 0) {
-            g_active_path_idx = first_sel_path;
+            if (first_sel_path >= 0) {
+                g_active_path_idx = first_sel_path;
+            }
         }
     } else if (g_mode_element) {
-        if (g_has_frog) g_frog_selected = !g_frog_selected;
+        if (zupather_is_frog_visible()) g_frog_selected = !g_frog_selected;
+        else g_frog_selected = false;
         for (int i = 0; i < g_treasure_point_count; ++i) {
-            g_treasure_points[i].selected = !g_treasure_points[i].selected;
+            g_treasure_points[i].selected = zupather_is_coin_visible(i) ? !g_treasure_points[i].selected : false;
         }
     } else if (g_mode_overlay) {
-        for (int i = 0; i < g_cutout_count; ++i) g_cutouts[i].selected = !g_cutouts[i].selected;
-        for (int i = 0; i < g_sprite_count; ++i) g_sprites[i].selected = !g_sprites[i].selected;
-        for (int i = 0; i < g_bg_alpha_count; ++i) g_bg_alphas[i].selected = !g_bg_alphas[i].selected;
+        for (int i = 0; i < g_cutout_count; ++i) {
+            g_cutouts[i].selected = zupather_is_cutout_visible(i) ? !g_cutouts[i].selected : false;
+        }
+        for (int i = 0; i < g_sprite_count; ++i) {
+            g_sprites[i].selected = zupather_is_sprite_visible(i) ? !g_sprites[i].selected : false;
+        }
+        for (int i = 0; i < g_bg_alpha_count; ++i) {
+            g_bg_alphas[i].selected = zupather_is_bgalpha_visible(i) ? !g_bg_alphas[i].selected : false;
+        }
     }
     InvalidateRect(hwnd, NULL, FALSE);
     update_status_bar();
@@ -4146,6 +5482,7 @@ void toggle_canvas_mode(HWND hwnd) {
     g_mode_canvas = !g_mode_canvas;
     if (g_mode_canvas) {
         if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+        if (g_edit_overlay_opacity) ShowWindow(g_edit_overlay_opacity, SW_HIDE);
         if (g_mode_element) {
             g_mode_element = false;
             g_placing_frog = false;
@@ -4211,6 +5548,7 @@ void toggle_element_mode(HWND hwnd) {
             if (g_edit_cv_h) ShowWindow(g_edit_cv_h, SW_HIDE);
         }
         if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+        if (g_edit_overlay_opacity) ShowWindow(g_edit_overlay_opacity, SW_HIDE);
         if (g_mode_curve) {
             g_mode_curve = false;
         }
@@ -4227,6 +5565,7 @@ void toggle_element_mode(HWND hwnd) {
             free_pending_sprite();
             free_pending_bgalpha();
             if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+            if (g_edit_overlay_opacity) ShowWindow(g_edit_overlay_opacity, SW_HIDE);
         }
         g_hud_element_guide_scroll_y = 0;
         g_hud_element_tools_scroll_y = 0;
@@ -4256,11 +5595,12 @@ void update_window_title(void) {
         SetWindowTextA(g_hwnd_main, "ZuPather");
         return;
     }
+    const char *dirty_suffix = undo_is_dirty() ? " *" : "";
     char title_buf[256];
     if (g_canvas_title[0] && _stricmp(g_canvas_title, g_canvas_name) != 0) {
-        snprintf(title_buf, sizeof(title_buf), "ZuPather - [%s (%s)]", g_canvas_name, g_canvas_title);
+        snprintf(title_buf, sizeof(title_buf), "ZuPather - [%s (%s)]%s", g_canvas_name, g_canvas_title, dirty_suffix);
     } else {
-        snprintf(title_buf, sizeof(title_buf), "ZuPather - [%s]", g_canvas_name);
+        snprintf(title_buf, sizeof(title_buf), "ZuPather - [%s]%s", g_canvas_name, dirty_suffix);
     }
     SetWindowTextA(g_hwnd_main, title_buf);
 }
@@ -4294,6 +5634,84 @@ char g_zuma_levels_dir[MAX_PATH] = {0};
 char g_zuma_root_dir[MAX_PATH] = {0};
 bool g_has_zuma_dir = false;
 bool g_use_zuma_assets = true;
+
+void capture_main_window_placement(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return;
+#if defined(_WIN32) && !defined(__APPLE__)
+    WINDOWPLACEMENT wp;
+    wp.length = sizeof(wp);
+    if (!GetWindowPlacement(hwnd, &wp)) return;
+    if (IsIconic(hwnd)) {
+        g_win_maximized = ((wp.flags & WPF_RESTORETOMAXIMIZED) != 0);
+        if (!g_win_placement_loaded) {
+            int rw = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+            int rh = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+            if (rw >= 640 && rh >= 480) {
+                g_win_normal_x = wp.rcNormalPosition.left;
+                g_win_normal_y = wp.rcNormalPosition.top;
+                g_win_normal_w = rw;
+                g_win_normal_h = rh;
+                g_win_placement_loaded = true;
+            }
+        }
+    } else if (IsZoomed(hwnd)) {
+        g_win_maximized = true;
+        if (!g_win_placement_loaded) {
+            int dx = 0, dy = 0;
+            HMONITOR hm = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            if (hm) {
+                MONITORINFO mi;
+                mi.cbSize = sizeof(mi);
+                if (GetMonitorInfoA(hm, &mi)) {
+                    dx = mi.rcWork.left - mi.rcMonitor.left;
+                    dy = mi.rcWork.top - mi.rcMonitor.top;
+                }
+            }
+            int rw = wp.rcNormalPosition.right - wp.rcNormalPosition.left;
+            int rh = wp.rcNormalPosition.bottom - wp.rcNormalPosition.top;
+            if (rw >= 640 && rh >= 480) {
+                g_win_normal_x = wp.rcNormalPosition.left + dx;
+                g_win_normal_y = wp.rcNormalPosition.top + dy;
+                g_win_normal_w = rw;
+                g_win_normal_h = rh;
+                g_win_placement_loaded = true;
+            }
+        }
+    } else {
+        RECT rc;
+        if (GetWindowRect(hwnd, &rc)) {
+            int rw = rc.right - rc.left;
+            int rh = rc.bottom - rc.top;
+            if (rw >= 640 && rh >= 480) {
+                g_win_normal_x = rc.left;
+                g_win_normal_y = rc.top;
+                g_win_normal_w = rw;
+                g_win_normal_h = rh;
+                g_win_maximized = false;
+                g_win_placement_loaded = true;
+            }
+        }
+    }
+#else
+    if (IsZoomed(hwnd)) {
+        g_win_maximized = true;
+    } else if (!IsIconic(hwnd)) {
+        RECT rc;
+        if (GetWindowRect(hwnd, &rc)) {
+            int rw = rc.right - rc.left;
+            int rh = rc.bottom - rc.top;
+            if (rw >= 640 && rh >= 480) {
+                g_win_normal_x = rc.left;
+                g_win_normal_y = rc.top;
+                g_win_normal_w = rw;
+                g_win_normal_h = rh;
+                g_win_maximized = false;
+                g_win_placement_loaded = true;
+            }
+        }
+    }
+#endif
+}
 
 static void get_zupather_config_path(char *out_path, size_t max_len) {
     if (!out_path || max_len == 0) return;
@@ -4330,20 +5748,18 @@ void load_zuma_config(void) {
         }
     }
 
-    /* Load Theme Preference (Dark, Light, or Use System Default) */
+    /* Load Theme Preference (Default: Use System Default) */
     char theme_buf[32] = {0};
-    GetPrivateProfileStringA("Preferences", "Theme", "", theme_buf, sizeof(theme_buf), ini_path);
-    if (theme_buf[0] != '\0') {
-        if (_stricmp(theme_buf, "system") == 0 || strcmp(theme_buf, "2") == 0) {
-            g_theme_preference = THEME_PREF_SYSTEM;
-            g_current_theme = is_system_dark_mode() ? THEME_DARK : THEME_LIGHT;
-        } else if (_stricmp(theme_buf, "light") == 0 || strcmp(theme_buf, "0") == 0) {
-            g_theme_preference = THEME_PREF_LIGHT;
-            g_current_theme = THEME_LIGHT;
-        } else if (_stricmp(theme_buf, "dark") == 0 || strcmp(theme_buf, "1") == 0) {
-            g_theme_preference = THEME_PREF_DARK;
-            g_current_theme = THEME_DARK;
-        }
+    GetPrivateProfileStringA("Preferences", "Theme", "system", theme_buf, sizeof(theme_buf), ini_path);
+    if (_stricmp(theme_buf, "light") == 0 || strcmp(theme_buf, "0") == 0) {
+        g_theme_preference = THEME_PREF_LIGHT;
+        g_current_theme = THEME_LIGHT;
+    } else if (_stricmp(theme_buf, "dark") == 0 || strcmp(theme_buf, "1") == 0) {
+        g_theme_preference = THEME_PREF_DARK;
+        g_current_theme = THEME_DARK;
+    } else {
+        g_theme_preference = THEME_PREF_SYSTEM;
+        g_current_theme = is_system_dark_mode() ? THEME_DARK : THEME_LIGHT;
     }
 
     /* Load Grid Mode toggle */
@@ -4360,13 +5776,32 @@ void load_zuma_config(void) {
     int hist_val = GetPrivateProfileIntA("Preferences", "ActionHistoryLimit", -1, ini_path);
     if (hist_val >= 10 && hist_val <= 256) g_undo_limit = hist_val;
 
-    /* Load Grid Mode toggle */
+    /* Load Grid & Layer Visibility toggles */
     int grid_val = GetPrivateProfileIntA("Preferences", "Grid", -1, ini_path);
     if (grid_val == 0) {
         g_show_grid = false;
     } else if (grid_val == 1) {
         g_show_grid = true;
     }
+    int curve_val  = GetPrivateProfileIntA("Preferences", "ShowCurve",  1, ini_path);
+    int skull_val  = GetPrivateProfileIntA("Preferences", "ShowSkull",  1, ini_path);
+    int frog_val   = GetPrivateProfileIntA("Preferences", "ShowFrog",   1, ini_path);
+    int coin_val   = GetPrivateProfileIntA("Preferences", "ShowCoin",   1, ini_path);
+    int cutout_val = GetPrivateProfileIntA("Preferences", "ShowCutout", 1, ini_path);
+    int sprite_val = GetPrivateProfileIntA("Preferences", "ShowSprite", 1, ini_path);
+    int bgalpha_val= GetPrivateProfileIntA("Preferences", "ShowBgAlpha",1, ini_path);
+    int anim_val   = GetPrivateProfileIntA("Preferences", "AnimateMedia",1, ini_path);
+    int cb_val     = GetPrivateProfileIntA("Preferences", "ColorblindMode",0, ini_path);
+    g_show_curve   = (curve_val != 0);
+    g_show_skull   = (skull_val != 0);
+    g_show_frog    = (frog_val != 0);
+    g_show_coin    = (coin_val != 0);
+    g_show_cutout  = (cutout_val != 0);
+    g_show_sprite  = (sprite_val != 0);
+    g_show_bgalpha = (bgalpha_val != 0);
+    g_animate_media = (anim_val != 0);
+    g_colorblind_mode = (cb_val != 0);
+    g_show_rolling_balls = false;
 
     /* Load Use Zuma Assets preference (default 1 / checked) */
     int assets_val = GetPrivateProfileIntA("Preferences", "UseZumaAssets", 1, ini_path);
@@ -4389,6 +5824,66 @@ void load_zuma_config(void) {
     g_suppress_warn_webp_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressWebp", 0, ini_path) != 0);
     g_suppress_warn_extreme_curve_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressExtremeCurve", 0, ini_path) != 0);
     g_suppress_warn_priority_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressPriority", 0, ini_path) != 0);
+    g_suppress_warn_extravar_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressExtraVar", 0, ini_path) != 0);
+    g_suppress_warn_colorblind_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressColorblind", 0, ini_path) != 0);
+    g_suppress_warn_zrdiff_perm = (GetPrivateProfileIntA("DismissedWarnings", "SuppressZrDiff", 0, ini_path) != 0);
+
+    /* Load saved Main Window Placement */
+    if (GetPrivateProfileIntA("Window", "HasPlacement", 0, ini_path) == 1) {
+        char sx[32] = {0}, sy[32] = {0}, sw[32] = {0}, sh[32] = {0};
+        GetPrivateProfileStringA("Window", "NormalX", "0", sx, sizeof(sx), ini_path);
+        GetPrivateProfileStringA("Window", "NormalY", "0", sy, sizeof(sy), ini_path);
+        GetPrivateProfileStringA("Window", "NormalW", "980", sw, sizeof(sw), ini_path);
+        GetPrivateProfileStringA("Window", "NormalH", "720", sh, sizeof(sh), ini_path);
+        int wx = (int)strtol(sx, NULL, 10);
+        int wy = (int)strtol(sy, NULL, 10);
+        int ww = (int)strtol(sw, NULL, 10);
+        int wh = (int)strtol(sh, NULL, 10);
+        if (ww >= 640 && ww <= 16384 && wh >= 480 && wh <= 16384) {
+            g_win_normal_x = wx;
+            g_win_normal_y = wy;
+            g_win_normal_w = ww;
+            g_win_normal_h = wh;
+            g_win_maximized = (GetPrivateProfileIntA("Window", "Maximized", 0, ini_path) != 0);
+            g_win_placement_loaded = true;
+        }
+    }
+
+    /* Load persistent UI selection & scroll states ([UIState]) */
+    GetPrivateProfileStringA("UIState", "OpenCanvasSelected", "", g_ui_open_canvas_sel, sizeof(g_ui_open_canvas_sel), ini_path);
+    g_ui_open_canvas_scroll = (int)GetPrivateProfileIntA("UIState", "OpenCanvasScrollTop", 0, ini_path);
+    if (g_ui_open_canvas_scroll < 0) g_ui_open_canvas_scroll = 0;
+
+    GetPrivateProfileStringA("UIState", "MapMgrZumaSelected", "", g_ui_mapmgr_zuma_sel, sizeof(g_ui_mapmgr_zuma_sel), ini_path);
+    g_ui_mapmgr_zuma_scroll = (int)GetPrivateProfileIntA("UIState", "MapMgrZumaScrollTop", 0, ini_path);
+    if (g_ui_mapmgr_zuma_scroll < 0) g_ui_mapmgr_zuma_scroll = 0;
+
+    GetPrivateProfileStringA("UIState", "MapMgrCanvasSelected", "", g_ui_mapmgr_canvas_sel, sizeof(g_ui_mapmgr_canvas_sel), ini_path);
+    g_ui_mapmgr_canvas_scroll = (int)GetPrivateProfileIntA("UIState", "MapMgrCanvasScrollTop", 0, ini_path);
+    if (g_ui_mapmgr_canvas_scroll < 0) g_ui_mapmgr_canvas_scroll = 0;
+
+    g_ui_mapmgr_focused_pane = (int)GetPrivateProfileIntA("UIState", "MapMgrFocusedPane", 0, ini_path);
+    if (g_ui_mapmgr_focused_pane != 1) g_ui_mapmgr_focused_pane = 0;
+
+    GetPrivateProfileStringA("UIState", "SaveCanvasAssetSelected", "", g_ui_save_asset_sel, sizeof(g_ui_save_asset_sel), ini_path);
+    g_ui_save_asset_scroll_x = (int)GetPrivateProfileIntA("UIState", "SaveCanvasAssetScrollX", 0, ini_path);
+    if (g_ui_save_asset_scroll_x < 0) g_ui_save_asset_scroll_x = 0;
+
+    GetPrivateProfileStringA("UIState", "VariantsSelected", "", g_ui_variants_sel, sizeof(g_ui_variants_sel), ini_path);
+    g_ui_variants_scroll = (int)GetPrivateProfileIntA("UIState", "VariantsScrollTop", 0, ini_path);
+    if (g_ui_variants_scroll < 0) g_ui_variants_scroll = 0;
+
+    int hv = 0;
+    hv = (int)GetPrivateProfileIntA("UIState", "HudGuideScrollY", 0, ini_path);        g_hud_guide_scroll_y         = (hv > 0) ? hv : 0;
+    hv = (int)GetPrivateProfileIntA("UIState", "HudAttrScrollY", 0, ini_path);         g_hud_attr_scroll_y          = (hv > 0) ? hv : 0;
+    hv = (int)GetPrivateProfileIntA("UIState", "HudOverlayGuideScrollY", 0, ini_path); g_hud_overlay_guide_scroll_y = (hv > 0) ? hv : 0;
+    hv = (int)GetPrivateProfileIntA("UIState", "HudOverlayToolsScrollY", 0, ini_path); g_hud_overlay_tools_scroll_y = (hv > 0) ? hv : 0;
+    hv = (int)GetPrivateProfileIntA("UIState", "HudElementGuideScrollY", 0, ini_path); g_hud_element_guide_scroll_y = (hv > 0) ? hv : 0;
+    hv = (int)GetPrivateProfileIntA("UIState", "HudElementToolsScrollY", 0, ini_path); g_hud_element_tools_scroll_y = (hv > 0) ? hv : 0;
+    hv = (int)GetPrivateProfileIntA("UIState", "HudCanvasGuideScrollY", 0, ini_path);  g_hud_canvas_guide_scroll_y  = (hv > 0) ? hv : 0;
+    hv = (int)GetPrivateProfileIntA("UIState", "HudCanvasToolsScrollY", 0, ini_path);  g_hud_canvas_tools_scroll_y  = (hv > 0) ? hv : 0;
+    hv = (int)GetPrivateProfileIntA("UIState", "HudPreviewGuideScrollY", 0, ini_path); g_hud_preview_guide_scroll_y = (hv > 0) ? hv : 0;
+    hv = (int)GetPrivateProfileIntA("UIState", "HudPreviewInfoScrollY", 0, ini_path);  g_hud_preview_info_scroll_y  = (hv > 0) ? hv : 0;
 }
 
 void save_zuma_config(void) {
@@ -4402,6 +5897,15 @@ void save_zuma_config(void) {
     else if (g_theme_preference == THEME_PREF_LIGHT) pref_str = "light";
     WritePrivateProfileStringA("Preferences", "Theme", pref_str, ini_path);
     WritePrivateProfileStringA("Preferences", "Grid", g_show_grid ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("Preferences", "ShowCurve", g_show_curve ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("Preferences", "ShowSkull", g_show_skull ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("Preferences", "ShowFrog", g_show_frog ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("Preferences", "ShowCoin", g_show_coin ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("Preferences", "ShowCutout", g_show_cutout ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("Preferences", "ShowSprite", g_show_sprite ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("Preferences", "ShowBgAlpha", g_show_bgalpha ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("Preferences", "AnimateMedia", g_animate_media ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("Preferences", "ColorblindMode", g_colorblind_mode ? "1" : "0", ini_path);
     WritePrivateProfileStringA("Preferences", "UseZumaAssets", g_use_zuma_assets ? "1" : "0", ini_path);
     char auto_upd_buf[16];
     snprintf(auto_upd_buf, sizeof(auto_upd_buf), "%d", (int)g_auto_update_mode);
@@ -4420,6 +5924,44 @@ void save_zuma_config(void) {
     WritePrivateProfileStringA("DismissedWarnings", "SuppressWebp", g_suppress_warn_webp_perm ? "1" : "0", ini_path);
     WritePrivateProfileStringA("DismissedWarnings", "SuppressExtremeCurve", g_suppress_warn_extreme_curve_perm ? "1" : "0", ini_path);
     WritePrivateProfileStringA("DismissedWarnings", "SuppressPriority", g_suppress_warn_priority_perm ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("DismissedWarnings", "SuppressExtraVar", g_suppress_warn_extravar_perm ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("DismissedWarnings", "SuppressColorblind", g_suppress_warn_colorblind_perm ? "1" : "0", ini_path);
+    WritePrivateProfileStringA("DismissedWarnings", "SuppressZrDiff", g_suppress_warn_zrdiff_perm ? "1" : "0", ini_path);
+    if (g_win_placement_loaded) {
+        char wbuf[32];
+        WritePrivateProfileStringA("Window", "HasPlacement", "1", ini_path);
+        snprintf(wbuf, sizeof(wbuf), "%d", g_win_normal_x);
+        WritePrivateProfileStringA("Window", "NormalX", wbuf, ini_path);
+        snprintf(wbuf, sizeof(wbuf), "%d", g_win_normal_y);
+        WritePrivateProfileStringA("Window", "NormalY", wbuf, ini_path);
+        snprintf(wbuf, sizeof(wbuf), "%d", g_win_normal_w);
+        WritePrivateProfileStringA("Window", "NormalW", wbuf, ini_path);
+        snprintf(wbuf, sizeof(wbuf), "%d", g_win_normal_h);
+        WritePrivateProfileStringA("Window", "NormalH", wbuf, ini_path);
+        WritePrivateProfileStringA("Window", "Maximized", g_win_maximized ? "1" : "0", ini_path);
+    }
+    char ubuf[32];
+    WritePrivateProfileStringA("UIState", "OpenCanvasSelected", g_ui_open_canvas_sel, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_ui_open_canvas_scroll);   WritePrivateProfileStringA("UIState", "OpenCanvasScrollTop", ubuf, ini_path);
+    WritePrivateProfileStringA("UIState", "MapMgrZumaSelected", g_ui_mapmgr_zuma_sel, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_ui_mapmgr_zuma_scroll);   WritePrivateProfileStringA("UIState", "MapMgrZumaScrollTop", ubuf, ini_path);
+    WritePrivateProfileStringA("UIState", "MapMgrCanvasSelected", g_ui_mapmgr_canvas_sel, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_ui_mapmgr_canvas_scroll); WritePrivateProfileStringA("UIState", "MapMgrCanvasScrollTop", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_ui_mapmgr_focused_pane);  WritePrivateProfileStringA("UIState", "MapMgrFocusedPane", ubuf, ini_path);
+    WritePrivateProfileStringA("UIState", "SaveCanvasAssetSelected", g_ui_save_asset_sel, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_ui_save_asset_scroll_x);  WritePrivateProfileStringA("UIState", "SaveCanvasAssetScrollX", ubuf, ini_path);
+    WritePrivateProfileStringA("UIState", "VariantsSelected", g_ui_variants_sel, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_ui_variants_scroll);      WritePrivateProfileStringA("UIState", "VariantsScrollTop", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_hud_guide_scroll_y);         WritePrivateProfileStringA("UIState", "HudGuideScrollY", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_hud_attr_scroll_y);          WritePrivateProfileStringA("UIState", "HudAttrScrollY", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_hud_overlay_guide_scroll_y); WritePrivateProfileStringA("UIState", "HudOverlayGuideScrollY", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_hud_overlay_tools_scroll_y); WritePrivateProfileStringA("UIState", "HudOverlayToolsScrollY", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_hud_element_guide_scroll_y); WritePrivateProfileStringA("UIState", "HudElementGuideScrollY", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_hud_element_tools_scroll_y); WritePrivateProfileStringA("UIState", "HudElementToolsScrollY", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_hud_canvas_guide_scroll_y);  WritePrivateProfileStringA("UIState", "HudCanvasGuideScrollY", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_hud_canvas_tools_scroll_y);  WritePrivateProfileStringA("UIState", "HudCanvasToolsScrollY", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_hud_preview_guide_scroll_y); WritePrivateProfileStringA("UIState", "HudPreviewGuideScrollY", ubuf, ini_path);
+    snprintf(ubuf, sizeof(ubuf), "%d", g_hud_preview_info_scroll_y);  WritePrivateProfileStringA("UIState", "HudPreviewInfoScrollY", ubuf, ini_path);
     WritePrivateProfileStringA(NULL, NULL, NULL, ini_path); /* Flush cache to disk */
 }
 
@@ -4428,6 +5970,7 @@ CanvasImage g_splash_img = {0};
 bool g_has_splash_img = false;
 
 RECT g_splash_rc_github = {0};
+RECT g_splash_rc_gitlab = {0};
 RECT g_splash_rc_new = {0};
 RECT g_splash_rc_open = {0};
 RECT g_splash_rc_map = {0};
@@ -4529,6 +6072,40 @@ void draw_github_svg_logo(HDC hdc, int dest_x, int dest_y, int dest_size, COLORR
     DeleteObject(br);
 }
 
+void draw_gitlab_svg_logo(HDC hdc, int dest_x, int dest_y, int dest_size, COLORREF color) {
+    static const float s_gl_pts[11][2] = {
+        { 12.00f, 22.80f },
+        {  0.65f, 14.55f },
+        {  0.55f, 13.75f },
+        {  4.05f,  2.15f },
+        {  4.65f,  2.15f },
+        {  7.85f, 10.45f },
+        { 16.15f, 10.45f },
+        { 19.35f,  2.15f },
+        { 19.95f,  2.15f },
+        { 23.45f, 13.75f },
+        { 23.35f, 14.55f }
+    };
+
+    float scale = (float)dest_size / 24.0f;
+    POINT pts[11];
+    for (int i = 0; i < 11; ++i) {
+        pts[i].x = (int)roundf(dest_x + s_gl_pts[i][0] * scale);
+        pts[i].y = (int)roundf(dest_y + s_gl_pts[i][1] * scale);
+    }
+
+    HBRUSH br = CreateSolidBrush(color);
+    HBRUSH old_br = (HBRUSH)SelectObject(hdc, br);
+    HPEN old_pen = (HPEN)SelectObject(hdc, GetStockObject(NULL_PEN));
+
+    SetPolyFillMode(hdc, WINDING);
+    Polygon(hdc, pts, 11);
+
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_br);
+    DeleteObject(br);
+}
+
 
 
 
@@ -4568,7 +6145,7 @@ static FILE* open_session_error_log(void) {
         fprintf(f, " Session Started : %04d-%02d-%02d %02d:%02d:%02d\n",
                 st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         fprintf(f, " Version         : %s\n", ZUPATHER_VERSION_STR);
-#if defined(_WIN64)
+#if defined(_WIN64) || defined(__x86_64__) || defined(__aarch64__)
         fprintf(f, " Architecture    : 64-bit (x64)\n");
 #else
         fprintf(f, " Architecture    : 32-bit (x86)\n");
@@ -4601,128 +6178,10 @@ void log_app_error(const char *category, const char *fmt, ...) {
 
 
 #if defined(_WIN32) && !defined(__APPLE__)
-static LONG WINAPI crash_exception_filter(EXCEPTION_POINTERS *ep) {
-    FILE *f = open_session_error_log();
-    if (f) {
-        SYSTEMTIME st;
-        GetLocalTime(&st);
-
-        DWORD code = ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0;
-        void *addr = ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionAddress : NULL;
-
-        fprintf(f, "\n!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n");
-        fprintf(f, " FATAL CRASH / UNHANDLED EXCEPTION DETECTED\n");
-        fprintf(f, " Time: %04d-%02d-%02d %02d:%02d:%02d\n",
-                st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
-        fprintf(f, " Exception Code: 0x%08lX", (unsigned long)code);
-
-        switch (code) {
-            case EXCEPTION_ACCESS_VIOLATION:
-                fprintf(f, " (EXCEPTION_ACCESS_VIOLATION)");
-                if (ep->ExceptionRecord && ep->ExceptionRecord->NumberParameters >= 2) {
-                    ULONG_PTR access_type = ep->ExceptionRecord->ExceptionInformation[0];
-                    ULONG_PTR target_addr = ep->ExceptionRecord->ExceptionInformation[1];
-                    const char *op = (access_type == 0) ? "read" : (access_type == 1 ? "write" : "execute");
-                    fprintf(f, "\n Access Violation Detail: Attempted to %s memory address 0x%p", op, (void*)target_addr);
-                }
-                break;
-            case EXCEPTION_ARRAY_BOUNDS_EXCEEDED: fprintf(f, " (EXCEPTION_ARRAY_BOUNDS_EXCEEDED)"); break;
-            case EXCEPTION_DATATYPE_MISALIGNMENT: fprintf(f, " (EXCEPTION_DATATYPE_MISALIGNMENT)"); break;
-            case EXCEPTION_FLT_DIVIDE_BY_ZERO: fprintf(f, " (EXCEPTION_FLT_DIVIDE_BY_ZERO)"); break;
-            case EXCEPTION_INT_DIVIDE_BY_ZERO: fprintf(f, " (EXCEPTION_INT_DIVIDE_BY_ZERO)"); break;
-            case EXCEPTION_ILLEGAL_INSTRUCTION: fprintf(f, " (EXCEPTION_ILLEGAL_INSTRUCTION)"); break;
-            case EXCEPTION_IN_PAGE_ERROR: fprintf(f, " (EXCEPTION_IN_PAGE_ERROR)"); break;
-            case EXCEPTION_NONCONTINUABLE_EXCEPTION: fprintf(f, " (EXCEPTION_NONCONTINUABLE_EXCEPTION)"); break;
-            case EXCEPTION_STACK_OVERFLOW: fprintf(f, " (EXCEPTION_STACK_OVERFLOW)"); break;
-            default: break;
-        }
-        HMODULE h_mod = GetModuleHandleA(NULL);
-        ULONG_PTR mod_base = (ULONG_PTR)h_mod;
-        fprintf(f, "\n Faulting Instruction Address: 0x%p", addr);
-        if (h_mod && (ULONG_PTR)addr >= mod_base) {
-            fprintf(f, " (Module ImageBase: 0x%p, Faulting RVA: +0x%lX)", (void*)mod_base, (unsigned long)((ULONG_PTR)addr - mod_base));
-        }
-        fprintf(f, "\n");
-
-        /* Context Record (CPU Registers) */
-        if (ep->ContextRecord) {
-            CONTEXT *ctx = ep->ContextRecord;
-#if defined(_WIN64)
-            fprintf(f, "\nCPU Registers (x64):\n");
-            fprintf(f, " RAX: 0x%016llX  RBX: 0x%016llX  RCX: 0x%016llX  RDX: 0x%016llX\n",
-                    (unsigned long long)ctx->Rax, (unsigned long long)ctx->Rbx,
-                    (unsigned long long)ctx->Rcx, (unsigned long long)ctx->Rdx);
-            fprintf(f, " RSI: 0x%016llX  RDI: 0x%016llX  RBP: 0x%016llX  RSP: 0x%016llX\n",
-                    (unsigned long long)ctx->Rsi, (unsigned long long)ctx->Rdi,
-                    (unsigned long long)ctx->Rbp, (unsigned long long)ctx->Rsp);
-            fprintf(f, " RIP: 0x%016llX  EFLAGS: 0x%08X\n",
-                    (unsigned long long)ctx->Rip, (unsigned int)ctx->EFlags);
-#elif defined(_M_IX86) || defined(__i386__)
-            fprintf(f, "\nCPU Registers (x86):\n");
-            fprintf(f, " EAX: 0x%08lX  EBX: 0x%08lX  ECX: 0x%08lX  EDX: 0x%08lX\n",
-                    (unsigned long)ctx->Eax, (unsigned long)ctx->Ebx,
-                    (unsigned long)ctx->Ecx, (unsigned long)ctx->Edx);
-            fprintf(f, " ESI: 0x%08lX  EDI: 0x%08lX  EBP: 0x%08lX  ESP: 0x%08lX\n",
-                    (unsigned long)ctx->Esi, (unsigned long)ctx->Edi,
-                    (unsigned long)ctx->Ebp, (unsigned long)ctx->Esp);
-            fprintf(f, " EIP: 0x%08lX  EFLAGS: 0x%08lX\n",
-                    (unsigned long)ctx->Eip, (unsigned long)ctx->EFlags);
-#endif
-        }
-
-        /* Stack Backtrace */
-        void *stack_addrs[32];
-        WORD captured = CaptureStackBackTrace(0, 32, stack_addrs, NULL);
-        if (captured > 0) {
-            fprintf(f, "\nStack Backtrace (%u frames):\n", captured);
-            for (WORD i = 0; i < captured; ++i) {
-                fprintf(f, "  [%02u] 0x%p\n", i, stack_addrs[i]);
-            }
-        }
-
-        /* Application Context Diagnostics */
-        fprintf(f, "\nApplication State at Time of Crash:\n");
-        fprintf(f, " Active Canvas Name  : %s\n", g_canvas_name[0] ? g_canvas_name : "(none)");
-        fprintf(f, " Active Canvas Title : %s\n", g_canvas_title[0] ? g_canvas_title : "(none)");
-        fprintf(f, " Canvas Dimensions   : %d x %d\n", g_canvas_w, g_canvas_h);
-        fprintf(f, " Paths Count         : %d\n", g_path_count);
-        fprintf(f, " Cutouts Count       : %d\n", g_cutout_count);
-        fprintf(f, " Sprites Count       : %d\n", g_sprite_count);
-        fprintf(f, " BG Alphas Count     : %d\n", g_bg_alpha_count);
-        fprintf(f, " Mode: Canvas=%s, Overlay=%s, Element=%s, Curve=%s\n",
-                g_mode_canvas ? "true" : "false",
-                g_mode_overlay ? "true" : "false",
-                g_mode_element ? "true" : "false",
-                g_mode_curve ? "true" : "false");
-        fprintf(f, " Affect Overlay      : %s\n", g_cv_affect_overlay ? "true" : "false");
-        fprintf(f, " Zoom Level          : %.2f%%\n", g_zoom * 100.0f);
-        fprintf(f, " Pan Coordinates     : (%.1f, %.1f)\n", g_pan_x, g_pan_y);
-        fprintf(f, "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!\n\n");
-        fflush(f);
-        fclose(f);
-    }
-
-    char log_path[MAX_PATH];
-    get_error_log_path(log_path, sizeof(log_path));
-
-    char alert_msg[600];
-    snprintf(alert_msg, sizeof(alert_msg),
-        "ZuPather encountered an unhandled exception (0x%08lX).\n\n"
-        "A detailed error log has been generated at:\n"
-        "%s\n\n"
-        "The application will now safely terminate.",
-        (unsigned long)(ep->ExceptionRecord ? ep->ExceptionRecord->ExceptionCode : 0),
-        log_path
-    );
-    MessageBoxA(NULL, alert_msg, "ZuPather - Fatal Application Error", MB_ICONERROR | MB_OK | MB_TASKMODAL);
-
-    return EXCEPTION_EXECUTE_HANDLER;
-}
-
 void init_error_handler(void) {
-    SetUnhandledExceptionFilter(crash_exception_filter);
+    zupather_install_windows_crash_handler();
 }
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
 void init_error_handler(void) {
     zp_macos_install_crash_handler();
 }
@@ -4745,6 +6204,12 @@ bool g_suppress_warn_extreme_curve_session = false;
 bool g_suppress_warn_extreme_curve_perm = false;
 bool g_suppress_warn_priority_session = false;
 bool g_suppress_warn_priority_perm = false;
+bool g_suppress_warn_extravar_session = false;
+bool g_suppress_warn_extravar_perm = false;
+bool g_suppress_warn_colorblind_session = false;
+bool g_suppress_warn_colorblind_perm = false;
+bool g_suppress_warn_zrdiff_session = false;
+bool g_suppress_warn_zrdiff_perm = false;
 
 bool is_warning_suppressed_teleport(void) { return g_suppress_warn_teleport_session || g_suppress_warn_teleport_perm; }
 bool is_warning_suppressed_clump_trap(void) { return g_suppress_warn_clump_trap_session || g_suppress_warn_clump_trap_perm; }
@@ -4754,6 +6219,9 @@ bool is_warning_suppressed_path_limit(void) { return g_suppress_warn_path_limit_
 bool is_warning_suppressed_webp(void) { return g_suppress_warn_webp_session || g_suppress_warn_webp_perm; }
 bool is_warning_suppressed_extreme_curve(void) { return g_suppress_warn_extreme_curve_session || g_suppress_warn_extreme_curve_perm; }
 bool is_warning_suppressed_priority(void) { return g_suppress_warn_priority_session || g_suppress_warn_priority_perm; }
+bool is_warning_suppressed_extravar(void) { return g_suppress_warn_extravar_session || g_suppress_warn_extravar_perm; }
+bool is_warning_suppressed_colorblind(void) { return g_suppress_warn_colorblind_session || g_suppress_warn_colorblind_perm; }
+bool is_warning_suppressed_zrdiff(void) { return g_suppress_warn_zrdiff_session || g_suppress_warn_zrdiff_perm; }
 
 void reset_session_warnings(void) {
     g_suppress_warn_teleport_session = false;
@@ -4764,6 +6232,9 @@ void reset_session_warnings(void) {
     g_suppress_warn_webp_session = false;
     g_suppress_warn_extreme_curve_session = false;
     g_suppress_warn_priority_session = false;
+    g_suppress_warn_extravar_session = false;
+    g_suppress_warn_colorblind_session = false;
+    g_suppress_warn_zrdiff_session = false;
 }
 
 void reset_all_warnings(void) {
@@ -4776,8 +6247,1053 @@ void reset_all_warnings(void) {
     g_suppress_warn_webp_perm = false;
     g_suppress_warn_extreme_curve_perm = false;
     g_suppress_warn_priority_perm = false;
+    g_suppress_warn_extravar_perm = false;
+    g_suppress_warn_colorblind_perm = false;
+    g_suppress_warn_zrdiff_perm = false;
     char ini_path[MAX_PATH] = {0};
     get_zupather_config_path(ini_path, sizeof(ini_path));
     WritePrivateProfileStringA("DismissedWarnings", NULL, NULL, ini_path);
     WritePrivateProfileStringA(NULL, NULL, NULL, ini_path);
+}
+
+/* ============================================================================
+ * ZuCompleluxe v0.8.1+ ExtraSkin Conditional Evaluator & Variant Helpers
+ * (100% parity with modules/zumaextraskin.dll ZEV_MatchWhen)
+ * ============================================================================ */
+static void zp_trim_copy(const char *src, char *dst, size_t dst_sz) {
+    if (!dst || dst_sz == 0) return;
+    dst[0] = '\0';
+    if (!src) return;
+    while (*src && (*src == ' ' || *src == '\t' || *src == '\r' || *src == '\n')) src++;
+    size_t len = strlen(src);
+    while (len > 0 && (src[len - 1] == ' ' || src[len - 1] == '\t' || src[len - 1] == '\r' || src[len - 1] == '\n')) len--;
+    if (len >= dst_sz) len = dst_sz - 1;
+    memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+bool zupather_is_var_default(const char *var_id) {
+    char tmp[64];
+    zp_trim_copy(var_id, tmp, sizeof(tmp));
+    if (!tmp[0]) return true;
+    return (_stricmp(tmp, "default") == 0 || _stricmp(tmp, "none") == 0);
+}
+
+static bool zupather_is_when_always(const char *expr_tok) {
+    char tmp[64];
+    zp_trim_copy(expr_tok, tmp, sizeof(tmp));
+    if (!tmp[0]) return true;
+    return (_stricmp(tmp, "default") == 0 ||
+            _stricmp(tmp, "none") == 0 ||
+            _stricmp(tmp, "all") == 0);
+}
+
+bool zupather_match_when(const char *when_expr, const char *active_var) {
+    if (!when_expr || !when_expr[0]) return true;
+    char expr_buf[128];
+    zp_trim_copy(when_expr, expr_buf, sizeof(expr_buf));
+    if (!expr_buf[0]) return true;
+
+    char act_buf[64];
+    if (zupather_is_var_default(active_var)) {
+        act_buf[0] = '\0';
+    } else {
+        zp_trim_copy(active_var, act_buf, sizeof(act_buf));
+    }
+
+    int has_pos = 0;
+    int pos_matched = 0;
+    int neg_failed = 0;
+
+    char *p = expr_buf;
+    while (*p) {
+        while (*p && (*p == ',' || *p == '|' || *p == ' ' || *p == '\t')) p++;
+        if (!*p) break;
+        char *start = p;
+        while (*p && *p != ',' && *p != '|') p++;
+        char saved = *p;
+        *p = '\0';
+
+        char tok[64];
+        zp_trim_copy(start, tok, sizeof(tok));
+        if (tok[0]) {
+            if (tok[0] == '!') {
+                char ntok[64];
+                zp_trim_copy(tok + 1, ntok, sizeof(ntok));
+                if (!zupather_is_when_always(ntok) && act_buf[0] && _stricmp(ntok, act_buf) == 0) {
+                    neg_failed = 1;
+                }
+            } else {
+                has_pos = 1;
+                if (zupather_is_when_always(tok)) {
+                    pos_matched = 1;
+                } else if (act_buf[0] && _stricmp(tok, act_buf) == 0) {
+                    pos_matched = 1;
+                }
+            }
+        }
+        if (saved) p++;
+        else break;
+    }
+
+    if (neg_failed) return false;
+    if (has_pos) return (pos_matched != 0);
+    return true;
+}
+
+int zupather_find_or_add_variant(const char *id, const char *dispname, const char *thumbnail, const char *image) {
+    char clean_id[64];
+    zp_trim_copy(id, clean_id, sizeof(clean_id));
+    if (!clean_id[0] || zupather_is_when_always(clean_id)) return -1;
+
+    for (int i = 0; i < g_level_variant_count; ++i) {
+        if (_stricmp(g_level_variants[i].id, clean_id) == 0) {
+            if (dispname && dispname[0]) {
+                strncpy(g_level_variants[i].dispname, dispname, sizeof(g_level_variants[i].dispname) - 1);
+                g_level_variants[i].dispname[sizeof(g_level_variants[i].dispname) - 1] = '\0';
+            }
+            if (thumbnail && thumbnail[0]) {
+                strncpy(g_level_variants[i].thumbnail, thumbnail, sizeof(g_level_variants[i].thumbnail) - 1);
+                g_level_variants[i].thumbnail[sizeof(g_level_variants[i].thumbnail) - 1] = '\0';
+            }
+            if (image && image[0]) {
+                strncpy(g_level_variants[i].image, image, sizeof(g_level_variants[i].image) - 1);
+                g_level_variants[i].image[sizeof(g_level_variants[i].image) - 1] = '\0';
+            }
+            return i;
+        }
+    }
+    if (g_level_variant_count >= MAX_LEVEL_VARIANTS) return -1;
+    LevelVariantDef *v = &g_level_variants[g_level_variant_count++];
+    memset(v, 0, sizeof(*v));
+    snprintf(v->id, sizeof(v->id), "%s", clean_id);
+    if (dispname && dispname[0]) {
+        snprintf(v->dispname, sizeof(v->dispname), "%s", dispname);
+    } else {
+        snprintf(v->dispname, sizeof(v->dispname), "%s", clean_id);
+        if (v->dispname[0] >= 'a' && v->dispname[0] <= 'z') v->dispname[0] -= ('a' - 'A');
+    }
+    if (thumbnail && thumbnail[0]) snprintf(v->thumbnail, sizeof(v->thumbnail), "%s", thumbnail);
+    if (image && image[0]) snprintf(v->image, sizeof(v->image), "%s", image);
+    return g_level_variant_count - 1;
+}
+
+void zupather_register_variants_from_when(const char *when_expr) {
+    if (!when_expr || !when_expr[0]) return;
+    char buf[128];
+    zp_trim_copy(when_expr, buf, sizeof(buf));
+    char *p = buf;
+    while (*p) {
+        while (*p && (*p == ',' || *p == '|' || *p == ' ' || *p == '\t')) p++;
+        if (!*p) break;
+        char *start = p;
+        while (*p && *p != ',' && *p != '|') p++;
+        char saved = *p;
+        *p = '\0';
+        char tok[64];
+        zp_trim_copy(start, tok, sizeof(tok));
+        const char *id = (tok[0] == '!') ? (tok + 1) : tok;
+        zupather_find_or_add_variant(id, NULL, NULL, NULL);
+        if (saved) p++;
+        else break;
+    }
+}
+
+void zupather_parse_vars_attr(const char *vars_attr) {
+    if (!vars_attr || !vars_attr[0]) return;
+    char buf[512];
+    zp_trim_copy(vars_attr, buf, sizeof(buf));
+    char *p = buf;
+    while (*p) {
+        while (*p && (*p == ';' || *p == ',' || *p == ' ' || *p == '\t')) p++;
+        if (!*p) break;
+        char *semi = strchr(p, ';');
+        char *comma = strchr(p, ',');
+        char *sep = NULL;
+        if (semi && comma) sep = (semi < comma) ? semi : comma;
+        else sep = semi ? semi : comma;
+        if (sep) *sep = '\0';
+
+        char entry[256];
+        zp_trim_copy(p, entry, sizeof(entry));
+        if (entry[0]) {
+            char *f1 = entry;
+            char *c1 = strchr(f1, ':');
+            char *c2 = c1 ? strchr(c1 + 1, ':') : NULL;
+            char *c3 = c2 ? strchr(c2 + 1, ':') : NULL;
+            if (c1) *c1 = '\0';
+            if (c2) *c2 = '\0';
+            if (c3) *c3 = '\0';
+            zupather_find_or_add_variant(f1, c1 ? (c1 + 1) : NULL, c2 ? (c2 + 1) : NULL, c3 ? (c3 + 1) : NULL);
+        }
+        if (sep) p = sep + 1;
+        else break;
+    }
+}
+
+bool zupather_variant_exists(const char *var_id) {
+    if (!var_id || !var_id[0]) return false;
+    char clean[64];
+    zp_trim_copy(var_id, clean, sizeof(clean));
+    if (!clean[0]) return false;
+    for (int i = 0; i < g_level_variant_count; ++i) {
+        if (_stricmp(g_level_variants[i].id, clean) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void zupather_prune_variant_from_when(char *when_expr, size_t cap, const char *removed_id) {
+    if (!when_expr || cap == 0 || !when_expr[0] || !removed_id || !removed_id[0]) return;
+    char target[64];
+    zp_trim_copy(removed_id, target, sizeof(target));
+    if (!target[0]) return;
+
+    char buf[128];
+    zp_trim_copy(when_expr, buf, sizeof(buf));
+    char rebuilt[128];
+    rebuilt[0] = '\0';
+    size_t rlen = 0;
+
+    char *p = buf;
+    while (*p) {
+        while (*p && (*p == ',' || *p == '|' || *p == ' ' || *p == '\t')) p++;
+        if (!*p) break;
+        char *start = p;
+        while (*p && *p != ',' && *p != '|') p++;
+        char saved = *p;
+        *p = '\0';
+
+        char tok[64], clean[64];
+        zp_trim_copy(start, tok, sizeof(tok));
+        if (tok[0]) {
+            const char *raw_id = (tok[0] == '!') ? (tok + 1) : tok;
+            zp_trim_copy(raw_id, clean, sizeof(clean));
+            if (!(clean[0] && _stricmp(clean, target) == 0)) {
+                char kept[68];
+                if (tok[0] == '!') snprintf(kept, sizeof(kept), "!%s", clean);
+                else snprintf(kept, sizeof(kept), "%s", clean);
+                size_t klen = strlen(kept);
+                if (kept[0] && rlen + klen + 2 < sizeof(rebuilt)) {
+                    if (rlen > 0) rebuilt[rlen++] = ',';
+                    memcpy(rebuilt + rlen, kept, klen);
+                    rlen += klen;
+                    rebuilt[rlen] = '\0';
+                }
+            }
+        }
+        if (saved) p++;
+        else break;
+    }
+    snprintf(when_expr, cap, "%s", rebuilt);
+}
+
+bool zupather_remove_variant_at(int idx) {
+    if (idx < 0 || idx >= g_level_variant_count) return false;
+    char removed_id[64];
+    snprintf(removed_id, sizeof(removed_id), "%s", g_level_variants[idx].id);
+
+    for (int i = idx; i < g_level_variant_count - 1; ++i) {
+        g_level_variants[i] = g_level_variants[i + 1];
+    }
+    if (g_level_variant_count > 0) {
+        memset(&g_level_variants[g_level_variant_count - 1], 0, sizeof(LevelVariantDef));
+        g_level_variant_count--;
+    }
+
+    if (removed_id[0]) {
+        zupather_set_variant_visible(removed_id, true);
+        for (int i = 0; i < g_cutout_count; ++i) {
+            zupather_prune_variant_from_when(g_cutouts[i].when_expr, sizeof(g_cutouts[i].when_expr), removed_id);
+        }
+        for (int i = 0; i < g_sprite_count; ++i) {
+            zupather_prune_variant_from_when(g_sprites[i].when_expr, sizeof(g_sprites[i].when_expr), removed_id);
+        }
+        for (int i = 0; i < g_bg_alpha_count; ++i) {
+            zupather_prune_variant_from_when(g_bg_alphas[i].when_expr, sizeof(g_bg_alphas[i].when_expr), removed_id);
+        }
+        for (int i = 0; i < g_treasure_point_count; ++i) {
+            zupather_prune_variant_from_when(g_treasure_points[i].when_expr, sizeof(g_treasure_points[i].when_expr), removed_id);
+        }
+        zupather_prune_variant_from_when(g_pending_cutout_when, sizeof(g_pending_cutout_when), removed_id);
+        zupather_prune_variant_from_when(g_pending_sprite_when, sizeof(g_pending_sprite_when), removed_id);
+        zupather_prune_variant_from_when(g_pending_bgalpha_when, sizeof(g_pending_bgalpha_when), removed_id);
+        zupather_prune_variant_from_when(g_pending_coin_when, sizeof(g_pending_coin_when), removed_id);
+    }
+    return true;
+}
+
+int zupather_collect_variant_ids(char out_ids[][64], int max_ids) {
+    int cnt = 0;
+    if (!out_ids || max_ids <= 0) return 0;
+
+    for (int i = 0; i < g_level_variant_count && cnt < max_ids; ++i) {
+        if (g_level_variants[i].id[0]) {
+            snprintf(out_ids[cnt++], 64, "%s", g_level_variants[i].id);
+        }
+    }
+    return cnt;
+}
+
+bool zupather_is_variant_visible(const char *var_id) {
+    if (!var_id || !var_id[0]) return true;
+    char clean[64];
+    zp_trim_copy(var_id, clean, sizeof(clean));
+    if (!clean[0]) return true;
+    for (int i = 0; i < g_hidden_preview_var_count; ++i) {
+        if (_stricmp(g_hidden_preview_vars[i], clean) == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void zupather_set_variant_visible(const char *var_id, bool visible) {
+    if (!var_id || !var_id[0]) return;
+    char clean[64];
+    zp_trim_copy(var_id, clean, sizeof(clean));
+    if (!clean[0]) return;
+
+    int found = -1;
+    for (int i = 0; i < g_hidden_preview_var_count; ++i) {
+        if (_stricmp(g_hidden_preview_vars[i], clean) == 0) {
+            found = i;
+            break;
+        }
+    }
+    if (visible) {
+        if (found >= 0) {
+            for (int j = found; j < g_hidden_preview_var_count - 1; ++j) {
+                snprintf(g_hidden_preview_vars[j], 64, "%s", g_hidden_preview_vars[j + 1]);
+            }
+            g_hidden_preview_var_count--;
+        }
+    } else {
+        if (found < 0 && g_hidden_preview_var_count < (MAX_LEVEL_VARIANTS * 2)) {
+            snprintf(g_hidden_preview_vars[g_hidden_preview_var_count++], 64, "%s", clean);
+        }
+    }
+    zupather_deselect_hidden_objects();
+}
+
+void zupather_toggle_variant_visible(const char *var_id) {
+    zupather_set_variant_visible(var_id, !zupather_is_variant_visible(var_id));
+}
+
+void zupather_set_all_variants_visible(bool visible) {
+    g_hidden_preview_var_count = 0;
+    if (!visible) {
+        char var_ids[MAX_LEVEL_VARIANTS * 2][64];
+        int n_vars = zupather_collect_variant_ids(var_ids, MAX_LEVEL_VARIANTS * 2);
+        for (int i = 0; i < n_vars && g_hidden_preview_var_count < (MAX_LEVEL_VARIANTS * 2); ++i) {
+            snprintf(g_hidden_preview_vars[g_hidden_preview_var_count++], 64, "%s", var_ids[i]);
+        }
+    }
+    zupather_deselect_hidden_objects();
+}
+
+bool zupather_variants_toggle_should_show(void) {
+    char var_ids[MAX_LEVEL_VARIANTS * 2][64];
+    int n_vars = zupather_collect_variant_ids(var_ids, MAX_LEVEL_VARIANTS * 2);
+    if (n_vars <= 0) return false;
+    int shown = 0;
+    for (int i = 0; i < n_vars; ++i) {
+        if (zupather_is_variant_visible(var_ids[i])) shown++;
+    }
+    int hidden = n_vars - shown;
+    return (hidden > shown);
+}
+
+bool zupather_toggle_all_variants_visible(void) {
+    bool target = zupather_variants_toggle_should_show();
+    zupather_set_all_variants_visible(target);
+    return target;
+}
+
+bool zupather_should_render_when(const char *when_expr) {
+    if (!when_expr || !when_expr[0]) return true;
+    char expr_buf[128];
+    zp_trim_copy(when_expr, expr_buf, sizeof(expr_buf));
+    if (!expr_buf[0]) return true;
+
+    char var_ids[MAX_LEVEL_VARIANTS * 2][64];
+    int n_vars = zupather_collect_variant_ids(var_ids, MAX_LEVEL_VARIANTS * 2);
+    if (n_vars <= 0) {
+        return zupather_match_when(expr_buf, "");
+    }
+
+    int enabled_count = 0;
+    for (int i = 0; i < n_vars; ++i) {
+        if (zupather_is_variant_visible(var_ids[i])) {
+            enabled_count++;
+            if (zupather_match_when(expr_buf, var_ids[i])) {
+                return true;
+            }
+        }
+    }
+    if (enabled_count == 0) {
+        return false;
+    }
+    return false;
+}
+
+bool zupather_is_frog_visible(void) {
+    return g_has_frog && g_show_frog;
+}
+
+bool zupather_is_coin_visible(int idx) {
+    if (idx < 0 || idx >= g_treasure_point_count) return false;
+    if (!g_show_coin) return false;
+    return zupather_should_render_when(g_treasure_points[idx].when_expr);
+}
+
+bool zupather_is_cutout_visible(int idx) {
+    if (idx < 0 || idx >= g_cutout_count) return false;
+    if (!g_show_cutout) return false;
+    return zupather_should_render_when(g_cutouts[idx].when_expr);
+}
+
+bool zupather_is_sprite_visible(int idx) {
+    if (idx < 0 || idx >= g_sprite_count) return false;
+    if (!g_show_sprite) return false;
+    return zupather_should_render_when(g_sprites[idx].when_expr);
+}
+
+bool zupather_is_bgalpha_visible(int idx) {
+    if (idx < 0 || idx >= g_bg_alpha_count) return false;
+    if (!g_show_bgalpha) return false;
+    return zupather_should_render_when(g_bg_alphas[idx].when_expr);
+}
+
+void zupather_deselect_hidden_objects(void) {
+    if (!zupather_is_frog_visible()) {
+        g_frog_selected = false;
+        g_frog_hovered = false;
+    }
+    for (int i = 0; i < g_treasure_point_count; ++i) {
+        if (!zupather_is_coin_visible(i)) {
+            g_treasure_points[i].selected = false;
+            if (g_hovered_coin_idx == i) g_hovered_coin_idx = -1;
+        }
+    }
+    for (int i = 0; i < g_cutout_count; ++i) {
+        if (!zupather_is_cutout_visible(i)) {
+            g_cutouts[i].selected = false;
+            if (g_hovered_cutout_idx == i) g_hovered_cutout_idx = -1;
+            if (g_selected_cutout_idx == i) g_selected_cutout_idx = -1;
+        }
+    }
+    for (int i = 0; i < g_sprite_count; ++i) {
+        if (!zupather_is_sprite_visible(i)) {
+            g_sprites[i].selected = false;
+            if (g_hovered_sprite_idx == i) g_hovered_sprite_idx = -1;
+            if (g_selected_sprite_idx == i) g_selected_sprite_idx = -1;
+        }
+    }
+    for (int i = 0; i < g_bg_alpha_count; ++i) {
+        if (!zupather_is_bgalpha_visible(i)) {
+            g_bg_alphas[i].selected = false;
+            if (g_hovered_bgalpha_idx == i) g_hovered_bgalpha_idx = -1;
+            if (g_selected_bgalpha_idx == i) g_selected_bgalpha_idx = -1;
+            if (g_editing_bgalpha_idx == i) {
+                g_editing_bgalpha_idx = -1;
+                if (!g_placing_bgalpha) g_placing_bgalpha_vector = false;
+            }
+        }
+    }
+    if (!g_show_curve) {
+        g_hovered_curve_seg_path = -1;
+        g_hovered_curve_seg_idx = -1;
+        g_var_hover_active = false;
+        for (int p = 0; p < g_path_count; ++p) {
+            for (int n = 0; n < g_paths[p].node_count; ++n) {
+                g_paths[p].nodes[n].selected = false;
+            }
+        }
+    }
+}
+
+void sync_overlay_opacity_edit_box(float opacity_01) {
+    if (!g_edit_overlay_opacity || !IsWindow(g_edit_overlay_opacity)) return;
+    if (opacity_01 < 0.0f) opacity_01 = 0.0f;
+    if (opacity_01 > 1.0f) opacity_01 = 1.0f;
+    int pct = (int)roundf(opacity_01 * 100.0f);
+    char buf[16];
+    snprintf(buf, sizeof(buf), "%d", pct);
+    char cur[16] = {0};
+    GetWindowTextA(g_edit_overlay_opacity, cur, sizeof(cur));
+    if (strcmp(cur, buf) != 0) {
+        g_in_opacity_update = true;
+        SetWindowTextA(g_edit_overlay_opacity, buf);
+        g_in_opacity_update = false;
+    }
+}
+
+void apply_selected_overlay_opacity(float opacity_01, bool capture_undo) {
+    if (opacity_01 < 0.0f) opacity_01 = 0.0f;
+    if (opacity_01 > 1.0f) opacity_01 = 1.0f;
+    g_pending_sprite_opacity = opacity_01;
+    bool changed_sprite = false;
+    if (g_mode_overlay && !g_placing_sprite) {
+        int sel_sp = get_active_selected_sprite_idx();
+        if (sel_sp >= 0 && sel_sp < g_sprite_count && zupather_is_sprite_visible(sel_sp)) {
+            if (fabsf(g_sprites[sel_sp].opacity - opacity_01) > 0.0005f) {
+                g_sprites[sel_sp].opacity = opacity_01;
+                changed_sprite = true;
+            }
+        }
+    }
+    if (g_edit_overlay_opacity && GetFocus() != g_edit_overlay_opacity) {
+        sync_overlay_opacity_edit_box(opacity_01);
+    }
+    if (capture_undo && changed_sprite) {
+        undo_snapshot_capture("Change Sprite Opacity");
+    } else if (changed_sprite) {
+        undo_mark_dirty();
+    }
+}
+
+/* Colorblind Symbol Pre-baking (ZuCompleluxe v0.7.3+ algorithm) */
+typedef struct {
+    float   outline_a;
+    uint8_t sh_r, sh_g, sh_b;
+    float   sh_a;
+    uint8_t core_r, core_g, core_b;
+} ZpCbEmblemStyle;
+
+static const ZpCbEmblemStyle k_zp_cb_palette[COLORBLIND_SYMBOL_COUNT] = {
+    { 0.94f,   0,  36, 120, 0.50f, 232, 248, 255 }, /*  0 Blue   */
+    { 0.96f, 138,  86,   0, 0.72f, 255, 254, 226 }, /*  1 Yellow */
+    { 0.94f, 130,  10,  14, 0.50f, 255, 234, 234 }, /*  2 Red    */
+    { 0.95f,   0,  86,  20, 0.62f, 232, 255, 238 }, /*  3 Green  */
+    { 0.94f,  88,  10, 120, 0.55f, 250, 234, 255 }, /*  4 Purple */
+    { 0.96f,  46,  56,  72, 0.68f, 255, 255, 255 }, /*  5 White  */
+    { 0.95f, 140,  46,   0, 0.64f, 255, 244, 224 }, /*  6 Orange */
+    { 0.78f,   4,  18,  72, 0.30f, 226, 242, 255 }, /*  7 Navy   */
+    { 0.95f,   0,  82, 104, 0.64f, 228, 255, 255 }, /*  8 Cyan   */
+    { 0.75f,  10,  12,  16, 0.25f, 255, 255, 255 }, /*  9 Black  */
+    { 0.96f, 122,  84,  26, 0.70f, 255, 252, 236 }, /* 10 Cream  */
+    { 0.94f,  84,  38,   6, 0.52f, 255, 242, 220 }  /* 11 Brown  */
+};
+
+static uint8_t zp_cb_clamp_u8(float v) {
+    int iv = (int)(v + 0.5f);
+    if (iv < 0) return 0;
+    if (iv > 255) return 255;
+    return (uint8_t)iv;
+}
+
+static float zp_cb_clamp_01(float v) {
+    if (v < 0.0f) return 0.0f;
+    if (v > 1.0f) return 1.0f;
+    return v;
+}
+
+void free_colorblind_symbols(void) {
+    for (int i = 0; i < COLORBLIND_SYMBOL_COUNT; ++i) {
+        if (g_has_cb_symbol_imgs[i]) {
+            image_free(&g_cb_symbol_imgs[i]);
+            g_has_cb_symbol_imgs[i] = false;
+        }
+    }
+}
+
+int get_preview_ball_cb_index(int color_idx) {
+    if (color_idx >= 0 && color_idx < g_preview_ball_color_count && color_idx < MAX_PREVIEW_BALL_COLORS) {
+        int mapped = g_ball_cb_indices[color_idx];
+        if (mapped >= 0 && mapped < COLORBLIND_SYMBOL_COUNT) return mapped;
+    }
+    return ((color_idx % COLORBLIND_SYMBOL_COUNT) + COLORBLIND_SYMBOL_COUNT) % COLORBLIND_SYMBOL_COUNT;
+}
+
+void load_colorblind_symbols(void) {
+    free_colorblind_symbols();
+
+    CanvasImage raw_sym;
+    memset(&raw_sym, 0, sizeof(raw_sym));
+    bool loaded = false;
+
+    if (g_use_zuma_assets) {
+        char custom_dir[MAX_PATH] = {0};
+        char images_dir[MAX_PATH] = {0};
+        const char *dirs[2];
+        int nd = 0;
+        if (get_zuma_sub_dir("imagescustomres", custom_dir, sizeof(custom_dir))) dirs[nd++] = custom_dir;
+        if (get_zuma_images_dir(images_dir, sizeof(images_dir))) dirs[nd++] = images_dir;
+        static const char *exts[4] = { ".png", ".jpg", ".webp", ".gif" };
+        for (int d = 0; d < nd && !loaded; ++d) {
+            for (int e = 0; e < 4 && !loaded; ++e) {
+                char pbuf[MAX_PATH];
+                snprintf(pbuf, sizeof(pbuf), "%s\\_baSymbol%s", dirs[d], exts[e]);
+                DWORD attr = GetFileAttributesA(pbuf);
+                if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                    if (image_load_from_file(pbuf, &raw_sym)) {
+                        loaded = true;
+                    }
+                }
+            }
+        }
+    }
+    if (!loaded && image_load_from_resource(IDR_SPRITE_COLORBLIND_SYM, &raw_sym)) {
+        loaded = true;
+    }
+    if (!loaded) {
+        char exe_dir[MAX_PATH] = {0};
+        GetModuleFileNameA(NULL, exe_dir, MAX_PATH);
+        char *p1 = strrchr(exe_dir, '\\');
+        char *p2 = strrchr(exe_dir, '/');
+        char *last_slash = (p2 && (!p1 || p2 > p1)) ? p2 : p1;
+        if (last_slash) *(last_slash + 1) = '\0';
+        char s_path[MAX_PATH];
+        snprintf(s_path, sizeof(s_path), "%sassets\\media\\_baSymbol.jpg", exe_dir);
+        if (image_load_from_file(s_path, &raw_sym) || image_load_from_file("assets\\media\\_baSymbol.jpg", &raw_sym)) {
+            loaded = true;
+        }
+    }
+    if (!loaded || !raw_sym.bits || raw_sym.width < COLORBLIND_SYMBOL_COUNT || raw_sym.height <= 0) {
+        image_free(&raw_sym);
+        return;
+    }
+
+    int cw = raw_sym.width / COLORBLIND_SYMBOL_COUNT;
+    int ch = raw_sym.height;
+    if (cw <= 0 || ch <= 0 || cw > 32 || ch > 32) {
+        image_free(&raw_sym);
+        return;
+    }
+
+    const uint32_t *bits = (const uint32_t *)raw_sym.bits;
+    uint32_t min_a = 255u, max_a = 0u;
+    size_t total_px = (size_t)raw_sym.width * (size_t)raw_sym.height;
+    for (size_t i = 0; i < total_px; ++i) {
+        uint32_t a = (bits[i] >> 24) & 0xFFu;
+        if (a < min_a) min_a = a;
+        if (a > max_a) max_a = a;
+    }
+    bool use_alpha = (min_a < 250u && max_a > 20u);
+
+    float mask_m[32 * 32], rim_m[32 * 32], sh_blur[32 * 32], tmp[32 * 32], kern[15];
+    int small_cell = (cw < 24);
+    int rad = small_cell ? 1 : 2;
+    int blur_rad = small_cell ? 3 : 6;
+    float blur_sig = small_cell ? 1.15f : 2.35f;
+    float cx = ((float)(cw - 1)) * 0.5f;
+    float cy = ((float)(ch - 1)) * 0.5f;
+    float r_in  = small_cell ? 5.5f : 12.8f;
+    float r_out = small_cell ? 7.3f : 15.6f;
+
+    float wsum = 0.0f;
+    float bdenom = 2.0f * blur_sig * blur_sig;
+    for (int k = -blur_rad; k <= blur_rad; ++k) {
+        float w = expf(-((float)(k * k)) / bdenom);
+        kern[k + blur_rad] = w;
+        wsum += w;
+    }
+    for (int k = 0; k <= 2 * blur_rad; ++k) kern[k] /= wsum;
+
+    HDC sdc = GetDC(NULL);
+    for (int c = 0; c < COLORBLIND_SYMBOL_COUNT; ++c) {
+        int x0 = c * cw;
+        for (int ly = 0; ly < ch; ++ly) {
+            const uint32_t *row = bits + (size_t)ly * (size_t)raw_sym.width + x0;
+            for (int lx = 0; lx < cw; ++lx) {
+                uint32_t px = row[lx];
+                uint32_t raw;
+                if (use_alpha) {
+                    raw = (px >> 24) & 0xFFu;
+                } else {
+                    uint32_t r = (px >> 16) & 0xFFu;
+                    uint32_t g = (px >>  8) & 0xFFu;
+                    uint32_t b =  px        & 0xFFu;
+                    raw = r;
+                    if (g > raw) raw = g;
+                    if (b > raw) raw = b;
+                }
+                mask_m[ly * cw + lx] = (raw <= 16u) ? 0.0f : zp_cb_clamp_01((float)(raw - 16u) / (255.0f - 16.0f));
+            }
+        }
+        for (int ly = 0; ly < ch; ++ly) {
+            for (int lx = 0; lx < cw; ++lx) {
+                float best = 0.0f;
+                for (int dy = -rad; dy <= rad; ++dy) {
+                    int ny = ly + dy;
+                    if (ny < 0 || ny >= ch) continue;
+                    for (int dx = -rad; dx <= rad; ++dx) {
+                        int nx = lx + dx;
+                        if (nx < 0 || nx >= cw) continue;
+                        float d = sqrtf((float)(dx * dx + dy * dy));
+                        float w = !small_cell ? ((d <= 1.05f) ? 1.0f : (d < 1.65f ? (1.65f - d) / 0.60f : 0.0f))
+                                              : ((d <= 1.05f) ? 0.78f : (d < 1.48f ? 0.30f : 0.0f));
+                        if (w <= 0.0f) continue;
+                        float v = mask_m[ny * cw + nx] * w;
+                        if (v > best) best = v;
+                    }
+                }
+                rim_m[ly * cw + lx] = best;
+            }
+        }
+        for (int ly = 0; ly < ch; ++ly) {
+            for (int lx = 0; lx < cw; ++lx) {
+                float acc = 0.0f;
+                for (int k = -blur_rad; k <= blur_rad; ++k) {
+                    int nx = lx + k;
+                    if (nx >= 0 && nx < cw) acc += mask_m[ly * cw + nx] * kern[k + blur_rad];
+                }
+                tmp[ly * cw + lx] = acc;
+            }
+        }
+        for (int ly = 0; ly < ch; ++ly) {
+            for (int lx = 0; lx < cw; ++lx) {
+                float acc = 0.0f;
+                for (int k = -blur_rad; k <= blur_rad; ++k) {
+                    int ny = ly + k;
+                    if (ny >= 0 && ny < ch) acc += tmp[ny * cw + lx] * kern[k + blur_rad];
+                }
+                sh_blur[ly * cw + lx] = acc;
+            }
+        }
+
+        BITMAPINFO bmi;
+        memset(&bmi, 0, sizeof(bmi));
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = cw;
+        bmi.bmiHeader.biHeight = -ch;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void *nbits = NULL;
+        HDC mdc = CreateCompatibleDC(sdc);
+        HBITMAP nhbm = CreateDIBSection(mdc, &bmi, DIB_RGB_COLORS, &nbits, NULL, 0);
+        if (!mdc || !nhbm || !nbits) {
+            if (nhbm) DeleteObject(nhbm);
+            if (mdc) DeleteDC(mdc);
+            continue;
+        }
+        SelectObject(mdc, nhbm);
+        uint32_t *dst_px = (uint32_t *)nbits;
+        const ZpCbEmblemStyle *st = &k_zp_cb_palette[c];
+        for (int ly = 0; ly < ch; ++ly) {
+            for (int lx = 0; lx < cw; ++lx) {
+                int idx = ly * cw + lx;
+                float dx = (float)lx - cx;
+                float dy = (float)ly - cy;
+                float r  = sqrtf(dx * dx + dy * dy);
+                float edge = (r <= r_in) ? 1.0f : (r >= r_out ? 0.0f : (r_out - r) / (r_out - r_in));
+                float a_sh   = zp_cb_clamp_01(sh_blur[idx] * st->sh_a * 1.45f * edge);
+                float a_outl = zp_cb_clamp_01(rim_m[idx] * st->outline_a);
+                float a_core = zp_cb_clamp_01(mask_m[idx]);
+                float om_outl = 1.0f - a_outl;
+                float a1      = a_outl + a_sh * om_outl;
+                float k_sh    = a_sh * om_outl;
+                float om_core = 1.0f - a_core;
+                float a_final = a_core + a1 * om_core;
+                if (a_final < 0.004f) {
+                    dst_px[idx] = 0x00000000u;
+                } else {
+                    float r_pre = ((float)st->core_r * a_core + (float)st->sh_r * k_sh * om_core);
+                    float g_pre = ((float)st->core_g * a_core + (float)st->sh_g * k_sh * om_core);
+                    float b_pre = ((float)st->core_b * a_core + (float)st->sh_b * k_sh * om_core);
+                    dst_px[idx] = ((uint32_t)zp_cb_clamp_u8(a_final * 255.0f) << 24) |
+                                  ((uint32_t)zp_cb_clamp_u8(r_pre) << 16) |
+                                  ((uint32_t)zp_cb_clamp_u8(g_pre) <<  8) |
+                                  ((uint32_t)zp_cb_clamp_u8(b_pre));
+                }
+            }
+        }
+        g_cb_symbol_imgs[c].hbm = nhbm;
+        g_cb_symbol_imgs[c].hdc_mem = mdc;
+        g_cb_symbol_imgs[c].bits = nbits;
+        g_cb_symbol_imgs[c].width = cw;
+        g_cb_symbol_imgs[c].height = ch;
+        g_cb_symbol_imgs[c].orig_width = cw;
+        g_cb_symbol_imgs[c].orig_height = ch;
+        g_cb_symbol_imgs[c].is_opaque = false;
+        g_has_cb_symbol_imgs[c] = true;
+    }
+    if (sdc) ReleaseDC(NULL, sdc);
+    image_free(&raw_sym);
+}
+
+bool zupather_is_custom_asset_path(const char *path) {
+    if (!path || !path[0]) return false;
+    if (strchr(path, '/') || strchr(path, '\\') || strchr(path, '@')) return true;
+    if (path[0] == '.' && (path[1] == '.' || path[1] == '/' || path[1] == '\\')) return true;
+    return false;
+}
+
+static void zp_norm_cmp_path(const char *src, char *dst, size_t cap) {
+    if (!src || !dst || cap == 0) return;
+    size_t d = 0;
+    bool prev_slash = false;
+    for (size_t i = 0; src[i] != '\0' && d + 1 < cap; ++i) {
+        char c = (src[i] == '\\') ? '/' : src[i];
+        if (c == '/') {
+            if (prev_slash) continue;
+            prev_slash = true;
+        } else {
+            prev_slash = false;
+        }
+        dst[d++] = c;
+    }
+    dst[d] = '\0';
+}
+
+bool zupather_paths_equal(const char *a, const char *b) {
+    if (!a || !a[0] || !b || !b[0]) return false;
+    char na[MAX_PATH * 2], nb[MAX_PATH * 2];
+    zp_norm_cmp_path(a, na, sizeof(na));
+    zp_norm_cmp_path(b, nb, sizeof(nb));
+#if defined(_WIN32) || defined(__APPLE__)
+    if (_stricmp(na, nb) == 0) return true;
+#else
+    if (strcmp(na, nb) == 0) return true;
+#endif
+#if !defined(_WIN32)
+    struct stat sa, sb;
+    if (stat(na, &sa) == 0 && stat(nb, &sb) == 0 &&
+        sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino && sa.st_ino != 0) {
+        return true;
+    }
+#endif
+    return false;
+}
+
+static void zp_norm_slashes_copy(const char *src, char *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    if (!src) { dst[0] = '\0'; return; }
+    size_t i = 0;
+    while (src[i] && i + 1 < cap) {
+        dst[i] = (src[i] == '\\') ? '/' : src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static const char *zp_strip_drive_and_slashes(const char *s) {
+    if (!s) return "";
+    if (((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) && s[1] == ':') s += 2;
+    while (*s == '/') s++;
+    return s;
+}
+
+static bool zp_has_known_zuma_root_prefix(const char *s) {
+    return (_strnicmp(s, "levels/", 7) == 0 ||
+            _strnicmp(s, "images/", 7) == 0 ||
+            _strnicmp(s, "imagescustomres/", 16) == 0 ||
+            _strnicmp(s, "transitions/", 12) == 0 ||
+            _strnicmp(s, "music/", 6) == 0 ||
+            _strnicmp(s, "sounds/", 7) == 0);
+}
+
+static bool zp_canonicalize_rel_posix(const char *in_path, char *out, size_t cap, bool trailing_slash) {
+    if (!out || cap == 0) return false;
+    out[0] = '\0';
+    if (!in_path || !in_path[0]) return false;
+
+    char work[512];
+    zp_norm_slashes_copy(in_path, work, sizeof(work));
+    const char *p = zp_strip_drive_and_slashes(work);
+    char work2[512];
+    snprintf(work2, sizeof(work2), "%s", p);
+
+    char *segs[64];
+    int top = 0;
+    char *cur = work2;
+    while (*cur) {
+        while (*cur == '/') cur++;
+        if (!*cur) break;
+        char *slash = strchr(cur, '/');
+        if (slash) *slash = '\0';
+
+        if (strcmp(cur, ".") == 0 || cur[0] == '\0') {
+        } else if (strcmp(cur, "..") == 0) {
+            if (top > 0) top--;
+        } else if (top == 0 && strlen(cur) >= 2 && isalpha((unsigned char)cur[0]) && cur[1] == ':') {
+        } else if (top < 64) {
+            segs[top++] = cur;
+        }
+        if (!slash) break;
+        cur = slash + 1;
+    }
+    if (top == 0) return false;
+
+    size_t pos = 0;
+    for (int i = 0; i < top; ++i) {
+        size_t sl = strlen(segs[i]);
+        if (i > 0) {
+            if (pos + 1 >= cap) return false;
+            out[pos++] = '/';
+        }
+        if (pos + sl >= cap) return false;
+        memcpy(out + pos, segs[i], sl);
+        pos += sl;
+    }
+    if (trailing_slash) {
+        if (pos + 1 >= cap) return false;
+        out[pos++] = '/';
+    }
+    out[pos] = '\0';
+    return pos > 0;
+}
+
+static bool zp_probe_file_stem(
+    const char *zuma_root,
+    const char *rel_stem,
+    bool prefer_underscore,
+    const char *const *exts,
+    int ext_count,
+    char *out_abs,
+    size_t out_sz
+) {
+    if (!zuma_root || !zuma_root[0] || !rel_stem || !rel_stem[0] || !out_abs || out_sz == 0) return false;
+
+    char rel_dir[256] = {0}, base_name[128] = {0};
+    zp_split_rel_dir_base(rel_stem, rel_dir, sizeof(rel_dir), base_name, sizeof(base_name));
+    if (!base_name[0]) return false;
+
+    const char *prefixes[2];
+    if (prefer_underscore) { prefixes[0] = "_"; prefixes[1] = ""; }
+    else                   { prefixes[0] = "";  prefixes[1] = "_"; }
+
+    char cand[MAX_PATH];
+    for (int p = 0; p < 2; ++p) {
+        if (exts) {
+            for (int e = 0; e < ext_count; ++e) {
+                snprintf(cand, sizeof(cand), "%s/%s%s%s.%s", zuma_root, rel_dir, prefixes[p], base_name, exts[e]);
+                DWORD attr = GetFileAttributesA(cand);
+                if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                    snprintf(out_abs, out_sz, "%s", cand);
+                    return true;
+                }
+            }
+        }
+        snprintf(cand, sizeof(cand), "%s/%s%s%s", zuma_root, rel_dir, prefixes[p], base_name);
+        DWORD attr = GetFileAttributesA(cand);
+        if (attr != INVALID_FILE_ATTRIBUTES && !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            snprintf(out_abs, out_sz, "%s", cand);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool zupather_resolve_zuma_custom_path(
+    const char *zuma_levels_dir,
+    const char *base_dir_or_id,
+    const char *raw_path,
+    bool prefer_underscore,
+    const char *const *exts,
+    int ext_count,
+    char *out_abs,
+    size_t out_sz
+) {
+    if (out_abs && out_sz > 0) out_abs[0] = '\0';
+    if (!zuma_levels_dir || !zuma_levels_dir[0] || !raw_path || !raw_path[0]) return false;
+
+    /* Compute Zuma root as parent directory of zuma_levels_dir */
+    char zuma_root[MAX_PATH];
+    zp_norm_slashes_copy(zuma_levels_dir, zuma_root, sizeof(zuma_root));
+    size_t zlen = strlen(zuma_root);
+    while (zlen > 0 && zuma_root[zlen - 1] == '/') zuma_root[--zlen] = '\0';
+    char *last_sl = strrchr(zuma_root, '/');
+    if (last_sl) *last_sl = '\0';
+
+    char norm_raw[256];
+    zp_norm_slashes_copy(raw_path, norm_raw, sizeof(norm_raw));
+
+    /* 1. Root-anchored (/..., @/..., or X:...) */
+    if (norm_raw[0] == '/' || (norm_raw[0] == '@' && norm_raw[1] == '/') ||
+        (isalpha((unsigned char)norm_raw[0]) && norm_raw[1] == ':')) {
+        const char *sub = (norm_raw[0] == '/') ? (norm_raw + 1)
+                        : ((norm_raw[0] == '@') ? (norm_raw + 2) : (norm_raw + 2));
+        char rel[512];
+        if (zp_canonicalize_rel_posix(sub, rel, sizeof(rel), false)) {
+            if (zp_probe_file_stem(zuma_root, rel, prefer_underscore, exts, ext_count, out_abs, out_sz)) return true;
+        }
+        return false;
+    }
+
+    /* Resolve active base directory under zuma_root (e.g. "levels/spiral/") */
+    char base[512] = "levels/";
+    if (base_dir_or_id && base_dir_or_id[0]) {
+        char norm_base[256];
+        zp_norm_slashes_copy(base_dir_or_id, norm_base, sizeof(norm_base));
+        if (norm_base[0] == '/') {
+            zp_canonicalize_rel_posix(norm_base + 1, base, sizeof(base), true);
+        } else if (norm_base[0] == '@' && norm_base[1] == '/') {
+            zp_canonicalize_rel_posix(norm_base + 2, base, sizeof(base), true);
+        } else if (zp_has_known_zuma_root_prefix(norm_base)) {
+            zp_canonicalize_rel_posix(norm_base, base, sizeof(base), true);
+        } else {
+            char jlev[320], c_lev[512] = {0}, c_root[512] = {0};
+            snprintf(jlev, sizeof(jlev), "levels/%s", norm_base);
+            zp_canonicalize_rel_posix(jlev, c_lev, sizeof(c_lev), true);
+            zp_canonicalize_rel_posix(norm_base, c_root, sizeof(c_root), true);
+            char chk[MAX_PATH];
+            snprintf(chk, sizeof(chk), "%s/%s", zuma_root, c_lev);
+            DWORD attr = GetFileAttributesA(chk);
+            if (c_lev[0] && (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY))) {
+                snprintf(base, sizeof(base), "%s", c_lev);
+            } else if (c_root[0]) {
+                snprintf(chk, sizeof(chk), "%s/%s", zuma_root, c_root);
+                attr = GetFileAttributesA(chk);
+                if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+                    snprintf(base, sizeof(base), "%s", c_root);
+                } else if (c_lev[0]) {
+                    snprintf(base, sizeof(base), "%s", c_lev);
+                }
+            }
+        }
+    }
+
+    /* 2. Explicit relative traversal (./ or ../) */
+    if (_strnicmp(norm_raw, "./", 2) == 0 || _strnicmp(norm_raw, "../", 3) == 0 ||
+        strcmp(norm_raw, ".") == 0 || strcmp(norm_raw, "..") == 0) {
+        char joined[768], rel[512];
+        snprintf(joined, sizeof(joined), "%s%s", base, norm_raw);
+        if (zp_canonicalize_rel_posix(joined, rel, sizeof(rel), false)) {
+            if (zp_probe_file_stem(zuma_root, rel, prefer_underscore, exts, ext_count, out_abs, out_sz)) return true;
+        }
+        return false;
+    }
+
+    /* 3. Known root game asset directory prefixes */
+    if (zp_has_known_zuma_root_prefix(norm_raw)) {
+        char rel[512];
+        if (zp_canonicalize_rel_posix(norm_raw, rel, sizeof(rel), false)) {
+            if (zp_probe_file_stem(zuma_root, rel, prefer_underscore, exts, ext_count, out_abs, out_sz)) return true;
+        }
+        return false;
+    }
+
+    /* 4. Bare filename without slash: probe inside base */
+    if (!strchr(norm_raw, '/')) {
+        char joined[768], rel[512];
+        snprintf(joined, sizeof(joined), "%s%s", base, norm_raw);
+        if (zp_canonicalize_rel_posix(joined, rel, sizeof(rel), false)) {
+            if (zp_probe_file_stem(zuma_root, rel, prefer_underscore, exts, ext_count, out_abs, out_sz)) return true;
+        }
+        return false;
+    }
+
+    /* 5. Subpath with '/': probe base-relative first, then root-relative */
+    char joined[768], cand_rel[512] = {0}, cand_root[512] = {0};
+    snprintf(joined, sizeof(joined), "%s%s", base, norm_raw);
+    zp_canonicalize_rel_posix(joined, cand_rel, sizeof(cand_rel), false);
+    zp_canonicalize_rel_posix(norm_raw, cand_root, sizeof(cand_root), false);
+    if (cand_rel[0] && zp_probe_file_stem(zuma_root, cand_rel, prefer_underscore, exts, ext_count, out_abs, out_sz)) return true;
+    if (cand_root[0] && zp_probe_file_stem(zuma_root, cand_root, prefer_underscore, exts, ext_count, out_abs, out_sz)) return true;
+    return false;
+}
+
+void zupather_reset_variants_state(void) {
+    memset(g_level_variants, 0, sizeof(g_level_variants));
+    g_level_variant_count = 0;
+    memset(g_hidden_preview_vars, 0, sizeof(g_hidden_preview_vars));
+    g_hidden_preview_var_count = 0;
+    g_pending_cutout_when[0] = '\0';
+    g_pending_sprite_when[0] = '\0';
+    g_pending_bgalpha_when[0] = '\0';
+    g_pending_coin_when[0] = '\0';
 }

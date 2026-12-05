@@ -3,8 +3,8 @@
 
 #if defined(_WIN32) && !defined(__APPLE__)
 #include <windows.h>
-#elif defined(__APPLE__)
-#include "../compat/win32_macos_shim.h"
+#elif defined(__APPLE__) || defined(__linux__)
+#include "compat/common/win32_posix_shim.h"
 #endif
 #include <stdbool.h>
 #include "clay.h"
@@ -203,14 +203,14 @@ typedef struct {
     RECT rc_subtitle;
     RECT rc_col_left;
     RECT rc_col_right;
-    RECT rc_card[4];
-    RECT rc_card_hdr[4];
-    RECT rc_card_title[4];
-    RECT rc_card_sep[4];
-    RECT rc_card_body[4];
-    RECT rc_row_bg[4][16];
-    RECT rc_row_lbl[4][16];
-    RECT rc_row_badge[4][16];
+    RECT rc_card[6];
+    RECT rc_card_hdr[6];
+    RECT rc_card_title[6];
+    RECT rc_card_sep[6];
+    RECT rc_card_body[6];
+    RECT rc_row_bg[6][16];
+    RECT rc_row_lbl[6][16];
+    RECT rc_row_badge[6][16];
     RECT rc_footer_bar;
     RECT rc_footer_hint;
     RECT rc_btn_close;
@@ -221,8 +221,8 @@ typedef struct {
 bool zupather_clay_layout_shortcuts(
     int width,
     int top_offset,
-    const int card_row_counts[4],
-    const int badge_widths[4][16],
+    const int card_row_counts[6],
+    const int badge_widths[6][16],
     ZupatherClayShortcutsLayout *out_layout
 );
 
@@ -245,6 +245,261 @@ bool zupather_clay_layout_guide(
     int work_h,
     bool is_collapsed,
     ZupatherClayGuideLayout *out_layout
+);
+
+/* Declarative Overlay Tools HUD Layout via Clay */
+#define CLAY_OV_MAX_VAR_ROWS 32
+
+typedef struct {
+    RECT rc_header;
+    RECT rc_title;
+    RECT rc_hint;
+    RECT rc_chev;
+    RECT rc_views_hdr;
+    RECT rc_view_cutout;
+    RECT rc_view_sprite;
+    RECT rc_view_bgalpha;
+    RECT rc_view_animate_media;
+    RECT rc_var_toggle_btn;
+    int  variant_row_count;
+    RECT rc_var_rows[CLAY_OV_MAX_VAR_ROWS];
+    RECT rc_views_sep;
+    RECT rc_btn_bgalpha;
+    RECT rc_btn_sprite;
+    RECT rc_btn_cutout;
+    RECT rc_btn_replace_img;
+    RECT rc_btn_variable;
+    RECT rc_prio_lbl;
+    RECT rc_prio_edit;
+    RECT rc_vx_lbl;
+    RECT rc_vx_box;
+    RECT rc_vy_lbl;
+    RECT rc_vy_box;
+    RECT rc_blend_lbl;
+    RECT rc_blend_btn;
+    RECT rc_opacity_lbl;
+    RECT rc_opacity_slider;
+    RECT rc_opacity_val;
+    RECT rc_var_lbl;
+    RECT rc_var_btn;
+    int  content_height;
+    int  panel_width;
+    int  panel_height;
+} ZupatherClayOverlayToolsLayout;
+
+bool zupather_clay_layout_overlay_tools(
+    int width,
+    int work_h,
+    bool is_collapsed,
+    int variant_count,
+    bool has_replace_ctrl,
+    bool has_ba_ctrl,
+    bool has_prio_ctrl,
+    bool has_blend_ctrl,
+    bool has_var_ctrl,
+    ZupatherClayOverlayToolsLayout *out_layout
+);
+
+/* Declarative Curve Tools: ZR Path Difficulty Submode Layout via Clay */
+#define CLAY_CURVE_DIFF_ROW_COUNT  14
+#define CLAY_CURVE_DIFF_FLAG_COUNT 3
+
+typedef struct {
+    RECT rc_enable_row;
+    RECT rc_enable_chk;
+    RECT rc_enable_badge;
+    RECT rc_sub_note;
+    RECT rc_track_lbl;
+    RECT rc_track_val;
+    RECT rc_preset_hdr;
+    RECT rc_presets[4];
+    RECT rc_sep_attr;
+    RECT rc_attr_hdr;
+    RECT rc_row_full[CLAY_CURVE_DIFF_ROW_COUNT];
+    RECT rc_row_lbl[CLAY_CURVE_DIFF_ROW_COUNT];
+    RECT rc_row_val[CLAY_CURVE_DIFF_ROW_COUNT];
+    RECT rc_sep_flags;
+    RECT rc_flags_hdr;
+    RECT rc_flags[CLAY_CURVE_DIFF_FLAG_COUNT];
+    RECT rc_btn_sync;
+    int  content_height;
+} ZupatherClayCurveDiffLayout;
+
+bool zupather_clay_layout_curve_diff(
+    int width,
+    int top_y,
+    int sub_note_h,
+    bool has_sync_btn,
+    ZupatherClayCurveDiffLayout *out_layout
+);
+
+/* Declarative New Canvas Modal Layout via Clay */
+typedef struct {
+    RECT rc_title;
+    RECT rc_subtitle;
+    RECT rc_lbl_name;
+    RECT rc_edit_name;
+    RECT rc_lbl_title;
+    RECT rc_edit_title;
+    RECT rc_lbl_dim;
+    RECT rc_edit_w;
+    RECT rc_lbl_x;
+    RECT rc_edit_h;
+    RECT rc_lbl_img;
+    RECT rc_edit_img;
+    RECT rc_btn_browse;
+    RECT rc_btn_clear;
+    RECT rc_btn_create;
+    RECT rc_btn_cancel;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayNewCanvasLayout;
+
+bool zupather_clay_layout_new_canvas(
+    int width,
+    ZupatherClayNewCanvasLayout *out_layout
+);
+
+/* Declarative Open Canvas Modal Layout via Clay */
+typedef struct {
+    RECT rc_title;
+    RECT rc_subtitle;
+    RECT rc_lbl_list;
+    RECT rc_list;
+    RECT rc_lbl_details;
+    RECT rc_card;
+    RECT rc_btn_select;
+    RECT rc_btn_rename;
+    RECT rc_btn_delete;
+    RECT rc_btn_refresh;
+    RECT rc_btn_cancel;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayOpenCanvasLayout;
+
+bool zupather_clay_layout_open_canvas(
+    int width,
+    int height,
+    ZupatherClayOpenCanvasLayout *out_layout
+);
+
+/* Declarative Save / Open Progress Modal Layout via Clay */
+typedef struct {
+    RECT rc_title;
+    RECT rc_status;
+    RECT rc_bar;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayProgressLayout;
+
+bool zupather_clay_layout_progress_modal(
+    int width,
+    ZupatherClayProgressLayout *out_layout
+);
+
+/* Declarative Manage Level Variants Modal Layout via Clay */
+typedef struct {
+    RECT rc_hdr;
+    RECT rc_sub;
+    RECT rc_list;
+    RECT rc_lbl_id;
+    RECT rc_edit_id;
+    RECT rc_lbl_disp;
+    RECT rc_edit_disp;
+    RECT rc_btn_add;
+    RECT rc_btn_del;
+    RECT rc_btn_close;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayManageVariantsLayout;
+
+bool zupather_clay_layout_manage_variants(
+    int width,
+    ZupatherClayManageVariantsLayout *out_layout
+);
+
+/* Declarative Confirm / Multi-Choice Modal Layout via Clay */
+typedef struct {
+    RECT rc_badge;
+    RECT rc_header;
+    RECT rc_body;
+    RECT rc_chk_session;
+    RECT rc_chk_perm;
+    RECT rc_btn1;
+    RECT rc_btn2;
+    RECT rc_btn3;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayConfirmLayout;
+
+bool zupather_clay_layout_confirm(
+    int width,
+    int hdr_h,
+    int body_h,
+    bool show_checkboxes,
+    bool has_btn3,
+    int btn_w,
+    int btn_h,
+    ZupatherClayConfirmLayout *out_layout
+);
+
+/* Declarative Save Canvas Modal Layout via Clay */
+typedef struct {
+    RECT rc_title;
+    RECT rc_ram;
+    RECT rc_subtitle;
+    RECT rc_strip;
+    RECT rc_detail;
+    RECT rc_lbl_name;
+    RECT rc_edit_name;
+    RECT rc_lbl_title;
+    RECT rc_edit_title;
+    RECT rc_dim;
+    RECT rc_lbl_opt;
+    RECT rc_chk_orig;
+    RECT rc_lbl_orig_ext;
+    RECT rc_combo_fmt;
+    RECT rc_lbl_diff;
+    RECT rc_combo_diff;
+    RECT rc_lbl_prog;
+    RECT rc_lbl_prog_val;
+    RECT rc_btn_save;
+    RECT rc_btn_cancel;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClaySaveCanvasLayout;
+
+bool zupather_clay_layout_save_canvas(
+    int width,
+    ZupatherClaySaveCanvasLayout *out_layout
+);
+
+/* Declarative Rename Modal Layout via Clay (Canvas, Zuma Map, Rename & Export) */
+typedef struct {
+    RECT rc_title;
+    RECT rc_subtitle;
+    RECT rc_cur_id_lbl;
+    RECT rc_cur_id_val;
+    RECT rc_lbl1;
+    RECT rc_edit1;
+    RECT rc_lbl2;
+    RECT rc_edit2;
+    RECT rc_note;
+    RECT rc_btn_ok;
+    RECT rc_btn_cancel;
+    int  dialog_width;
+    int  dialog_height;
+} ZupatherClayRenameLayout;
+
+bool zupather_clay_layout_rename_dialog(
+    int width,
+    bool has_cur_id_row,
+    bool has_second_field,
+    bool has_note,
+    int ok_btn_w,
+    int cancel_btn_w,
+    int btn_h,
+    ZupatherClayRenameLayout *out_layout
 );
 
 /* Universal Sharp Vector Chevron / Triangle Renderer */

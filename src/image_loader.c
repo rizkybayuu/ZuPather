@@ -2,14 +2,18 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <mmsystem.h>
+#include <share.h>
 #include <wincodec.h>
 #include <mfapi.h>
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <propvarutil.h>
-#elif defined(__APPLE__)
-#include "compat/win32_macos_shim.h"
+#elif defined(__APPLE__) || defined(__linux__)
+#include "compat/common/win32_posix_shim.h"
 #include <pthread.h>
+#endif
+#if defined(__i386__) || defined(__x86_64__)
+#include <emmintrin.h>
 #endif
 #include <webp/decode.h>
 #include <webp/encode.h>
@@ -22,6 +26,17 @@
 #include <stdint.h>
 #include <math.h>
 #include "image_loader.h"
+extern bool zupather_paths_equal(const char *a, const char *b);
+
+#if defined(_WIN32) && !defined(__APPLE__)
+#define STBI_NO_SIMD
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#include "../wasm/include/stb_image.h"
+#define STB_IMAGE_WRITE_STATIC
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "../wasm/include/stb_image_write.h"
+#endif
 
 extern void log_app_error(const char *category, const char *fmt, ...);
 
@@ -42,20 +57,51 @@ struct VideoPlaybackCtx {
     uint8_t         *frame_buf;
 };
 
+#define ZP_WEBP_MIN_FRAME_MS 10
+
+typedef struct {
+    uint32_t file_off;   /* file offset of ANMF frame payload (sub-chunks start, +16 past ANMF header) */
+    uint32_t sub_len;    /* byte length of sub-chunks (csz - 16) */
+    uint16_t x, y, w, h; /* frame rect on canvas */
+    uint16_t dur_ms;
+    uint8_t  dispose;    /* 1 = clear prev rect after display */
+    uint8_t  no_blend;   /* 1 = overwrite, 0 = Porter-Duff over */
+} ZpWebpFrameEntry;
+
 struct WebPPlaybackCtx {
-    uint8_t            *file_data;
-    size_t              file_size;
-    WebPAnimDecoder    *decoder;
-    WebPAnimInfo        info;
+    char                filepath[MAX_PATH];
+    FILE               *fp;
+    ZpWebpFrameEntry   *entries;
+    uint32_t            frame_count;
+    uint32_t            max_chunk_len;
+    uint8_t            *chunk_buf;       /* reusable compressed chunk buffer (30-byte synthetic header + payload) */
+
     int                 canvas_w;
     int                 canvas_h;
     int                 target_w;
     int                 target_h;
+    int                 has_alpha;
+    int                 is_opaque;
+    int                 all_standalone;
+    int                 direct_back;     /* 1 = all frames standalone opaque 1:1 -> decode straight to back_bits */
+
+    uint32_t           *work_canvas;     /* straight BGRA accumulation canvas (allocated only when !direct_back) */
+    uint32_t           *scratch_tile;    /* temp decode buffer for blend==0 frames (allocated lazily) */
+    size_t              scratch_cap;
+    uint32_t           *premul_buf;      /* temp premul canvas for resized transparent animated WebP (allocated lazily) */
+    size_t              premul_cap;
+
     int                 cur_frame_idx;
-    int                 cur_frame_delay_ms;
-    int                 cur_decoded_idx;
-    int                 prev_timestamp_ms;
-    DWORD               next_frame_due_ms;
+    int                 cur_end_ms;
+    DWORD               base_ms;
+    int                 started;
+    int                 hibernated;
+
+    /* Prev frame disposal tracking inside worker */
+    uint32_t            decoded_idx;
+    int                 has_prev_disp;
+    uint16_t            prev_x, prev_y, prev_w, prev_h;
+    uint8_t             prev_dispose;
 
     /* Double-buffered 32-bit PBGRA DIBs (created/destroyed on UI thread only) */
     HBITMAP             front_hbm;
@@ -66,9 +112,11 @@ struct WebPPlaybackCtx {
     void               *back_bits;
 
     /* Worker -> UI handoff state */
+    volatile uint32_t   target_idx;
     int                 back_frame_idx;
     int                 back_delay_ms;
     volatile int        back_ready;
+    volatile int        decode_failed;
     volatile int        stop_flag;
     void               *scale_xw_buf;
     int                 scale_xw_cap;
@@ -78,7 +126,7 @@ struct WebPPlaybackCtx {
     int                 cs_init;
     HANDLE              hWakeEvent;
     HANDLE              hThread;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     pthread_mutex_t     mtx;
     pthread_cond_t      cond;
     int                 mtx_init;
@@ -86,7 +134,6 @@ struct WebPPlaybackCtx {
     pthread_t           thread;
     int                 thread_started;
 #endif
-    uint8_t            *premul_buf;
 };
 
 static inline DWORD zp_anim_now_ms(void) {
@@ -106,6 +153,492 @@ static bool check_pbgra_all_opaque(const uint32_t *px, int w, int h) {
     return true;
 }
 
+static FILE *zp_webp_open_ro(const char *path) {
+    if (!path || !path[0]) return NULL;
+#if defined(_WIN32) && !defined(__APPLE__)
+    return _fsopen(path, "rb", _SH_DENYNO);
+#else
+    return fopen(path, "rb");
+#endif
+}
+
+static inline uint32_t zp_rd_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline uint32_t zp_rd_le24(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+}
+
+static inline void zp_wr_le32(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v);
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+    p[3] = (uint8_t)(v >> 24);
+}
+
+static inline void zp_wr_le24(uint8_t *p, uint32_t v) {
+    p[0] = (uint8_t)(v);
+    p[1] = (uint8_t)(v >> 8);
+    p[2] = (uint8_t)(v >> 16);
+}
+
+static void zp_fill_rect_bgra(uint32_t *canvas, int cw, int x, int y, int w, int h, uint32_t color) {
+    for (int row = 0; row < h; row++) {
+        uint32_t *dst = canvas + (size_t)(y + row) * (size_t)cw + (size_t)x;
+        if (color == 0) {
+            memset(dst, 0, (size_t)w * 4u);
+        } else {
+            for (int col = 0; col < w; col++) dst[col] = color;
+        }
+    }
+}
+
+static int zp_has_sse2_wp(void) {
+    static int s_init = 0, s_has = 0;
+    if (!s_init) {
+        s_init = 1;
+#if defined(_WIN32) && !defined(__APPLE__)
+        s_has = IsProcessorFeaturePresent(PF_XMMI64_INSTRUCTIONS_AVAILABLE) ? 1 : 0;
+#elif defined(__SSE2__)
+        s_has = 1;
+#endif
+    }
+    return s_has;
+}
+
+static inline uint32_t zp_wp_div255(uint32_t x) {
+    uint32_t t = x + 128u;
+    return (t + (t >> 8)) >> 8;
+}
+
+static inline void zp_blend_over_pixel_scalar(uint32_t *dst_px, uint32_t sp) {
+    uint32_t sa = sp >> 24;
+    if (sa == 255) {
+        *dst_px = sp;
+    } else if (sa != 0) {
+        uint32_t dp = *dst_px;
+        uint32_t da = dp >> 24;
+        if (da == 0) {
+            *dst_px = sp;
+        } else if (da == 255) {
+            uint32_t inv_a = 255u - sa;
+            uint32_t sr = (sp >> 16) & 0xFFu, sg = (sp >> 8) & 0xFFu, sb = sp & 0xFFu;
+            uint32_t dr = (dp >> 16) & 0xFFu, dg = (dp >> 8) & 0xFFu, db = dp & 0xFFu;
+            uint32_t r = zp_wp_div255(sr * sa + dr * inv_a);
+            uint32_t g = zp_wp_div255(sg * sa + dg * inv_a);
+            uint32_t b = zp_wp_div255(sb * sa + db * inv_a);
+            *dst_px = 0xFF000000u | (r << 16) | (g << 8) | b;
+        } else {
+            uint32_t inv_sa = 255u - sa;
+            uint32_t da_scaled = zp_wp_div255(da * inv_sa);
+            uint32_t out_a = sa + da_scaled;
+            if (out_a == 0) {
+                *dst_px = 0;
+            } else {
+                uint32_t sr = (sp >> 16) & 0xFFu, sg = (sp >> 8) & 0xFFu, sb = sp & 0xFFu;
+                uint32_t dr = (dp >> 16) & 0xFFu, dg = (dp >> 8) & 0xFFu, db = dp & 0xFFu;
+                uint32_t half = out_a >> 1;
+                uint32_t r = (sr * sa + dr * da_scaled + half) / out_a;
+                uint32_t g = (sg * sa + dg * da_scaled + half) / out_a;
+                uint32_t b = (sb * sa + db * da_scaled + half) / out_a;
+                if (r > 255) r = 255;
+                if (g > 255) g = 255;
+                if (b > 255) b = 255;
+                *dst_px = (out_a << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
+}
+
+#if defined(__i386__) || defined(__x86_64__)
+#if defined(__GNUC__) && defined(__i386__)
+#define ZP_WP_ALIGN_STACK __attribute__((force_align_arg_pointer))
+#else
+#define ZP_WP_ALIGN_STACK
+#endif
+
+static inline __attribute__((target("sse2"), always_inline)) __m128i zp_wp_sse2_div255(__m128i x, __m128i c128) {
+    __m128i t = _mm_add_epi16(x, c128);
+    return _mm_srli_epi16(_mm_add_epi16(t, _mm_srli_epi16(t, 8)), 8);
+}
+
+static __attribute__((target("sse2"))) ZP_WP_ALIGN_STACK void zp_blend_over_rect_sse2(
+    uint32_t *canvas, int cw, int fx, int fy, int fw, int fh, const uint32_t *src)
+{
+    const __m128i zero   = _mm_setzero_si128();
+    const __m128i ff     = _mm_set1_epi8(-1);
+    const __m128i c128   = _mm_set1_epi16(128);
+    const __m128i c255   = _mm_set1_epi16(255);
+    const __m128i mask_a = _mm_set1_epi32((int)0xFF000000u);
+
+    for (int row = 0; row < fh; row++) {
+        uint32_t *dst_row = canvas + (size_t)(fy + row) * (size_t)cw + (size_t)fx;
+        const uint32_t *src_row = src + (size_t)row * (size_t)fw;
+        int col = 0;
+        for (; col + 4 <= fw; col += 4) {
+            __m128i s4 = _mm_loadu_si128((const __m128i *)(src_row + col));
+            int m0 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, zero)) & 0x8888;
+            if (m0 == 0x8888) continue;
+
+            int m255 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, ff)) & 0x8888;
+            if (m255 == 0x8888) {
+                _mm_storeu_si128((__m128i *)(dst_row + col), s4);
+                continue;
+            }
+            if ((m0 | m255) == 0x8888) {
+                __m128i d4 = _mm_loadu_si128((const __m128i *)(dst_row + col));
+                __m128i keep = _mm_srai_epi32(s4, 31);
+                _mm_storeu_si128((__m128i *)(dst_row + col), _mm_or_si128(_mm_and_si128(keep, s4), _mm_andnot_si128(keep, d4)));
+                continue;
+            }
+
+            __m128i d4 = _mm_loadu_si128((const __m128i *)(dst_row + col));
+            int md255 = _mm_movemask_epi8(_mm_cmpeq_epi8(d4, ff)) & 0x8888;
+            if (md255 == 0x8888) {
+                __m128i s_lo  = _mm_unpacklo_epi8(s4, zero);
+                __m128i sa_lo = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_lo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+                __m128i d_lo  = _mm_unpacklo_epi8(d4, zero);
+                __m128i o_lo  = zp_wp_sse2_div255(_mm_add_epi16(_mm_mullo_epi16(s_lo, sa_lo), _mm_mullo_epi16(d_lo, _mm_sub_epi16(c255, sa_lo))), c128);
+
+                __m128i s_hi  = _mm_unpackhi_epi8(s4, zero);
+                __m128i sa_hi = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_hi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+                __m128i d_hi  = _mm_unpackhi_epi8(d4, zero);
+                __m128i o_hi  = zp_wp_sse2_div255(_mm_add_epi16(_mm_mullo_epi16(s_hi, sa_hi), _mm_mullo_epi16(d_hi, _mm_sub_epi16(c255, sa_hi))), c128);
+
+                __m128i out4 = _mm_or_si128(_mm_packus_epi16(o_lo, o_hi), mask_a);
+                _mm_storeu_si128((__m128i *)(dst_row + col), out4);
+            } else {
+                for (int k = 0; k < 4; k++) zp_blend_over_pixel_scalar(&dst_row[col + k], src_row[col + k]);
+            }
+        }
+        for (; col < fw; col++) zp_blend_over_pixel_scalar(&dst_row[col], src_row[col]);
+    }
+}
+
+static __attribute__((target("sse2"))) ZP_WP_ALIGN_STACK void zp_copy_bgra_to_pbgra_sse2(
+    const uint32_t *src, uint32_t *dst, size_t n_px)
+{
+    const __m128i zero   = _mm_setzero_si128();
+    const __m128i ff     = _mm_set1_epi8(-1);
+    const __m128i c128   = _mm_set1_epi16(128);
+    const __m128i mask_a = _mm_set1_epi32((int)0xFF000000u);
+
+    size_t i = 0;
+    for (; i + 4 <= n_px; i += 4) {
+        __m128i s4 = _mm_loadu_si128((const __m128i *)(src + i));
+        int m0 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, zero)) & 0x8888;
+        if (m0 == 0x8888) {
+            _mm_storeu_si128((__m128i *)(dst + i), zero);
+            continue;
+        }
+        int m255 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, ff)) & 0x8888;
+        if (m255 == 0x8888) {
+            _mm_storeu_si128((__m128i *)(dst + i), s4);
+            continue;
+        }
+        __m128i s_lo  = _mm_unpacklo_epi8(s4, zero);
+        __m128i sa_lo = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_lo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+        __m128i o_lo  = zp_wp_sse2_div255(_mm_mullo_epi16(s_lo, sa_lo), c128);
+
+        __m128i s_hi  = _mm_unpackhi_epi8(s4, zero);
+        __m128i sa_hi = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_hi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
+        __m128i o_hi  = zp_wp_sse2_div255(_mm_mullo_epi16(s_hi, sa_hi), c128);
+
+        __m128i rgb   = _mm_andnot_si128(mask_a, _mm_packus_epi16(o_lo, o_hi));
+        __m128i out4  = _mm_or_si128(rgb, _mm_and_si128(s4, mask_a));
+        _mm_storeu_si128((__m128i *)(dst + i), out4);
+    }
+    for (; i < n_px; ++i) {
+        uint32_t sp = src[i];
+        uint32_t a = sp >> 24;
+        if (a == 255u) {
+            dst[i] = sp;
+        } else if (a == 0u) {
+            dst[i] = 0u;
+        } else {
+            uint32_t r = zp_wp_div255(((sp >> 16) & 0xFFu) * a);
+            uint32_t g = zp_wp_div255(((sp >> 8) & 0xFFu) * a);
+            uint32_t b = zp_wp_div255((sp & 0xFFu) * a);
+            dst[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+#endif
+
+static void zp_blend_over_rect(uint32_t *canvas, int cw, int fx, int fy, int fw, int fh, const uint32_t *src) {
+#if defined(__i386__) || defined(__x86_64__)
+    if (zp_has_sse2_wp()) {
+        zp_blend_over_rect_sse2(canvas, cw, fx, fy, fw, fh, src);
+        return;
+    }
+#endif
+    for (int row = 0; row < fh; row++) {
+        uint32_t *dst_row = canvas + (size_t)(fy + row) * (size_t)cw + (size_t)fx;
+        const uint32_t *src_row = src + (size_t)row * (size_t)fw;
+        int col = 0;
+        for (; col + 4 <= fw; ) {
+            if (((src_row[col] | src_row[col + 1] | src_row[col + 2] | src_row[col + 3]) & 0xFF000000u) == 0) {
+                col += 4;
+                continue;
+            }
+            for (int k = 0; k < 4; k++, col++) {
+                zp_blend_over_pixel_scalar(&dst_row[col], src_row[col]);
+            }
+        }
+        for (; col < fw; col++) {
+            zp_blend_over_pixel_scalar(&dst_row[col], src_row[col]);
+        }
+    }
+}
+
+static void zp_copy_bgra_to_pbgra(const uint32_t *src, uint32_t *dst, int w, int h) {
+    if (!src || !dst || w <= 0 || h <= 0) return;
+    size_t n_px = (size_t)w * (size_t)h;
+#if defined(__i386__) || defined(__x86_64__)
+    if (zp_has_sse2_wp()) {
+        zp_copy_bgra_to_pbgra_sse2(src, dst, n_px);
+        return;
+    }
+#endif
+    for (size_t i = 0; i < n_px; ++i) {
+        uint32_t sp = src[i];
+        uint32_t a = sp >> 24;
+        if (a == 255u) {
+            dst[i] = sp;
+        } else if (a == 0u) {
+            dst[i] = 0u;
+        } else {
+            uint32_t r = zp_wp_div255(((sp >> 16) & 0xFFu) * a);
+            uint32_t g = zp_wp_div255(((sp >> 8) & 0xFFu) * a);
+            uint32_t b = zp_wp_div255((sp & 0xFFu) * a);
+            dst[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+
+static int zp_decode_subchunks_bgra(
+    uint8_t *buf_with_30b_head, uint32_t sub_len, int fw, int fh,
+    uint8_t *out_ptr, int out_stride_bytes, size_t out_buf_bytes)
+{
+    if (sub_len < 8) return 0;
+    uint8_t *sub = buf_with_30b_head + 30;
+    uint8_t *webp_ptr = buf_with_30b_head;
+    size_t   webp_len = 0;
+
+    if (memcmp(sub, "VP8 ", 4) == 0 || memcmp(sub, "VP8L", 4) == 0) {
+        webp_ptr = buf_with_30b_head + 18;
+        memcpy(webp_ptr, "RIFF", 4);
+        zp_wr_le32(webp_ptr + 4, 4u + sub_len);
+        memcpy(webp_ptr + 8, "WEBP", 4);
+        webp_len = 12u + (size_t)sub_len;
+    } else {
+        int has_alph = (memcmp(sub, "ALPH", 4) == 0);
+        memcpy(buf_with_30b_head, "RIFF", 4);
+        zp_wr_le32(buf_with_30b_head + 4, 22u + sub_len);
+        memcpy(buf_with_30b_head + 8, "WEBP", 4);
+        memcpy(buf_with_30b_head + 12, "VP8X", 4);
+        zp_wr_le32(buf_with_30b_head + 16, 10u);
+        buf_with_30b_head[20] = has_alph ? 0x10 : 0x00;
+        buf_with_30b_head[21] = 0;
+        buf_with_30b_head[22] = 0;
+        buf_with_30b_head[23] = 0;
+        zp_wr_le24(buf_with_30b_head + 24, (uint32_t)(fw - 1));
+        zp_wr_le24(buf_with_30b_head + 27, (uint32_t)(fh - 1));
+        webp_ptr = buf_with_30b_head;
+        webp_len = 30u + (size_t)sub_len;
+    }
+
+    uint8_t *res = WebPDecodeBGRAInto(webp_ptr, webp_len, out_ptr, out_buf_bytes, out_stride_bytes);
+    return (res != NULL);
+}
+
+static int zp_scan_riff_index(
+    FILE *f, long file_sz,
+    int *out_w, int *out_h, uint32_t *out_frames,
+    int *out_has_alpha, int *out_all_standalone,
+    ZpWebpFrameEntry **out_entries, uint32_t *out_max_chunk_len)
+{
+    uint8_t hdr[12];
+    if (file_sz < 20) return 0;
+    fseek(f, 0, SEEK_SET);
+    if (fread(hdr, 1, 12, f) != 12) return 0;
+    if (memcmp(hdr, "RIFF", 4) != 0 || memcmp(hdr + 8, "WEBP", 4) != 0) return 0;
+
+    int cw = 0, ch = 0, has_alpha = 0, is_anim = 0;
+    uint32_t max_len = 0;
+
+    ZpWebpFrameEntry *entries = NULL;
+    uint32_t count = 0, cap = 0;
+
+    long pos = 12;
+    while (pos + 8 <= file_sz) {
+        uint8_t chdr[8];
+        if (fseek(f, pos, SEEK_SET) != 0 || fread(chdr, 1, 8, f) != 8) break;
+        uint32_t csz = zp_rd_le32(chdr + 4);
+        long payload_pos = pos + 8;
+        if (payload_pos + (long)csz > file_sz) break;
+
+        if (memcmp(chdr, "VP8X", 4) == 0 && csz >= 10) {
+            uint8_t vp8x[10];
+            if (fread(vp8x, 1, 10, f) != 10) break;
+            is_anim   = (vp8x[0] & 0x02) != 0;
+            has_alpha = (vp8x[0] & 0x10) != 0;
+            cw = (int)(1u + zp_rd_le24(vp8x + 4));
+            ch = (int)(1u + zp_rd_le24(vp8x + 7));
+        } else if (memcmp(chdr, "ANMF", 4) == 0 && csz > 16) {
+            uint8_t anmf[16];
+            if (fread(anmf, 1, 16, f) != 16) break;
+            uint32_t sub_len = csz - 16u;
+            uint16_t fx = (uint16_t)(zp_rd_le24(anmf + 0) * 2u);
+            uint16_t fy = (uint16_t)(zp_rd_le24(anmf + 3) * 2u);
+            uint16_t fw = (uint16_t)(1u + zp_rd_le24(anmf + 6));
+            uint16_t fh = (uint16_t)(1u + zp_rd_le24(anmf + 9));
+            uint32_t dur = zp_rd_le24(anmf + 12);
+            if (dur < ZP_WEBP_MIN_FRAME_MS) dur = ZP_WEBP_MIN_FRAME_MS;
+            if (dur > 60000u) dur = 60000u;
+            uint8_t flags = anmf[15];
+
+            if (cw > 0 && ch > 0 && (int)fx + fw <= cw && (int)fy + fh <= ch && fw > 0 && fh > 0) {
+                if (count >= cap) {
+                    uint32_t ncap = cap ? cap * 2 : 128;
+                    ZpWebpFrameEntry *tmp = (ZpWebpFrameEntry *)realloc(entries, (size_t)ncap * sizeof(ZpWebpFrameEntry));
+                    if (!tmp) { free(entries); return 0; }
+                    entries = tmp;
+                    cap = ncap;
+                }
+                ZpWebpFrameEntry *e = &entries[count++];
+                e->file_off = (uint32_t)(payload_pos + 16);
+                e->sub_len  = sub_len;
+                e->x = fx; e->y = fy; e->w = fw; e->h = fh;
+                e->dur_ms   = (uint16_t)dur;
+                e->dispose  = (uint8_t)(flags & 1u);
+                e->no_blend = (uint8_t)((flags >> 1) & 1u);
+                if (sub_len > max_len) max_len = sub_len;
+            }
+        } else if (!is_anim && count == 0 && (memcmp(chdr, "VP8 ", 4) == 0 || memcmp(chdr, "VP8L", 4) == 0)) {
+            if (cw == 0 || ch == 0) {
+                uint8_t probe[64];
+                size_t pn = (size_t)file_sz < sizeof(probe) ? (size_t)file_sz : sizeof(probe);
+                fseek(f, 0, SEEK_SET);
+                if (fread(probe, 1, pn, f) == pn) {
+                    WebPGetInfo(probe, pn, &cw, &ch);
+                }
+            }
+            if (cw > 0 && ch > 0) {
+                entries = (ZpWebpFrameEntry *)calloc(1, sizeof(ZpWebpFrameEntry));
+                if (!entries) return 0;
+                entries[0].file_off = 0;
+                entries[0].sub_len  = (uint32_t)file_sz;
+                entries[0].x = 0; entries[0].y = 0;
+                entries[0].w = (uint16_t)cw; entries[0].h = (uint16_t)ch;
+                entries[0].dur_ms = 100;
+                entries[0].dispose = 0;
+                entries[0].no_blend = 1;
+                count = 1;
+                max_len = (uint32_t)file_sz;
+            }
+            break;
+        }
+
+        long step = 8L + (long)csz + (long)(csz & 1u);
+        pos += step;
+    }
+
+    if (cw <= 0 || ch <= 0 || count == 0) {
+        free(entries);
+        return 0;
+    }
+
+    int all_standalone = 1;
+    for (uint32_t i = 0; i < count; ++i) {
+        const ZpWebpFrameEntry *e = &entries[i];
+        int full_rect = (e->x == 0 && e->y == 0 && (int)e->w == cw && (int)e->h == ch);
+        if (!full_rect || (i > 0 && e->no_blend == 0 && has_alpha)) {
+            all_standalone = 0;
+            break;
+        }
+    }
+
+    *out_w = cw;
+    *out_h = ch;
+    *out_frames = count;
+    *out_has_alpha = has_alpha;
+    *out_all_standalone = all_standalone;
+    *out_entries = entries;
+    *out_max_chunk_len = max_len;
+    return 1;
+}
+
+static int zp_webp_is_standalone_frame(const WebPPlaybackCtx *wctx, uint32_t idx) {
+    if (!wctx || idx >= wctx->frame_count || !wctx->entries) return 0;
+    if (idx == 0) return 1;
+    const ZpWebpFrameEntry *e = &wctx->entries[idx];
+    int full_rect = (e->x == 0 && e->y == 0 && (int)e->w == wctx->canvas_w && (int)e->h == wctx->canvas_h);
+    if (full_rect && (e->no_blend == 1 || !wctx->has_alpha)) return 1;
+    const ZpWebpFrameEntry *prev = &wctx->entries[idx - 1u];
+    if (prev->dispose == 1 && prev->x == 0 && prev->y == 0 &&
+        (int)prev->w == wctx->canvas_w && (int)prev->h == wctx->canvas_h) {
+        return 1;
+    }
+    return 0;
+}
+
+static int zp_webp_decode_frame_onto_canvas(WebPPlaybackCtx *wctx, uint32_t *canvas, uint32_t idx, bool update_disp) {
+    if (!wctx || !wctx->fp || !wctx->chunk_buf || !canvas || idx >= wctx->frame_count) return 0;
+    const ZpWebpFrameEntry *e = &wctx->entries[idx];
+
+    if (wctx->frame_count == 1 && e->file_off == 0) {
+        fseek(wctx->fp, 0, SEEK_SET);
+        if (fread(wctx->chunk_buf, 1, e->sub_len, wctx->fp) != e->sub_len) return 0;
+        uint8_t *ok = WebPDecodeBGRAInto(
+            wctx->chunk_buf, e->sub_len,
+            (uint8_t *)canvas, (size_t)wctx->canvas_w * (size_t)wctx->canvas_h * 4u, wctx->canvas_w * 4);
+        return ok != NULL;
+    }
+
+    if (idx == 0) {
+        zp_fill_rect_bgra(canvas, wctx->canvas_w, 0, 0, wctx->canvas_w, wctx->canvas_h, 0);
+        if (update_disp) wctx->has_prev_disp = 0;
+    } else if (update_disp && wctx->has_prev_disp && wctx->prev_dispose == 1) {
+        zp_fill_rect_bgra(canvas, wctx->canvas_w, wctx->prev_x, wctx->prev_y, wctx->prev_w, wctx->prev_h, 0);
+    }
+
+    if (fseek(wctx->fp, (long)e->file_off, SEEK_SET) != 0) return 0;
+    if (fread(wctx->chunk_buf + 30, 1, e->sub_len, wctx->fp) != e->sub_len) return 0;
+
+    int ok = 0;
+    if (idx == 0 || e->no_blend == 1 || (wctx->direct_back && canvas != wctx->work_canvas)) {
+        uint8_t *dst_ptr = (uint8_t *)(canvas + (size_t)e->y * (size_t)wctx->canvas_w + (size_t)e->x);
+        size_t rem_bytes = ((size_t)(wctx->canvas_h - e->y) * (size_t)wctx->canvas_w - (size_t)e->x) * 4u;
+        ok = zp_decode_subchunks_bgra(
+            wctx->chunk_buf, e->sub_len, e->w, e->h,
+            dst_ptr, wctx->canvas_w * 4, rem_bytes);
+    } else {
+        size_t need = (size_t)e->w * (size_t)e->h * 4u;
+        if (wctx->scratch_cap < need) {
+            uint32_t *tmp = (uint32_t *)realloc(wctx->scratch_tile, need);
+            if (!tmp) return 0;
+            wctx->scratch_tile = tmp;
+            wctx->scratch_cap = need;
+        }
+        ok = zp_decode_subchunks_bgra(
+            wctx->chunk_buf, e->sub_len, e->w, e->h,
+            (uint8_t *)wctx->scratch_tile, e->w * 4, need);
+        if (ok) {
+            zp_blend_over_rect(canvas, wctx->canvas_w, e->x, e->y, e->w, e->h, wctx->scratch_tile);
+        }
+    }
+
+    if (ok && update_disp) {
+        wctx->decoded_idx = idx;
+        wctx->has_prev_disp = 1;
+        wctx->prev_x = e->x; wctx->prev_y = e->y; wctx->prev_w = e->w; wctx->prev_h = e->h;
+        wctx->prev_dispose = e->dispose;
+    }
+    return ok;
+}
+
 typedef struct {
     int x0;
     int x1;
@@ -119,10 +652,83 @@ static void scale_bgra_realtime_bilinear_ctx(
     void **cache_xw, int *cache_cap
 );
 
+static int zp_webp_decode_to_target(WebPPlaybackCtx *wctx, uint32_t want, uint32_t *dst_bits, bool check_abort) {
+    if (!wctx || want >= wctx->frame_count || !dst_bits) return 0;
+
+    if (wctx->direct_back && wctx->target_w == wctx->canvas_w && wctx->target_h == wctx->canvas_h) {
+        if (check_abort && wctx->stop_flag) return 0;
+        return zp_webp_decode_frame_onto_canvas(wctx, dst_bits, want, false);
+    }
+
+    if (!wctx->work_canvas) return 0;
+    if (!(wctx->has_prev_disp && wctx->decoded_idx == want)) {
+        if (zp_webp_is_standalone_frame(wctx, want)) {
+            const ZpWebpFrameEntry *e = &wctx->entries[want];
+            int full_overwrite = (e->x == 0 && e->y == 0 && (int)e->w == wctx->canvas_w && (int)e->h == wctx->canvas_h &&
+                                  (e->no_blend == 1 || !wctx->has_alpha));
+            if (want > 0 && !full_overwrite) {
+                zp_fill_rect_bgra(wctx->work_canvas, wctx->canvas_w, 0, 0, wctx->canvas_w, wctx->canvas_h, 0);
+            }
+            wctx->has_prev_disp = 0;
+            if (!zp_webp_decode_frame_onto_canvas(wctx, wctx->work_canvas, want, true)) return 0;
+        } else {
+            uint32_t kf = want;
+            while (kf > 0 && !zp_webp_is_standalone_frame(wctx, kf)) kf--;
+
+            uint32_t start = kf;
+            if (wctx->has_prev_disp && wctx->decoded_idx < want && wctx->decoded_idx >= kf) {
+                start = wctx->decoded_idx + 1u;
+            } else if (kf > 0) {
+                const ZpWebpFrameEntry *ek = &wctx->entries[kf];
+                int full_overwrite = (ek->x == 0 && ek->y == 0 && (int)ek->w == wctx->canvas_w && (int)ek->h == wctx->canvas_h &&
+                                      (ek->no_blend == 1 || !wctx->has_alpha));
+                if (!full_overwrite) {
+                    zp_fill_rect_bgra(wctx->work_canvas, wctx->canvas_w, 0, 0, wctx->canvas_w, wctx->canvas_h, 0);
+                }
+                wctx->has_prev_disp = 0;
+            }
+
+            for (uint32_t i = start; i <= want; i++) {
+                if (check_abort && (wctx->stop_flag || wctx->target_idx != want)) return 0;
+                if (!zp_webp_decode_frame_onto_canvas(wctx, wctx->work_canvas, i, true)) return 0;
+            }
+        }
+    }
+
+    if (check_abort && (wctx->stop_flag || wctx->target_idx != want)) return 0;
+
+    if (wctx->target_w == wctx->canvas_w && wctx->target_h == wctx->canvas_h) {
+        if (wctx->is_opaque || !wctx->has_alpha) {
+            memcpy(dst_bits, wctx->work_canvas, (size_t)wctx->canvas_w * (size_t)wctx->canvas_h * 4u);
+        } else {
+            zp_copy_bgra_to_pbgra(wctx->work_canvas, dst_bits, wctx->canvas_w, wctx->canvas_h);
+        }
+    } else if (wctx->target_w > 0 && wctx->target_h > 0 && wctx->canvas_w > 0 && wctx->canvas_h > 0) {
+        const uint8_t *scale_src = (const uint8_t *)wctx->work_canvas;
+        if (!wctx->is_opaque && wctx->has_alpha) {
+            size_t need = (size_t)wctx->canvas_w * (size_t)wctx->canvas_h * 4u;
+            if (wctx->premul_cap < need) {
+                uint32_t *tmp = (uint32_t *)realloc(wctx->premul_buf, need);
+                if (!tmp) return 0;
+                wctx->premul_buf = tmp;
+                wctx->premul_cap = need;
+            }
+            zp_copy_bgra_to_pbgra(wctx->work_canvas, wctx->premul_buf, wctx->canvas_w, wctx->canvas_h);
+            scale_src = (const uint8_t *)wctx->premul_buf;
+        }
+        scale_bgra_realtime_bilinear_ctx(
+            scale_src, wctx->canvas_w, wctx->canvas_h,
+            (uint8_t *)dst_bits, wctx->target_w, wctx->target_h,
+            &wctx->scale_xw_buf, &wctx->scale_xw_cap
+        );
+    }
+    return 1;
+}
+
 static void webp_ctx_lock(WebPPlaybackCtx *wctx) {
 #if defined(_WIN32) && !defined(__APPLE__)
     if (wctx->cs_init) EnterCriticalSection(&wctx->cs);
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     if (wctx->mtx_init) pthread_mutex_lock(&wctx->mtx);
 #else
     (void)wctx;
@@ -132,7 +738,7 @@ static void webp_ctx_lock(WebPPlaybackCtx *wctx) {
 static void webp_ctx_unlock(WebPPlaybackCtx *wctx) {
 #if defined(_WIN32) && !defined(__APPLE__)
     if (wctx->cs_init) LeaveCriticalSection(&wctx->cs);
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     if (wctx->mtx_init) pthread_mutex_unlock(&wctx->mtx);
 #else
     (void)wctx;
@@ -142,7 +748,7 @@ static void webp_ctx_unlock(WebPPlaybackCtx *wctx) {
 static void webp_ctx_signal_wake(WebPPlaybackCtx *wctx) {
 #if defined(_WIN32) && !defined(__APPLE__)
     if (wctx->hWakeEvent) SetEvent(wctx->hWakeEvent);
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     if (wctx->mtx_init) {
         wctx->wake_pending = 1;
         pthread_cond_signal(&wctx->cond);
@@ -159,7 +765,7 @@ static void webp_worker_run_loop(WebPPlaybackCtx *wctx) {
             WaitForSingleObject(wctx->hWakeEvent, INFINITE);
         }
         if (wctx->stop_flag) break;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
         pthread_mutex_lock(&wctx->mtx);
         while (!wctx->stop_flag && wctx->back_ready && !wctx->wake_pending) {
             pthread_cond_wait(&wctx->cond, &wctx->mtx);
@@ -176,59 +782,26 @@ static void webp_worker_run_loop(WebPPlaybackCtx *wctx) {
             webp_ctx_lock(wctx);
             int stop = wctx->stop_flag;
             int ready = wctx->back_ready;
-            uint8_t *dst_bits = (uint8_t *)wctx->back_bits;
-            int tw = wctx->target_w;
-            int th = wctx->target_h;
+            uint32_t want = wctx->target_idx;
+            uint32_t *dst_bits = (uint32_t *)wctx->back_bits;
             webp_ctx_unlock(wctx);
 
-            if (stop || ready || !dst_bits || !wctx->decoder) break;
+            if (stop || ready || !dst_bits || !wctx->fp || want >= wctx->frame_count) break;
 
-            uint8_t *buf = NULL;
-            int timestamp = 0;
-            int next_idx = wctx->cur_decoded_idx + 1;
-            int delay_ms = 16;
-            bool ok = false;
-
-            if (WebPAnimDecoderHasMoreFrames(wctx->decoder)) {
-                if (WebPAnimDecoderGetNext(wctx->decoder, &buf, &timestamp)) {
-                    int delta = timestamp - wctx->prev_timestamp_ms;
-                    if (delta < 10) delta = 16;
-                    delay_ms = delta;
-                    wctx->prev_timestamp_ms = timestamp;
-                    wctx->cur_decoded_idx = next_idx;
-                    ok = true;
-                }
-            } else {
-                WebPAnimDecoderReset(wctx->decoder);
-                if (WebPAnimDecoderGetNext(wctx->decoder, &buf, &timestamp)) {
-                    int delta = timestamp;
-                    if (delta < 10) delta = 16;
-                    delay_ms = delta;
-                    wctx->prev_timestamp_ms = timestamp;
-                    wctx->cur_decoded_idx = 0;
-                    ok = true;
-                }
-            }
-
-            if (ok && buf && !wctx->stop_flag) {
-                if (tw == wctx->canvas_w && th == wctx->canvas_h) {
-                    memcpy(dst_bits, buf, (size_t)wctx->canvas_w * (size_t)wctx->canvas_h * 4u);
-                } else if (tw > 0 && th > 0 && wctx->canvas_w > 0 && wctx->canvas_h > 0) {
-                    scale_bgra_realtime_bilinear_ctx(
-                        buf, wctx->canvas_w, wctx->canvas_h,
-                        dst_bits, tw, th,
-                        &wctx->scale_xw_buf, &wctx->scale_xw_cap
-                    );
-                }
-            }
+            int ok = zp_webp_decode_to_target(wctx, want, dst_bits, true);
+            int delay_ms = (int)wctx->entries[want].dur_ms;
+            if (delay_ms < ZP_WEBP_MIN_FRAME_MS) delay_ms = ZP_WEBP_MIN_FRAME_MS;
 
             webp_ctx_lock(wctx);
-            if (ok && !wctx->stop_flag && !wctx->back_ready && wctx->back_bits == dst_bits) {
-                wctx->back_frame_idx = wctx->cur_decoded_idx;
+            if (ok && !wctx->stop_flag && !wctx->back_ready && wctx->target_idx == want && (uint32_t *)wctx->back_bits == dst_bits) {
+                wctx->back_frame_idx = (int)want;
                 wctx->back_delay_ms = delay_ms;
                 wctx->back_ready = 1;
+                wctx->decode_failed = 0;
+            } else if (!ok && !wctx->stop_flag && wctx->target_idx == want) {
+                wctx->decode_failed = 1;
             }
-            int more = (!wctx->stop_flag && !wctx->back_ready);
+            int more = (!wctx->stop_flag && !wctx->back_ready && !wctx->decode_failed);
             webp_ctx_unlock(wctx);
 
             if (!more) break;
@@ -241,7 +814,7 @@ static DWORD WINAPI webp_worker_proc(LPVOID param) {
     webp_worker_run_loop((WebPPlaybackCtx *)param);
     return 0;
 }
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
 static void *webp_worker_proc(void *param) {
     webp_worker_run_loop((WebPPlaybackCtx *)param);
     return NULL;
@@ -265,7 +838,7 @@ static void webp_ctx_start_worker(WebPPlaybackCtx *wctx) {
             SetEvent(wctx->hWakeEvent);
         }
     }
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     if (!wctx->mtx_init) {
         pthread_mutex_init(&wctx->mtx, NULL);
         pthread_cond_init(&wctx->cond, NULL);
@@ -292,7 +865,7 @@ static void webp_ctx_stop_worker(WebPPlaybackCtx *wctx) {
         CloseHandle(wctx->hThread);
         wctx->hThread = NULL;
     }
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     if (wctx->thread_started) {
         pthread_mutex_lock(&wctx->mtx);
         wctx->stop_flag = 1;
@@ -310,7 +883,7 @@ static void webp_ctx_destroy_sync(WebPPlaybackCtx *wctx) {
 #if defined(_WIN32) && !defined(__APPLE__)
     if (wctx->hWakeEvent) { CloseHandle(wctx->hWakeEvent); wctx->hWakeEvent = NULL; }
     if (wctx->cs_init) { DeleteCriticalSection(&wctx->cs); wctx->cs_init = 0; }
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     if (wctx->mtx_init) {
         pthread_cond_destroy(&wctx->cond);
         pthread_mutex_destroy(&wctx->mtx);
@@ -323,16 +896,63 @@ static void scale_bgra_buffer(const uint8_t *src, int src_w, int src_h, uint8_t 
 
 static const GUID k_GUID_NULL = { 0, 0, 0, { 0, 0, 0, 0, 0, 0, 0, 0 } };
 
+#if defined(_WIN32) && !defined(__APPLE__)
+typedef HRESULT (WINAPI *PFN_MFStartup)(ULONG, DWORD);
+typedef HRESULT (WINAPI *PFN_MFShutdown)(void);
+typedef HRESULT (WINAPI *PFN_MFCreateAttributes)(IMFAttributes **, UINT32);
+typedef HRESULT (WINAPI *PFN_MFCreateMediaType)(IMFMediaType **);
+typedef HRESULT (WINAPI *PFN_MFGetStrideForBitmapInfoHeader)(DWORD, DWORD, LONG *);
+typedef HRESULT (WINAPI *PFN_MFCreateSourceReaderFromURL)(const WCHAR *, IMFAttributes *, IMFSourceReader **);
+
+static struct {
+    bool initialized;
+    bool available;
+    bool started;
+    PFN_MFStartup pMFStartup;
+    PFN_MFShutdown pMFShutdown;
+    PFN_MFCreateAttributes pMFCreateAttributes;
+    PFN_MFCreateMediaType pMFCreateMediaType;
+    PFN_MFGetStrideForBitmapInfoHeader pMFGetStrideForBitmapInfoHeader;
+    PFN_MFCreateSourceReaderFromURL pMFCreateSourceReaderFromURL;
+} g_zp_mf = {0};
+
+static bool zp_mf_ensure(void) {
+    if (!g_zp_mf.initialized) {
+        g_zp_mf.initialized = true;
+        HMODULE hPlat = LoadLibraryA("mfplat.dll");
+        HMODULE hRw   = LoadLibraryA("mfreadwrite.dll");
+        if (hPlat && hRw) {
+            g_zp_mf.pMFStartup = (PFN_MFStartup)(void*)GetProcAddress(hPlat, "MFStartup");
+            g_zp_mf.pMFShutdown = (PFN_MFShutdown)(void*)GetProcAddress(hPlat, "MFShutdown");
+            g_zp_mf.pMFCreateAttributes = (PFN_MFCreateAttributes)(void*)GetProcAddress(hPlat, "MFCreateAttributes");
+            g_zp_mf.pMFCreateMediaType = (PFN_MFCreateMediaType)(void*)GetProcAddress(hPlat, "MFCreateMediaType");
+            g_zp_mf.pMFGetStrideForBitmapInfoHeader = (PFN_MFGetStrideForBitmapInfoHeader)(void*)GetProcAddress(hPlat, "MFGetStrideForBitmapInfoHeader");
+            g_zp_mf.pMFCreateSourceReaderFromURL = (PFN_MFCreateSourceReaderFromURL)(void*)GetProcAddress(hRw, "MFCreateSourceReaderFromURL");
+            if (g_zp_mf.pMFStartup && g_zp_mf.pMFShutdown && g_zp_mf.pMFCreateAttributes &&
+                g_zp_mf.pMFCreateMediaType && g_zp_mf.pMFCreateSourceReaderFromURL) {
+                g_zp_mf.available = true;
+            }
+        }
+    }
+    return g_zp_mf.available;
+}
+#endif
+
 void image_subsystem_init(void) {
 #if defined(_WIN32) && !defined(__APPLE__)
     CoInitialize(NULL);
-    MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET);
+    if (zp_mf_ensure() && SUCCEEDED(g_zp_mf.pMFStartup(MF_VERSION, MFSTARTUP_NOSOCKET))) {
+        g_zp_mf.started = true;
+    }
 #endif
 }
 
 void image_subsystem_shutdown(void) {
 #if defined(_WIN32) && !defined(__APPLE__)
-    MFShutdown();
+    if (g_zp_mf.started && g_zp_mf.pMFShutdown) {
+        g_zp_mf.pMFShutdown();
+        g_zp_mf.started = false;
+    }
     CoUninitialize();
 #endif
 }
@@ -469,26 +1089,31 @@ static HBITMAP create_premultiplied_dib(int width, int height, const uint8_t *bg
     return hbm;
 }
 
-static HBITMAP create_dib_from_premul_bgra(int w, int h, const uint8_t *premul_bgra, void **out_bits, HDC *out_dc) {
-    if (w <= 0 || h <= 0) return NULL;
-    void *bits = NULL;
-    HDC hdc = NULL;
-    HBITMAP hbm = create_premultiplied_dib(w, h, NULL, &bits, &hdc);
-    if (!hbm || !bits) {
-        if (hdc) DeleteDC(hdc);
-        if (hbm) DeleteObject(hbm);
-        return NULL;
+static void zp_webp_free_ctx_resources(WebPPlaybackCtx *wctx, HDC front_hdc, HBITMAP front_hbm, bool free_entries) {
+    if (!wctx) return;
+    if (wctx->back_hdc && wctx->back_hdc != front_hdc) {
+        DeleteDC(wctx->back_hdc);
+        wctx->back_hdc = NULL;
     }
-    if (premul_bgra) {
-        memcpy(bits, premul_bgra, (size_t)w * (size_t)h * 4);
+    if (wctx->back_hbm && wctx->back_hbm != front_hbm) {
+        DeleteObject(wctx->back_hbm);
+        wctx->back_hbm = NULL;
     }
-    if (out_bits) *out_bits = bits;
-    if (out_dc) *out_dc = hdc;
-    return hbm;
+    wctx->back_bits = NULL;
+    if (wctx->scale_xw_buf) { free(wctx->scale_xw_buf); wctx->scale_xw_buf = NULL; wctx->scale_xw_cap = 0; }
+    if (wctx->premul_buf)   { free(wctx->premul_buf);   wctx->premul_buf = NULL;   wctx->premul_cap = 0; }
+    if (wctx->scratch_tile) { free(wctx->scratch_tile); wctx->scratch_tile = NULL; wctx->scratch_cap = 0; }
+    if (wctx->work_canvas)  { free(wctx->work_canvas);  wctx->work_canvas = NULL; }
+    if (wctx->chunk_buf)    { free(wctx->chunk_buf);    wctx->chunk_buf = NULL; }
+    if (free_entries && wctx->entries) {
+        free(wctx->entries);
+        wctx->entries = NULL;
+    }
+    if (wctx->fp)           { fclose(wctx->fp);         wctx->fp = NULL; }
 }
 
 static bool load_webp_internal(const char *filepath, CanvasImage *out_img) {
-    FILE *f = fopen(filepath, "rb");
+    FILE *f = zp_webp_open_ro(filepath);
     if (!f) return false;
 
     fseek(f, 0, SEEK_END);
@@ -500,6 +1125,115 @@ static bool load_webp_internal(const char *filepath, CanvasImage *out_img) {
         return false;
     }
 
+    /* 1. Try streaming RIFF ANMF indexed playback (ZuCompleluxe parity: zero eager file buffer / WebPAnimDecoder) */
+    int cw = 0, ch = 0, has_alpha = 0, all_standalone = 0;
+    uint32_t frame_count = 0, max_chunk_len = 0;
+    ZpWebpFrameEntry *entries = NULL;
+
+    if (zp_scan_riff_index(f, fsize, &cw, &ch, &frame_count, &has_alpha, &all_standalone, &entries, &max_chunk_len) &&
+        frame_count > 1 && entries != NULL && cw > 0 && ch > 0) {
+        WebPPlaybackCtx *wctx = (WebPPlaybackCtx *)calloc(1, sizeof(WebPPlaybackCtx));
+        void *bits = NULL, *back_bits = NULL;
+        HDC hdc = NULL, back_hdc = NULL;
+        HBITMAP hbm = NULL, back_hbm = NULL;
+
+        if (!wctx) {
+            free(entries);
+            fclose(f);
+            return false;
+        }
+
+        strncpy(wctx->filepath, filepath, sizeof(wctx->filepath) - 1);
+        wctx->fp = f;
+        wctx->entries = entries;
+        wctx->frame_count = frame_count;
+        wctx->max_chunk_len = max_chunk_len;
+        wctx->chunk_buf = (uint8_t *)malloc((size_t)max_chunk_len + 32u);
+        wctx->canvas_w = cw;
+        wctx->canvas_h = ch;
+        wctx->target_w = cw;
+        wctx->target_h = ch;
+        wctx->has_alpha = has_alpha;
+        wctx->all_standalone = all_standalone;
+        wctx->is_opaque = (has_alpha == 0) ? 1 : 0;
+        wctx->direct_back = (!has_alpha && all_standalone) ? 1 : 0;
+        if (!wctx->direct_back) {
+            wctx->work_canvas = (uint32_t *)calloc((size_t)cw * (size_t)ch, 4u);
+        }
+
+        hbm = create_premultiplied_dib(cw, ch, NULL, &bits, &hdc);
+        back_hbm = create_premultiplied_dib(cw, ch, NULL, &back_bits, &back_hdc);
+
+        wctx->front_hbm = hbm;
+        wctx->front_hdc = hdc;
+        wctx->front_bits = bits;
+        wctx->back_hbm = back_hbm;
+        wctx->back_hdc = back_hdc;
+        wctx->back_bits = back_bits;
+
+        if (!wctx->chunk_buf || (!wctx->direct_back && !wctx->work_canvas) ||
+            !hbm || !bits || !back_hbm || !back_bits ||
+            !zp_webp_decode_to_target(wctx, 0u, (uint32_t *)bits, false)) {
+            zp_webp_free_ctx_resources(wctx, hdc, hbm, true);
+            if (hdc) DeleteDC(hdc);
+            if (hbm) DeleteObject(hbm);
+            free(wctx);
+            return false;
+        }
+
+        int first_dur = (int)entries[0].dur_ms;
+        if (first_dur < ZP_WEBP_MIN_FRAME_MS) first_dur = ZP_WEBP_MIN_FRAME_MS;
+        wctx->cur_frame_idx = 0;
+        wctx->cur_end_ms = first_dur;
+        wctx->base_ms = zp_anim_now_ms();
+        wctx->started = 1;
+        wctx->hibernated = 0;
+        wctx->target_idx = 1u;
+        wctx->back_frame_idx = 1;
+        wctx->back_delay_ms = (int)entries[1].dur_ms;
+        if (wctx->back_delay_ms < ZP_WEBP_MIN_FRAME_MS) wctx->back_delay_ms = ZP_WEBP_MIN_FRAME_MS;
+
+        out_img->media_type = MEDIA_TYPE_ANIMATED_WEBP;
+        out_img->is_video = false;
+        out_img->is_opaque = (has_alpha == 0);
+        out_img->frame_count = (int)frame_count;
+        out_img->cur_frame_idx = 0;
+        out_img->last_frame_tick = wctx->base_ms;
+
+        out_img->width = cw;
+        out_img->height = ch;
+        out_img->hbm = hbm;
+        out_img->hdc_mem = hdc;
+        out_img->bits = bits;
+
+        /* Lightweight streaming parity: no duplicate first_frame_hbm or eager orig_bits */
+        out_img->first_frame_hbm = NULL;
+        out_img->first_frame_hdc = NULL;
+        out_img->first_frame_bits = NULL;
+        out_img->orig_bits = NULL;
+        out_img->orig_width = cw;
+        out_img->orig_height = ch;
+
+        strncpy(out_img->filepath, filepath, sizeof(out_img->filepath) - 1);
+        const char *last_slash = strrchr(filepath, '\\');
+        const char *slash2 = strrchr(filepath, '/');
+        if (slash2 && (!last_slash || slash2 > last_slash)) last_slash = slash2;
+        const char *name_start = last_slash ? (last_slash + 1) : filepath;
+        strncpy(out_img->filename, name_start, sizeof(out_img->filename) - 1);
+        image_get_basename_no_ext(filepath, out_img->display_name, sizeof(out_img->display_name));
+
+        MemoryBarrier();
+        out_img->webp_ctx = wctx;
+        out_img->is_animated = true;
+        webp_ctx_start_worker(wctx);
+        return true;
+    }
+
+    if (entries) {
+        free(entries);
+        entries = NULL;
+    }
+
     uint8_t *file_data = (uint8_t*)malloc((size_t)fsize + 64);
     if (!file_data) {
         fclose(f);
@@ -507,145 +1241,13 @@ static bool load_webp_internal(const char *filepath, CanvasImage *out_img) {
     }
     memset(file_data + fsize, 0, 64);
 
+    fseek(f, 0, SEEK_SET);
     if (fread(file_data, 1, fsize, f) != (size_t)fsize) {
         free(file_data);
         fclose(f);
         return false;
     }
     fclose(f);
-
-    /* 1. Try multi-frame decoding via WebPAnimDecoder */
-    WebPData webp_data;
-    webp_data.bytes = file_data;
-    webp_data.size = (size_t)fsize;
-
-    WebPAnimDecoderOptions dec_opt;
-    WebPAnimDecoderOptionsInit(&dec_opt);
-    dec_opt.color_mode = MODE_bgrA;
-    dec_opt.use_threads = 1;
-
-    WebPAnimDecoder *dec = WebPAnimDecoderNew(&webp_data, &dec_opt);
-    if (dec) {
-        WebPAnimInfo info;
-        if (WebPAnimDecoderGetInfo(dec, &info) && info.frame_count > 1) {
-            int w = (int)info.canvas_width;
-            int h = (int)info.canvas_height;
-
-            uint8_t *first_buf = NULL;
-            int first_timestamp = 0;
-            if (!WebPAnimDecoderGetNext(dec, &first_buf, &first_timestamp)) {
-                WebPAnimDecoderDelete(dec);
-                free(file_data);
-                return false;
-            }
-
-            int first_dur = first_timestamp;
-            if (first_dur < 10) first_dur = 16;
-
-            void *bits = NULL;
-            HDC hdc = NULL;
-            HBITMAP hbm = create_dib_from_premul_bgra(w, h, first_buf, &bits, &hdc);
-            if (!hbm || !bits) {
-                WebPAnimDecoderDelete(dec);
-                free(file_data);
-                return false;
-            }
-
-            void *back_bits = NULL;
-            HDC back_hdc = NULL;
-            HBITMAP back_hbm = create_dib_from_premul_bgra(w, h, NULL, &back_bits, &back_hdc);
-            if (!back_hbm || !back_bits) {
-                if (back_hdc) DeleteDC(back_hdc);
-                if (back_hbm) DeleteObject(back_hbm);
-                DeleteDC(hdc);
-                DeleteObject(hbm);
-                WebPAnimDecoderDelete(dec);
-                free(file_data);
-                return false;
-            }
-
-            WebPBitstreamFeatures wfeat;
-            bool img_opaque = false;
-            if (WebPGetFeatures(file_data, (size_t)fsize, &wfeat) == VP8_STATUS_OK) {
-                img_opaque = (wfeat.has_alpha == 0);
-            } else {
-                img_opaque = check_pbgra_all_opaque((const uint32_t *)bits, w, h);
-            }
-
-            WebPPlaybackCtx *wctx = (WebPPlaybackCtx*)calloc(1, sizeof(WebPPlaybackCtx));
-            if (!wctx) {
-                DeleteDC(back_hdc);
-                DeleteObject(back_hbm);
-                DeleteDC(hdc);
-                DeleteObject(hbm);
-                WebPAnimDecoderDelete(dec);
-                free(file_data);
-                return false;
-            }
-
-            wctx->file_data = file_data;
-            wctx->file_size = (size_t)fsize;
-            wctx->decoder = dec;
-            wctx->info = info;
-            wctx->canvas_w = w;
-            wctx->canvas_h = h;
-            wctx->target_w = w;
-            wctx->target_h = h;
-            wctx->cur_frame_idx = 0;
-            wctx->cur_decoded_idx = 0;
-            wctx->cur_frame_delay_ms = first_dur;
-            wctx->prev_timestamp_ms = first_timestamp;
-            wctx->next_frame_due_ms = zp_anim_now_ms() + (DWORD)first_dur;
-            wctx->front_hbm = hbm;
-            wctx->front_hdc = hdc;
-            wctx->front_bits = bits;
-            wctx->back_hbm = back_hbm;
-            wctx->back_hdc = back_hdc;
-            wctx->back_bits = back_bits;
-
-            out_img->media_type = MEDIA_TYPE_ANIMATED_WEBP;
-            out_img->is_video = false;
-            out_img->is_opaque = img_opaque;
-            out_img->frame_count = (int)info.frame_count;
-            out_img->cur_frame_idx = 0;
-            out_img->last_frame_tick = zp_anim_now_ms();
-
-            out_img->width = w;
-            out_img->height = h;
-            out_img->hbm = hbm;
-            out_img->hdc_mem = hdc;
-            out_img->bits = bits;
-
-            /* Save still frame copy of frame 0 */
-            out_img->first_frame_hbm = create_dib_from_premul_bgra(w, h, first_buf, &out_img->first_frame_bits, &out_img->first_frame_hdc);
-
-            if (bits && w > 0 && h > 0) {
-                out_img->orig_bits = malloc(((size_t)w * h * 4) + 64);
-                if (out_img->orig_bits) {
-                    memcpy(out_img->orig_bits, bits, (size_t)w * h * 4);
-                    memset((uint8_t*)out_img->orig_bits + ((size_t)w * h * 4), 0, 64);
-                    out_img->orig_width = w;
-                    out_img->orig_height = h;
-                }
-            }
-
-            strncpy(out_img->filepath, filepath, sizeof(out_img->filepath) - 1);
-            const char *last_slash = strrchr(filepath, '\\');
-            const char *slash2 = strrchr(filepath, '/');
-            if (slash2 && (!last_slash || slash2 > last_slash)) last_slash = slash2;
-            const char *name_start = last_slash ? (last_slash + 1) : filepath;
-            strncpy(out_img->filename, name_start, sizeof(out_img->filename) - 1);
-            image_get_basename_no_ext(filepath, out_img->display_name, sizeof(out_img->display_name));
-
-            /* Publish WebP animation context and spawn async background pre-decoder thread */
-            MemoryBarrier();
-            out_img->webp_ctx = wctx;
-            out_img->is_animated = true;
-            webp_ctx_start_worker(wctx);
-            return true;
-        }
-        WebPAnimDecoderDelete(dec);
-    }
 
     /* 2. Single-frame fallback */
     int width = 0, height = 0;
@@ -686,12 +1288,191 @@ static bool load_webp_internal(const char *filepath, CanvasImage *out_img) {
     return true;
 }
 
+#if defined(_WIN32) && !defined(__APPLE__)
+static bool fill_premul_bgra_dib_from_rgba(const unsigned char *rgba, int w, int h,
+                                           HBITMAP *out_hbm, HDC *out_hdc, void **out_bits) {
+    if (!rgba || w <= 0 || h <= 0) return false;
+    void *bits = NULL;
+    HDC mem_dc = NULL;
+    HBITMAP hbm = create_premultiplied_dib(w, h, NULL, &bits, &mem_dc);
+    if (!hbm || !bits) {
+        if (mem_dc) DeleteDC(mem_dc);
+        if (hbm) DeleteObject(hbm);
+        return false;
+    }
+    uint8_t *dst = (uint8_t *)bits;
+    size_t n = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < n; ++i) {
+        uint8_t r = rgba[i * 4 + 0];
+        uint8_t g = rgba[i * 4 + 1];
+        uint8_t b = rgba[i * 4 + 2];
+        uint8_t a = rgba[i * 4 + 3];
+        if (a == 255) {
+            dst[i * 4 + 0] = b;
+            dst[i * 4 + 1] = g;
+            dst[i * 4 + 2] = r;
+        } else if (a == 0) {
+            dst[i * 4 + 0] = 0;
+            dst[i * 4 + 1] = 0;
+            dst[i * 4 + 2] = 0;
+        } else {
+            dst[i * 4 + 0] = (uint8_t)(((int)b * a + 127) / 255);
+            dst[i * 4 + 1] = (uint8_t)(((int)g * a + 127) / 255);
+            dst[i * 4 + 2] = (uint8_t)(((int)r * a + 127) / 255);
+        }
+        dst[i * 4 + 3] = a;
+    }
+    *out_hbm = hbm;
+    *out_hdc = mem_dc;
+    *out_bits = bits;
+    return true;
+}
+
+static bool load_stb_rgba_to_canvas(const unsigned char *rgba, int w, int h, CanvasImage *out_img) {
+    if (!rgba || w <= 0 || h <= 0 || !out_img) return false;
+    HBITMAP hbm = NULL;
+    HDC mem_dc = NULL;
+    void *bits = NULL;
+    if (!fill_premul_bgra_dib_from_rgba(rgba, w, h, &hbm, &mem_dc, &bits)) return false;
+
+    out_img->hbm = hbm;
+    out_img->hdc_mem = mem_dc;
+    out_img->bits = bits;
+    out_img->width = w;
+    out_img->height = h;
+    out_img->media_type = MEDIA_TYPE_STATIC;
+    out_img->is_animated = false;
+    out_img->is_video = false;
+    out_img->is_opaque = check_pbgra_all_opaque((const uint32_t *)bits, w, h);
+    out_img->frame_count = 1;
+    return true;
+}
+
+static bool load_stb_from_memory_internal(const void *data, size_t size, CanvasImage *out_img) {
+    if (!data || size == 0 || !out_img) return false;
+    int w = 0, h = 0, comp = 0;
+    unsigned char *rgba = stbi_load_from_memory((const stbi_uc *)data, (int)size, &w, &h, &comp, 4);
+    if (!rgba) return false;
+    bool ok = load_stb_rgba_to_canvas(rgba, w, h, out_img);
+    stbi_image_free(rgba);
+    if (!ok) return false;
+
+    strncpy(out_img->filename, "embedded_resource", sizeof(out_img->filename) - 1);
+    strncpy(out_img->display_name, "embedded_resource", sizeof(out_img->display_name) - 1);
+    if (out_img->bits && w > 0 && h > 0 && !out_img->orig_bits) {
+        out_img->orig_bits = malloc((size_t)w * (size_t)h * 4);
+        if (out_img->orig_bits) {
+            memcpy(out_img->orig_bits, out_img->bits, (size_t)w * (size_t)h * 4);
+            out_img->orig_width = w;
+            out_img->orig_height = h;
+        }
+    }
+    return true;
+}
+
+static bool load_stb_from_file_internal(const char *filepath, CanvasImage *out_img) {
+    if (!filepath || !out_img) return false;
+    char ext[16] = {0};
+    image_get_extension(filepath, ext, sizeof(ext));
+    if (_stricmp(ext, "gif") == 0) {
+        FILE *f = fopen(filepath, "rb");
+        if (f) {
+            fseek(f, 0, SEEK_END);
+            long fsz = ftell(f);
+            fseek(f, 0, SEEK_SET);
+            if (fsz > 0 && fsz < 64L * 1024L * 1024L) {
+                uint8_t *raw = (uint8_t *)malloc((size_t)fsz);
+                if (raw) {
+                    size_t nread = fread(raw, 1, (size_t)fsz, f);
+                    fclose(f);
+                    int *delays = NULL;
+                    int w = 0, h = 0, frames = 0, comp = 0;
+                    unsigned char *gif_rgba = stbi_load_gif_from_memory(raw, (int)nread, &delays, &w, &h, &frames, &comp, 4);
+                    free(raw);
+                    if (gif_rgba && w > 0 && h > 0 && frames > 1) {
+                        out_img->media_type = MEDIA_TYPE_ANIMATED_GIF;
+                        out_img->is_animated = true;
+                        out_img->is_video = false;
+                        out_img->frame_count = frames;
+                        out_img->cur_frame_idx = 0;
+                        out_img->last_frame_tick = GetTickCount();
+                        out_img->frames = (ImageAnimationFrame *)calloc((size_t)frames, sizeof(ImageAnimationFrame));
+                        if (out_img->frames) {
+                            size_t frame_stride = (size_t)w * (size_t)h * 4;
+                            for (int i = 0; i < frames; ++i) {
+                                HBITMAP fhbm = NULL;
+                                HDC fhdc = NULL;
+                                void *fbits = NULL;
+                                if (fill_premul_bgra_dib_from_rgba(gif_rgba + (size_t)i * frame_stride, w, h, &fhbm, &fhdc, &fbits)) {
+                                    out_img->frames[i].hbm = fhbm;
+                                    out_img->frames[i].hdc_mem = fhdc;
+                                    out_img->frames[i].bits = fbits;
+                                }
+                                int d_ms = (delays && delays[i] > 0) ? delays[i] : 100;
+                                out_img->frames[i].duration_ms = d_ms;
+                            }
+                        }
+                        stbi_image_free(gif_rgba);
+                        if (delays) free(delays);
+                        if (out_img->frames && out_img->frames[0].hbm && out_img->frames[0].bits) {
+                            out_img->width = w;
+                            out_img->height = h;
+                            out_img->hbm = out_img->frames[0].hbm;
+                            out_img->hdc_mem = out_img->frames[0].hdc_mem;
+                            out_img->bits = out_img->frames[0].bits;
+                            out_img->first_frame_hbm = create_premultiplied_dib(w, h, NULL, &out_img->first_frame_bits, &out_img->first_frame_hdc);
+                            if (out_img->first_frame_bits && out_img->frames[0].bits) {
+                                memcpy(out_img->first_frame_bits, out_img->frames[0].bits, (size_t)w * (size_t)h * 4);
+                            }
+                            strncpy(out_img->filepath, filepath, sizeof(out_img->filepath) - 1);
+                            const char *last_slash = strrchr(filepath, '\\');
+                            const char *slash2 = strrchr(filepath, '/');
+                            if (slash2 && (!last_slash || slash2 > last_slash)) last_slash = slash2;
+                            const char *name_start = last_slash ? (last_slash + 1) : filepath;
+                            strncpy(out_img->filename, name_start, sizeof(out_img->filename) - 1);
+                            image_get_basename_no_ext(filepath, out_img->display_name, sizeof(out_img->display_name));
+                            return true;
+                        }
+                        if (out_img->frames) { free(out_img->frames); out_img->frames = NULL; }
+                    } else {
+                        if (gif_rgba) stbi_image_free(gif_rgba);
+                        if (delays) free(delays);
+                    }
+                } else {
+                    fclose(f);
+                }
+            } else {
+                fclose(f);
+            }
+        }
+    }
+
+    int w = 0, h = 0, comp = 0;
+    unsigned char *rgba = stbi_load(filepath, &w, &h, &comp, 4);
+    if (!rgba) return false;
+    bool ok = load_stb_rgba_to_canvas(rgba, w, h, out_img);
+    stbi_image_free(rgba);
+    if (!ok) return false;
+
+    strncpy(out_img->filepath, filepath, sizeof(out_img->filepath) - 1);
+    const char *last_slash = strrchr(filepath, '\\');
+    const char *slash2 = strrchr(filepath, '/');
+    if (slash2 && (!last_slash || slash2 > last_slash)) last_slash = slash2;
+    const char *name_start = last_slash ? (last_slash + 1) : filepath;
+    strncpy(out_img->filename, name_start, sizeof(out_img->filename) - 1);
+    image_get_basename_no_ext(filepath, out_img->display_name, sizeof(out_img->display_name));
+    return true;
+}
+#endif
+
 static bool load_wic_internal(const char *filepath, CanvasImage *out_img) {
 #if defined(_WIN32) && !defined(__APPLE__)
     IWICImagingFactory *factory = NULL;
     HRESULT hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
                                   &IID_IWICImagingFactory, (void**)&factory);
-    if (FAILED(hr) || !factory) return false;
+    if (FAILED(hr) || !factory) {
+        return load_stb_from_file_internal(filepath, out_img);
+    }
 
     WCHAR wpath[MAX_PATH] = {0};
     MultiByteToWideChar(CP_ACP, 0, filepath, -1, wpath, MAX_PATH);
@@ -866,7 +1647,7 @@ static bool load_wic_internal(const char *filepath, CanvasImage *out_img) {
     image_get_basename_no_ext(filepath, out_img->display_name, sizeof(out_img->display_name));
 
     return true;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     int w = 0, h = 0;
     uint32_t *raw_bgra = NULL;
     if (!zp_macos_decode_image_file(filepath, &w, &h, &raw_bgra) || !raw_bgra) return false;
@@ -963,23 +1744,27 @@ static void extract_sample_to_dib(IMFSample *sample, void *dst_bits, int w, int 
 
 static bool load_video_internal(const char *filepath, CanvasImage *out_img) {
 #if defined(_WIN32) && !defined(__APPLE__)
+    if (!zp_mf_ensure()) return false;
     WCHAR wpath[MAX_PATH] = {0};
     MultiByteToWideChar(CP_ACP, 0, filepath, -1, wpath, MAX_PATH);
 
     IMFAttributes *attr = NULL;
-    MFCreateAttributes(&attr, 1);
+    g_zp_mf.pMFCreateAttributes(&attr, 1);
     if (attr) {
         attr->lpVtbl->SetUINT32(attr, &MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
     }
 
     IMFSourceReader *reader = NULL;
-    HRESULT hr = MFCreateSourceReaderFromURL(wpath, attr, &reader);
+    HRESULT hr = g_zp_mf.pMFCreateSourceReaderFromURL(wpath, attr, &reader);
     if (attr) attr->lpVtbl->Release(attr);
     if (FAILED(hr) || !reader) return false;
 
     /* Request RGB32 (32bpp BGRA uncompressed) */
     IMFMediaType *pType = NULL;
-    MFCreateMediaType(&pType);
+    if (FAILED(g_zp_mf.pMFCreateMediaType(&pType)) || !pType) {
+        reader->lpVtbl->Release(reader);
+        return false;
+    }
     pType->lpVtbl->SetGUID(pType, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
     pType->lpVtbl->SetGUID(pType, &MF_MT_SUBTYPE, &MFVideoFormat_RGB32);
     hr = reader->lpVtbl->SetCurrentMediaType(reader, MF_SOURCE_READER_FIRST_VIDEO_STREAM, NULL, pType);
@@ -1059,7 +1844,8 @@ static bool load_video_internal(const char *filepath, CanvasImage *out_img) {
             stride = (int)u_stride;
         } else {
             LONG calc_stride = 0;
-            if (SUCCEEDED(MFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, surf_w > 0 ? surf_w : disp_w, &calc_stride))) {
+            if (g_zp_mf.pMFGetStrideForBitmapInfoHeader &&
+                SUCCEEDED(g_zp_mf.pMFGetStrideForBitmapInfoHeader(MFVideoFormat_RGB32.Data1, surf_w > 0 ? surf_w : disp_w, &calc_stride))) {
                 stride = abs(calc_stride);
             } else {
                 stride = (surf_w > 0 ? surf_w : disp_w) * 4;
@@ -1208,7 +1994,8 @@ bool image_load_from_file(const char *filepath, CanvasImage *out_img) {
     }
 
     if (ok) {
-        if (out_img->bits && out_img->width > 0 && out_img->height > 0 && !out_img->orig_bits) {
+        if (out_img->bits && out_img->width > 0 && out_img->height > 0 &&
+            !out_img->orig_bits && !out_img->webp_ctx) {
             out_img->orig_bits = malloc(((size_t)out_img->width * out_img->height * 4) + 64);
             if (out_img->orig_bits) {
                 memcpy(out_img->orig_bits, out_img->bits, (size_t)out_img->width * out_img->height * 4);
@@ -1230,7 +2017,9 @@ bool image_load_from_memory(const void *data, size_t size, CanvasImage *out_img)
     IWICImagingFactory *factory = NULL;
     HRESULT hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
                                   &IID_IWICImagingFactory, (void**)&factory);
-    if (FAILED(hr) || !factory) return false;
+    if (FAILED(hr) || !factory) {
+        return load_stb_from_memory_internal(data, size, out_img);
+    }
 
     IWICStream *stream = NULL;
     hr = factory->lpVtbl->CreateStream(factory, &stream);
@@ -1332,7 +2121,7 @@ bool image_load_from_memory(const void *data, size_t size, CanvasImage *out_img)
     }
 
     return true;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     int w = 0, h = 0;
     uint32_t *raw_bgra = NULL;
     if (!zp_macos_decode_image_memory(data, size, &w, &h, &raw_bgra) || !raw_bgra) return false;
@@ -1489,14 +2278,129 @@ static void scale_bgra_realtime_bilinear(const uint8_t *src, int src_w, int src_
     scale_bgra_realtime_bilinear_ctx(src, src_w, src_h, dst, dst_w, dst_h, NULL, NULL);
 }
 
+static bool image_wake_webp(CanvasImage *img) {
+    if (!img || !img->webp_ctx) return false;
+    WebPPlaybackCtx *wctx = img->webp_ctx;
+    if (!wctx->hibernated && wctx->fp && wctx->back_hbm && wctx->back_bits) return true;
+
+    if (!wctx->fp) {
+        wctx->fp = zp_webp_open_ro(wctx->filepath);
+        if (!wctx->fp) return false;
+    }
+    if (!wctx->chunk_buf && wctx->max_chunk_len > 0) {
+        wctx->chunk_buf = (uint8_t *)malloc((size_t)wctx->max_chunk_len + 32u);
+        if (!wctx->chunk_buf) {
+            image_hibernate_webp(img, false);
+            return false;
+        }
+    }
+
+    wctx->direct_back = (!wctx->has_alpha && wctx->all_standalone &&
+                         wctx->target_w == wctx->canvas_w && wctx->target_h == wctx->canvas_h) ? 1 : 0;
+    if (!wctx->direct_back && !wctx->work_canvas && wctx->canvas_w > 0 && wctx->canvas_h > 0) {
+        wctx->work_canvas = (uint32_t *)calloc((size_t)wctx->canvas_w * (size_t)wctx->canvas_h, 4u);
+        if (!wctx->work_canvas) {
+            image_hibernate_webp(img, false);
+            return false;
+        }
+    }
+
+    if (!wctx->back_hbm || !wctx->back_bits) {
+        void *back_bits = NULL;
+        HDC back_hdc = NULL;
+        HBITMAP back_hbm = create_premultiplied_dib(
+            wctx->target_w > 0 ? wctx->target_w : wctx->canvas_w,
+            wctx->target_h > 0 ? wctx->target_h : wctx->canvas_h,
+            NULL, &back_bits, &back_hdc);
+        if (!back_hbm || !back_bits) {
+            if (back_hdc) DeleteDC(back_hdc);
+            if (back_hbm) DeleteObject(back_hbm);
+            image_hibernate_webp(img, false);
+            return false;
+        }
+        wctx->back_hbm = back_hbm;
+        wctx->back_hdc = back_hdc;
+        wctx->back_bits = back_bits;
+    }
+
+    uint32_t cur = (wctx->cur_frame_idx >= 0 && (uint32_t)wctx->cur_frame_idx < wctx->frame_count)
+                   ? (uint32_t)wctx->cur_frame_idx : 0u;
+    uint32_t next = (wctx->frame_count > 1u) ? ((cur + 1u) % wctx->frame_count) : 0u;
+    int cur_dur = (wctx->entries && cur < wctx->frame_count) ? (int)wctx->entries[cur].dur_ms : ZP_WEBP_MIN_FRAME_MS;
+    if (cur_dur < ZP_WEBP_MIN_FRAME_MS) cur_dur = ZP_WEBP_MIN_FRAME_MS;
+
+    wctx->base_ms = zp_anim_now_ms();
+    wctx->cur_end_ms = cur_dur;
+    wctx->started = 1;
+    wctx->hibernated = 0;
+    wctx->has_prev_disp = 0;
+    wctx->back_ready = 0;
+    wctx->decode_failed = 0;
+    wctx->target_idx = next;
+    wctx->back_frame_idx = (int)next;
+    wctx->back_delay_ms = (wctx->entries && next < wctx->frame_count) ? (int)wctx->entries[next].dur_ms : cur_dur;
+    if (wctx->back_delay_ms < ZP_WEBP_MIN_FRAME_MS) wctx->back_delay_ms = ZP_WEBP_MIN_FRAME_MS;
+
+    webp_ctx_start_worker(wctx);
+    return true;
+}
+
+void image_hibernate_webp(CanvasImage *img, bool reset_to_frame0) {
+    if (!img || !img->webp_ctx) return;
+    WebPPlaybackCtx *wctx = img->webp_ctx;
+    if (wctx->hibernated && (!reset_to_frame0 || wctx->cur_frame_idx == 0)) return;
+
+    webp_ctx_stop_worker(wctx);
+
+    if (reset_to_frame0 && wctx->cur_frame_idx != 0 && wctx->front_bits &&
+        wctx->entries && wctx->frame_count > 0) {
+        if (!wctx->fp) wctx->fp = zp_webp_open_ro(wctx->filepath);
+        if (!wctx->chunk_buf && wctx->max_chunk_len > 0) {
+            wctx->chunk_buf = (uint8_t *)malloc((size_t)wctx->max_chunk_len + 32u);
+        }
+        wctx->direct_back = (!wctx->has_alpha && wctx->all_standalone &&
+                             wctx->target_w == wctx->canvas_w && wctx->target_h == wctx->canvas_h) ? 1 : 0;
+        if (!wctx->direct_back && !wctx->work_canvas && wctx->canvas_w > 0 && wctx->canvas_h > 0) {
+            wctx->work_canvas = (uint32_t *)calloc((size_t)wctx->canvas_w * (size_t)wctx->canvas_h, 4u);
+        }
+        if (wctx->fp && wctx->chunk_buf && (wctx->direct_back || wctx->work_canvas)) {
+            wctx->has_prev_disp = 0;
+            if (zp_webp_decode_to_target(wctx, 0u, (uint32_t *)wctx->front_bits, false)) {
+                wctx->cur_frame_idx = 0;
+                img->cur_frame_idx = 0;
+            }
+        }
+    }
+
+    wctx->hibernated = 1;
+    wctx->back_ready = 0;
+    wctx->started = 0;
+    wctx->has_prev_disp = 0;
+    zp_webp_free_ctx_resources(wctx, img->hdc_mem, img->hbm, false);
+}
+
 bool image_advance_animation(CanvasImage *img) {
     if (!img || !img->is_animated) return false;
     DWORD now = zp_anim_now_ms();
 
     /* 1. Animated WebP streaming playback: instant O(1) backbuffer DIB swap with zero UI-thread decode */
-    if (img->webp_ctx && img->webp_ctx->decoder) {
+    if (img->webp_ctx && img->webp_ctx->entries && img->webp_ctx->frame_count > 1) {
         WebPPlaybackCtx *wctx = img->webp_ctx;
-        if ((int32_t)(now - wctx->next_frame_due_ms) < 0) {
+        if (wctx->hibernated) {
+            if (!image_wake_webp(img)) return false;
+        }
+
+        if (!wctx->started || (int32_t)(now - wctx->base_ms) < 0) {
+            int cur_dur = (wctx->cur_frame_idx >= 0 && (uint32_t)wctx->cur_frame_idx < wctx->frame_count)
+                          ? (int)wctx->entries[wctx->cur_frame_idx].dur_ms : ZP_WEBP_MIN_FRAME_MS;
+            if (cur_dur < ZP_WEBP_MIN_FRAME_MS) cur_dur = ZP_WEBP_MIN_FRAME_MS;
+            wctx->base_ms = now;
+            wctx->cur_end_ms = cur_dur;
+            wctx->started = 1;
+        }
+
+        int32_t elapsed = (int32_t)(now - wctx->base_ms);
+        if (elapsed < wctx->cur_end_ms) {
             return false;
         }
 
@@ -1518,17 +2422,39 @@ bool image_advance_animation(CanvasImage *img) {
             img->hbm     = wctx->front_hbm;
             img->hdc_mem = wctx->front_hdc;
             img->bits    = wctx->front_bits;
-            img->cur_frame_idx = wctx->back_frame_idx;
-            wctx->cur_frame_idx = wctx->back_frame_idx;
-            wctx->cur_frame_delay_ms = (wctx->back_delay_ms >= 10) ? wctx->back_delay_ms : 16;
 
-            wctx->next_frame_due_ms += (DWORD)wctx->cur_frame_delay_ms;
-            if ((int32_t)(now - wctx->next_frame_due_ms) > 250) {
-                wctx->next_frame_due_ms = now + (DWORD)wctx->cur_frame_delay_ms;
+            uint32_t shown_idx = (uint32_t)wctx->back_frame_idx;
+            if (shown_idx >= wctx->frame_count) shown_idx = 0u;
+            img->cur_frame_idx = (int)shown_idx;
+            wctx->cur_frame_idx = (int)shown_idx;
+
+            int shown_dur = (int)wctx->entries[shown_idx].dur_ms;
+            if (shown_dur < ZP_WEBP_MIN_FRAME_MS) shown_dur = ZP_WEBP_MIN_FRAME_MS;
+
+            int next_start = wctx->cur_end_ms + shown_dur;
+            if (elapsed - next_start > 500) {
+                wctx->base_ms = now;
+                elapsed = 0;
+                next_start = shown_dur;
             }
+
+            uint32_t next_want = (shown_idx + 1u) % wctx->frame_count;
+            uint32_t skipped = 0u;
+            while (skipped < wctx->frame_count) {
+                int nd = (int)wctx->entries[next_want].dur_ms;
+                if (nd < ZP_WEBP_MIN_FRAME_MS) nd = ZP_WEBP_MIN_FRAME_MS;
+                if (elapsed < next_start + nd) break;
+                next_start += nd;
+                next_want = (next_want + 1u) % wctx->frame_count;
+                skipped++;
+            }
+
+            wctx->cur_end_ms = next_start;
+            wctx->target_idx = next_want;
             img->last_frame_tick = now;
 
             wctx->back_ready = 0;
+            wctx->decode_failed = 0;
             webp_ctx_signal_wake(wctx);
             swapped = true;
         }
@@ -1645,32 +2571,7 @@ void image_free(CanvasImage *img) {
         WebPPlaybackCtx *wctx = img->webp_ctx;
         webp_ctx_stop_worker(wctx);
         webp_ctx_destroy_sync(wctx);
-
-        if (wctx->back_hdc && wctx->back_hdc != img->hdc_mem) {
-            DeleteDC(wctx->back_hdc);
-            wctx->back_hdc = NULL;
-        }
-        if (wctx->back_hbm && wctx->back_hbm != img->hbm) {
-            DeleteObject(wctx->back_hbm);
-            wctx->back_hbm = NULL;
-        }
-        wctx->back_bits = NULL;
-        if (wctx->scale_xw_buf) {
-            free(wctx->scale_xw_buf);
-            wctx->scale_xw_buf = NULL;
-        }
-        if (wctx->decoder) {
-            WebPAnimDecoderDelete(wctx->decoder);
-            wctx->decoder = NULL;
-        }
-        if (wctx->file_data) {
-            free(wctx->file_data);
-            wctx->file_data = NULL;
-        }
-        if (wctx->premul_buf) {
-            free(wctx->premul_buf);
-            wctx->premul_buf = NULL;
-        }
+        zp_webp_free_ctx_resources(wctx, img->hdc_mem, img->hbm, true);
         free(wctx);
         img->webp_ctx = NULL;
     }
@@ -1726,11 +2627,12 @@ void image_free(CanvasImage *img) {
 bool get_video_stream_info(const char *filepath, double *out_duration_sec, int *out_fps, int *out_total_frames) {
     if (!filepath || filepath[0] == '\0') return false;
 #if defined(_WIN32) && !defined(__APPLE__)
+    if (!zp_mf_ensure()) return false;
     WCHAR wpath[MAX_PATH] = {0};
     MultiByteToWideChar(CP_ACP, 0, filepath, -1, wpath, MAX_PATH);
 
     IMFSourceReader *reader = NULL;
-    HRESULT hr = MFCreateSourceReaderFromURL(wpath, NULL, &reader);
+    HRESULT hr = g_zp_mf.pMFCreateSourceReaderFromURL(wpath, NULL, &reader);
     if (FAILED(hr) || !reader) return false;
 
     double dur_sec = 0.0;
@@ -1941,6 +2843,89 @@ bool image_resize_in_place(CanvasImage *img, int new_w, int new_h) {
         return true;
     }
 
+    /* Resize streaming animated WebP directly from full-res RIFF stream (zero orig_bits needed) */
+    if (img->webp_ctx && img->webp_ctx->entries && img->webp_ctx->frame_count > 1) {
+        WebPPlaybackCtx *wctx = img->webp_ctx;
+        int was_hibernated = wctx->hibernated;
+        webp_ctx_stop_worker(wctx);
+
+        if (wctx->back_hdc && wctx->back_hdc != img->hdc_mem) {
+            DeleteDC(wctx->back_hdc);
+            wctx->back_hdc = NULL;
+        }
+        if (wctx->back_hbm && wctx->back_hbm != img->hbm) {
+            DeleteObject(wctx->back_hbm);
+            wctx->back_hbm = NULL;
+        }
+        wctx->back_bits = NULL;
+        wctx->back_ready = 0;
+
+        void *new_bits = NULL;
+        HDC new_dc = NULL;
+        HBITMAP new_hbm = create_premultiplied_dib(new_w, new_h, NULL, &new_bits, &new_dc);
+        if (!new_hbm || !new_bits) {
+            if (new_dc) DeleteDC(new_dc);
+            if (new_hbm) DeleteObject(new_hbm);
+            if (!was_hibernated) image_wake_webp(img);
+            return false;
+        }
+
+        if (!wctx->fp) wctx->fp = zp_webp_open_ro(wctx->filepath);
+        if (!wctx->chunk_buf && wctx->max_chunk_len > 0) {
+            wctx->chunk_buf = (uint8_t *)malloc((size_t)wctx->max_chunk_len + 32u);
+        }
+        int prev_tw = wctx->target_w;
+        int prev_th = wctx->target_h;
+        int prev_db = wctx->direct_back;
+        wctx->target_w = new_w;
+        wctx->target_h = new_h;
+        wctx->direct_back = (!wctx->has_alpha && wctx->all_standalone &&
+                             new_w == wctx->canvas_w && new_h == wctx->canvas_h) ? 1 : 0;
+        if (!wctx->direct_back && !wctx->work_canvas && wctx->canvas_w > 0 && wctx->canvas_h > 0) {
+            wctx->work_canvas = (uint32_t *)calloc((size_t)wctx->canvas_w * (size_t)wctx->canvas_h, 4u);
+        }
+
+        uint32_t cur_idx = (wctx->cur_frame_idx >= 0 && (uint32_t)wctx->cur_frame_idx < wctx->frame_count)
+                           ? (uint32_t)wctx->cur_frame_idx : 0u;
+        wctx->has_prev_disp = 0;
+        if (!wctx->fp || !wctx->chunk_buf || (!wctx->direct_back && !wctx->work_canvas) ||
+            !zp_webp_decode_to_target(wctx, cur_idx, (uint32_t *)new_bits, false)) {
+            wctx->target_w = prev_tw;
+            wctx->target_h = prev_th;
+            wctx->direct_back = prev_db;
+            DeleteDC(new_dc);
+            DeleteObject(new_hbm);
+            if (was_hibernated) image_hibernate_webp(img, false);
+            else image_wake_webp(img);
+            return false;
+        }
+
+        if (img->hdc_mem) DeleteDC(img->hdc_mem);
+        if (img->hbm) DeleteObject(img->hbm);
+        img->hbm = new_hbm;
+        img->hdc_mem = new_dc;
+        img->bits = new_bits;
+        img->width = new_w;
+        img->height = new_h;
+        img->is_opaque = (wctx->has_alpha == 0);
+
+        wctx->front_hbm = new_hbm;
+        wctx->front_hdc = new_dc;
+        wctx->front_bits = new_bits;
+        wctx->hibernated = was_hibernated;
+
+        if (was_hibernated) {
+            image_hibernate_webp(img, false);
+        } else {
+            image_wake_webp(img);
+        }
+
+        if (img->first_frame_hdc) { DeleteDC(img->first_frame_hdc); img->first_frame_hdc = NULL; }
+        if (img->first_frame_hbm) { DeleteObject(img->first_frame_hbm); img->first_frame_hbm = NULL; }
+        img->first_frame_bits = NULL;
+        return true;
+    }
+
     /* Ensure we have pristine orig_bits */
     if (!img->orig_bits && img->bits && img->width > 0 && img->height > 0) {
         img->orig_bits = malloc((size_t)img->width * img->height * 4);
@@ -1964,22 +2949,6 @@ bool image_resize_in_place(CanvasImage *img, int new_w, int new_h) {
         return false;
     }
 
-    bool was_webp_worker = false;
-    if (img->webp_ctx) {
-        was_webp_worker = true;
-        webp_ctx_stop_worker(img->webp_ctx);
-        if (img->webp_ctx->back_hdc && img->webp_ctx->back_hdc != img->hdc_mem) {
-            DeleteDC(img->webp_ctx->back_hdc);
-            img->webp_ctx->back_hdc = NULL;
-        }
-        if (img->webp_ctx->back_hbm && img->webp_ctx->back_hbm != img->hbm) {
-            DeleteObject(img->webp_ctx->back_hbm);
-            img->webp_ctx->back_hbm = NULL;
-        }
-        img->webp_ctx->back_bits = NULL;
-        img->webp_ctx->back_ready = 0;
-    }
-
     scale_bgra_buffer(
         (const uint8_t*)img->orig_bits, img->orig_width, img->orig_height,
         (uint8_t*)new_bits, new_w, new_h, true
@@ -1996,27 +2965,6 @@ bool image_resize_in_place(CanvasImage *img, int new_w, int new_h) {
     img->width = new_w;
     img->height = new_h;
     img->is_opaque = check_pbgra_all_opaque((const uint32_t *)new_bits, new_w, new_h);
-
-    if (was_webp_worker && img->webp_ctx) {
-        void *back_bits = NULL;
-        HDC back_dc = NULL;
-        HBITMAP back_hbm = create_premultiplied_dib(new_w, new_h, NULL, &back_bits, &back_dc);
-        if (back_hbm && back_bits) {
-            img->webp_ctx->front_hbm = new_hbm;
-            img->webp_ctx->front_hdc = new_dc;
-            img->webp_ctx->front_bits = new_bits;
-            img->webp_ctx->back_hbm = back_hbm;
-            img->webp_ctx->back_hdc = back_dc;
-            img->webp_ctx->back_bits = back_bits;
-            img->webp_ctx->target_w = new_w;
-            img->webp_ctx->target_h = new_h;
-            img->webp_ctx->back_ready = 0;
-            webp_ctx_start_worker(img->webp_ctx);
-        } else {
-            if (back_dc) DeleteDC(back_dc);
-            if (back_hbm) DeleteObject(back_hbm);
-        }
-    }
 
     /* If first_frame_hbm exists, invalidate it so export uses resized bits directly */
     if (img->first_frame_hdc) {
@@ -2183,22 +3131,25 @@ static bool export_webp_file(
 
     /* 1. If video: encode video frames into animated WebP */
 #if defined(_WIN32) && !defined(__APPLE__)
-    if (img->is_video && img->filepath[0] != '\0') {
+    if (img->is_video && img->filepath[0] != '\0' && zp_mf_ensure()) {
         WCHAR wpath[MAX_PATH] = {0};
         MultiByteToWideChar(CP_ACP, 0, img->filepath, -1, wpath, MAX_PATH);
 
         IMFAttributes *attr = NULL;
-        MFCreateAttributes(&attr, 1);
+        g_zp_mf.pMFCreateAttributes(&attr, 1);
         if (attr) {
             attr->lpVtbl->SetUINT32(attr, &MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, TRUE);
         }
         IMFSourceReader *v_reader = NULL;
-        HRESULT hr = MFCreateSourceReaderFromURL(wpath, attr, &v_reader);
+        HRESULT hr = g_zp_mf.pMFCreateSourceReaderFromURL(wpath, attr, &v_reader);
         if (attr) attr->lpVtbl->Release(attr);
 
         if (SUCCEEDED(hr) && v_reader) {
             IMFMediaType *pType = NULL;
-            MFCreateMediaType(&pType);
+            if (FAILED(g_zp_mf.pMFCreateMediaType(&pType)) || !pType) {
+                v_reader->lpVtbl->Release(v_reader);
+                return false;
+            }
             pType->lpVtbl->SetGUID(pType, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
             pType->lpVtbl->SetGUID(pType, &MF_MT_SUBTYPE, &MFVideoFormat_RGB32);
             v_reader->lpVtbl->SetCurrentMediaType(v_reader, MF_SOURCE_READER_FIRST_VIDEO_STREAM, NULL, pType);
@@ -2339,10 +3290,11 @@ static bool export_webp_file(
         size_t file_size = 0;
         bool must_free_file_data = false;
 
-        if (img->webp_ctx && img->webp_ctx->file_data && img->webp_ctx->file_size > 0) {
-            file_data = img->webp_ctx->file_data;
-            file_size = img->webp_ctx->file_size;
-        } else if (img->filepath[0] != '\0') {
+        if (img->webp_ctx && dest_filepath && img->filepath[0] != '\0' && zupather_paths_equal(img->filepath, dest_filepath)) {
+            image_hibernate_webp((CanvasImage *)img, false);
+        }
+
+        if (img->filepath[0] != '\0') {
             FILE *f = fopen(img->filepath, "rb");
             if (f) {
                 fseek(f, 0, SEEK_END);
@@ -2830,7 +3782,7 @@ static bool export_gif_file(
     factory->lpVtbl->Release(factory);
 
     return SUCCEEDED(hr);
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     (void)max_frames_limit;
     const uint8_t *src_bits = (img->first_frame_bits) ? (const uint8_t*)img->first_frame_bits : (const uint8_t*)img->bits;
     if (!src_bits) return false;
@@ -2871,7 +3823,7 @@ bool image_export_to_file_ex(
     bool is_dim_changed = (img->orig_width > 0 && (img->width != img->orig_width || img->height != img->orig_height));
     if (format == IMG_EXPORT_KEEP_ORIGINAL && !resize && !is_dim_changed && !img->is_video) {
         if (img->filepath[0] != '\0' && GetFileAttributesA(img->filepath) != INVALID_FILE_ATTRIBUTES) {
-            if (_stricmp(img->filepath, dest_filepath) == 0) {
+            if (zupather_paths_equal(img->filepath, dest_filepath)) {
                 return true;
             }
             if (CopyFileA(img->filepath, dest_filepath, FALSE)) {
@@ -2964,8 +3916,39 @@ bool image_export_to_file_ex(
     HRESULT hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
                                   &IID_IWICImagingFactory, (void**)&factory);
     if (FAILED(hr) || !factory) {
+        /* Windows XP without WIC: encode via stb_image_write */
+        int wr_ok = 0;
+        size_t n = (size_t)out_w * (size_t)out_h;
+        if (is_jpeg) {
+            uint8_t *rgb = (uint8_t *)malloc(n * 3);
+            if (rgb) {
+                for (size_t i = 0; i < n; ++i) {
+                    rgb[i * 3 + 0] = px[i * 4 + 2];
+                    rgb[i * 3 + 1] = px[i * 4 + 1];
+                    rgb[i * 3 + 2] = px[i * 4 + 0];
+                }
+                wr_ok = stbi_write_jpg(dest_filepath, out_w, out_h, 3, rgb, 92);
+                free(rgb);
+            }
+        } else {
+            uint8_t *rgba = (uint8_t *)malloc(n * 4);
+            if (rgba) {
+                for (size_t i = 0; i < n; ++i) {
+                    rgba[i * 4 + 0] = px[i * 4 + 2];
+                    rgba[i * 4 + 1] = px[i * 4 + 1];
+                    rgba[i * 4 + 2] = px[i * 4 + 0];
+                    rgba[i * 4 + 3] = px[i * 4 + 3];
+                }
+                if (format == IMG_EXPORT_BMP || _stricmp(ext, "bmp") == 0) {
+                    wr_ok = stbi_write_bmp(dest_filepath, out_w, out_h, 4, rgba);
+                } else {
+                    wr_ok = stbi_write_png(dest_filepath, out_w, out_h, 4, rgba, out_w * 4);
+                }
+                free(rgba);
+            }
+        }
         free(px);
-        return false;
+        return (wr_ok != 0);
     }
 
     IWICStream *stream = NULL;
@@ -3057,7 +4040,7 @@ bool image_export_to_file_ex(
     free(px);
 
     return true;
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__linux__)
     int fmt_type = 0; /* PNG */
     if (is_jpeg) {
         fmt_type = 1;

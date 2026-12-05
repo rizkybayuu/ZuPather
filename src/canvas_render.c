@@ -4,6 +4,10 @@
 #include <emmintrin.h>
 #endif
 
+#if !defined(_WIN32) && (defined(__i386__) || defined(__x86_64__))
+#include <pthread.h>
+#endif
+
 /* Cross-platform min/max for integer types (Windows has these via windef.h; macOS Clang does not) */
 #ifndef ZP_IMAX
 #  define ZP_IMAX(a, b) ((a) > (b) ? (a) : (b))
@@ -28,6 +32,29 @@ static inline void scene_flush_gdi_if_needed(void) {
     }
 }
 
+static inline void fill_rect_bgra_direct(
+    uint32_t *bits, int stride, int w, int h,
+    int l, int t, int r, int b, COLORREF col
+) {
+    if (!bits || w <= 0 || h <= 0) return;
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > w) r = w;
+    if (b > h) b = h;
+    if (l >= r || t >= b) return;
+    uint32_t px = 0xFF000000u
+                | ((uint32_t)GetRValue(col) << 16)
+                | ((uint32_t)GetGValue(col) << 8)
+                | (uint32_t)GetBValue(col);
+    int span = r - l;
+    for (int y = t; y < b; ++y) {
+        uint32_t *row = bits + (size_t)y * (size_t)stride + l;
+        for (int x = 0; x < span; ++x) {
+            row[x] = px;
+        }
+    }
+}
+
 #if defined(__i386__) || defined(__x86_64__)
 static inline bool has_sse2_cr(void) {
     static int s_init = 0;
@@ -43,7 +70,56 @@ static inline bool has_sse2_cr(void) {
     return s_has;
 }
 
+static inline void blit_premul_scalar_px(uint32_t *dst_px_ptr, uint32_t spx) {
+    uint32_t sa = spx >> 24;
+    if (sa == 0u) return;
+    if (sa == 255u) {
+        *dst_px_ptr = spx | 0xFF000000u;
+    } else {
+        uint32_t dpx = *dst_px_ptr;
+        uint32_t inv = 255u - sa;
+        uint32_t rb = (dpx & 0x00FF00FFu) * inv + 0x00800080u;
+        rb = ((rb + ((rb >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
+        uint32_t g = ((((dpx >> 8) & 0xFFu) * inv + 128u) * 257u) >> 16;
+        uint32_t out_rb = (spx & 0x00FF00FFu) + rb;
+        uint32_t ob = out_rb & 0xFFFFu; if (ob > 255u) ob = 255u;
+        uint32_t or_ = out_rb >> 16;    if (or_ > 255u) or_ = 255u;
+        uint32_t og = ((spx >> 8) & 0xFFu) + g; if (og > 255u) og = 255u;
+        *dst_px_ptr = 0xFF000000u | (or_ << 16) | (og << 8) | ob;
+    }
+}
+
+#define ZP_PREMUL_STORE4_SSE2(dst_ptr, s4) do { \
+    int _m0 = _mm_movemask_epi8(_mm_cmpeq_epi8((s4), zero)) & 0x8888; \
+    if (_m0 != 0x8888) { \
+        int _m255 = _mm_movemask_epi8(_mm_cmpeq_epi8((s4), ff)) & 0x8888; \
+        if (_m255 == 0x8888) { \
+            _mm_storeu_si128((__m128i *)(dst_ptr), (s4)); \
+        } else { \
+            __m128i _d4   = _mm_loadu_si128((const __m128i *)(dst_ptr)); \
+            __m128i _slo  = _mm_unpacklo_epi8((s4), zero); \
+            __m128i _salo = _mm_shufflehi_epi16(_mm_shufflelo_epi16(_slo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3)); \
+            __m128i _dlo  = _mm_unpacklo_epi8(_d4, zero); \
+            __m128i _tlo  = _mm_add_epi16(_mm_mullo_epi16(_dlo, _mm_sub_epi16(c255, _salo)), c128); \
+            __m128i _blo  = _mm_srli_epi16(_mm_add_epi16(_tlo, _mm_srli_epi16(_tlo, 8)), 8); \
+            __m128i _olo  = _mm_adds_epu16(_slo, _blo); \
+            __m128i _shi  = _mm_unpackhi_epi8((s4), zero); \
+            __m128i _sahi = _mm_shufflehi_epi16(_mm_shufflelo_epi16(_shi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3)); \
+            __m128i _dhi  = _mm_unpackhi_epi8(_d4, zero); \
+            __m128i _thi  = _mm_add_epi16(_mm_mullo_epi16(_dhi, _mm_sub_epi16(c255, _sahi)), c128); \
+            __m128i _bhi  = _mm_srli_epi16(_mm_add_epi16(_thi, _mm_srli_epi16(_thi, 8)), 8); \
+            __m128i _ohi  = _mm_adds_epu16(_shi, _bhi); \
+            __m128i _out4 = _mm_or_si128(_mm_packus_epi16(_olo, _ohi), mask_a); \
+            _mm_storeu_si128((__m128i *)(dst_ptr), _out4); \
+        } \
+    } \
+} while (0)
+
+#if defined(__GNUC__) && (defined(__i386__) || defined(_M_IX86))
+static __attribute__((target("sse2"), force_align_arg_pointer)) void blit_span_1to1_premul_sse2(
+#else
 static __attribute__((target("sse2"))) void blit_span_1to1_premul_sse2(
+#endif
     uint32_t *dst_row, const uint32_t *src_row, int len
 ) {
     const __m128i zero   = _mm_setzero_si128();
@@ -55,55 +131,45 @@ static __attribute__((target("sse2"))) void blit_span_1to1_premul_sse2(
     int x = 0;
     for (; x + 4 <= len; x += 4) {
         __m128i s4 = _mm_loadu_si128((const __m128i *)(src_row + x));
-        int m0 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, zero)) & 0x8888;
-        if (m0 == 0x8888) continue;
-
-        int m255 = _mm_movemask_epi8(_mm_cmpeq_epi8(s4, ff)) & 0x8888;
-        if (m255 == 0x8888) {
-            _mm_storeu_si128((__m128i *)(dst_row + x), s4);
-            continue;
-        }
-
-        __m128i d4 = _mm_loadu_si128((const __m128i *)(dst_row + x));
-
-        __m128i s_lo  = _mm_unpacklo_epi8(s4, zero);
-        __m128i sa_lo = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_lo, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
-        __m128i d_lo  = _mm_unpacklo_epi8(d4, zero);
-        __m128i t_lo  = _mm_add_epi16(_mm_mullo_epi16(d_lo, _mm_sub_epi16(c255, sa_lo)), c128);
-        __m128i bg_lo = _mm_srli_epi16(_mm_add_epi16(t_lo, _mm_srli_epi16(t_lo, 8)), 8);
-        __m128i o_lo  = _mm_adds_epu16(s_lo, bg_lo);
-
-        __m128i s_hi  = _mm_unpackhi_epi8(s4, zero);
-        __m128i sa_hi = _mm_shufflehi_epi16(_mm_shufflelo_epi16(s_hi, _MM_SHUFFLE(3, 3, 3, 3)), _MM_SHUFFLE(3, 3, 3, 3));
-        __m128i d_hi  = _mm_unpackhi_epi8(d4, zero);
-        __m128i t_hi  = _mm_add_epi16(_mm_mullo_epi16(d_hi, _mm_sub_epi16(c255, sa_hi)), c128);
-        __m128i bg_hi = _mm_srli_epi16(_mm_add_epi16(t_hi, _mm_srli_epi16(t_hi, 8)), 8);
-        __m128i o_hi  = _mm_adds_epu16(s_hi, bg_hi);
-
-        __m128i out4 = _mm_or_si128(_mm_packus_epi16(o_lo, o_hi), mask_a);
-        _mm_storeu_si128((__m128i *)(dst_row + x), out4);
+        ZP_PREMUL_STORE4_SSE2(dst_row + x, s4);
     }
 
     for (; x < len; ++x) {
-        uint32_t spx = src_row[x];
-        uint32_t sa = spx >> 24;
-        if (sa == 0u) continue;
-        if (sa == 255u) {
-            dst_row[x] = spx | 0xFF000000u;
-        } else {
-            uint32_t dpx = dst_row[x];
-            uint32_t inv = 255u - sa;
-            uint32_t rb = (dpx & 0x00FF00FFu) * inv + 0x00800080u;
-            rb = ((rb + ((rb >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
-            uint32_t g = ((((dpx >> 8) & 0xFFu) * inv + 128u) * 257u) >> 16;
-            uint32_t out_rb = (spx & 0x00FF00FFu) + rb;
-            uint32_t ob = out_rb & 0xFFFFu; if (ob > 255u) ob = 255u;
-            uint32_t or_ = out_rb >> 16;    if (or_ > 255u) or_ = 255u;
-            uint32_t og = ((spx >> 8) & 0xFFu) + g; if (og > 255u) og = 255u;
-            dst_row[x] = 0xFF000000u | (or_ << 16) | (og << 8) | ob;
-        }
+        blit_premul_scalar_px(&dst_row[x], src_row[x]);
     }
 }
+
+#if defined(__GNUC__) && (defined(__i386__) || defined(_M_IX86))
+static __attribute__((target("sse2"), force_align_arg_pointer)) void blit_span_scaled_premul_sse2(
+#else
+static __attribute__((target("sse2"))) void blit_span_scaled_premul_sse2(
+#endif
+    uint32_t *dst_span, const uint32_t *src_row,
+    uint32_t u_cur, uint32_t u_step, int max_sx, int len
+) {
+    const __m128i zero   = _mm_setzero_si128();
+    const __m128i ff     = _mm_set1_epi8(-1);
+    const __m128i c128   = _mm_set1_epi16(128);
+    const __m128i c255   = _mm_set1_epi16(255);
+    const __m128i mask_a = _mm_set1_epi32((int)0xFF000000u);
+
+    int x = 0;
+    for (; x + 4 <= len; x += 4) {
+        uint32_t i0 = u_cur >> 16; u_cur += u_step; if ((int)i0 > max_sx) i0 = (uint32_t)max_sx;
+        uint32_t i1 = u_cur >> 16; u_cur += u_step; if ((int)i1 > max_sx) i1 = (uint32_t)max_sx;
+        uint32_t i2 = u_cur >> 16; u_cur += u_step; if ((int)i2 > max_sx) i2 = (uint32_t)max_sx;
+        uint32_t i3 = u_cur >> 16; u_cur += u_step; if ((int)i3 > max_sx) i3 = (uint32_t)max_sx;
+        __m128i s4 = _mm_set_epi32((int)src_row[i3], (int)src_row[i2], (int)src_row[i1], (int)src_row[i0]);
+        ZP_PREMUL_STORE4_SSE2(dst_span + x, s4);
+    }
+
+    for (; x < len; ++x, u_cur += u_step) {
+        uint32_t sx = u_cur >> 16;
+        if ((int)sx > max_sx) sx = (uint32_t)max_sx;
+        blit_premul_scalar_px(&dst_span[x], src_row[sx]);
+    }
+}
+#undef ZP_PREMUL_STORE4_SSE2
 #endif
 
 /* O(log N) binary search over monotonically increasing cumulative arc-length PathCache::S */
@@ -266,6 +332,12 @@ static void blit_pbgra_scaled_direct_ex(
                         dst_row[x] = src_row[sx];
                     }
                 } else {
+#if defined(__i386__) || defined(__x86_64__)
+                    if (use_sse2) {
+                        blit_span_scaled_premul_sse2(dst_row + sx_beg, src_row, u_cur, u_step, max_sx, sx_end - sx_beg);
+                        continue;
+                    }
+#endif
                     for (int x = sx_beg; x < sx_end; ++x, u_cur += u_step) {
                         uint32_t sx = u_cur >> 16;
                         if ((int)sx > max_sx) sx = (uint32_t)max_sx;
@@ -579,6 +651,10 @@ void update_object_marquee_selection(float min_x, float min_y, float max_x, floa
     if (g_mode_overlay) {
         /* Cutouts */
         for (int i = 0; i < g_cutout_count; ++i) {
+            if (!zupather_is_cutout_visible(i)) {
+                g_cutouts[i].selected = false;
+                continue;
+            }
             int cw = g_cutouts[i].has_img ? g_cutouts[i].img.width : (g_has_default_cutout_img ? g_default_cutout_img.width : 160);
             int ch = g_cutouts[i].has_img ? g_cutouts[i].img.height : (g_has_default_cutout_img ? g_default_cutout_img.height : 140);
             float ox1 = (float)g_cutouts[i].x;
@@ -596,6 +672,10 @@ void update_object_marquee_selection(float min_x, float min_y, float max_x, floa
         }
         /* Sprites */
         for (int i = 0; i < g_sprite_count; ++i) {
+            if (!zupather_is_sprite_visible(i)) {
+                g_sprites[i].selected = false;
+                continue;
+            }
             int sw = g_sprites[i].has_img ? g_sprites[i].img.width : (g_has_default_sprite_img ? g_default_sprite_img.width : 120);
             int sh = g_sprites[i].has_img ? g_sprites[i].img.height : (g_has_default_sprite_img ? g_default_sprite_img.height : 120);
             float ox1 = (float)g_sprites[i].x;
@@ -613,6 +693,10 @@ void update_object_marquee_selection(float min_x, float min_y, float max_x, floa
         }
         /* BackgroundAlphas */
         for (int i = 0; i < g_bg_alpha_count; ++i) {
+            if (!zupather_is_bgalpha_visible(i)) {
+                g_bg_alphas[i].selected = false;
+                continue;
+            }
             int bw = g_bg_alphas[i].has_img ? g_bg_alphas[i].img.width : (g_has_default_bgalpha_img ? g_default_bgalpha_img.width : 160);
             int bh = g_bg_alphas[i].has_img ? g_bg_alphas[i].img.height : (g_has_default_bgalpha_img ? g_default_bgalpha_img.height : 140);
             float ox1 = (float)g_bg_alphas[i].x;
@@ -630,7 +714,7 @@ void update_object_marquee_selection(float min_x, float min_y, float max_x, floa
         }
     } else if (g_mode_element) {
         /* Frog */
-        if (g_has_frog) {
+        if (zupather_is_frog_visible()) {
             int half_w = g_has_frog_img ? (g_frog_img.width / 2) : 54;
             int half_h = g_has_frog_img ? (g_frog_img.height / 2) : 54;
             float ox1 = (float)(g_frog_gx - half_w);
@@ -645,12 +729,18 @@ void update_object_marquee_selection(float min_x, float min_y, float max_x, floa
                 case MARQUEE_MODE_SUBTRACT: g_frog_selected = base && !inside; break;
                 case MARQUEE_MODE_TOGGLE:   g_frog_selected = inside ? !base : base; break;
             }
+        } else {
+            g_frog_selected = false;
         }
         /* Coins */
         int coin_half_w = g_has_coin_img ? (g_coin_img.width / 2) : 18;
         int coin_h_raw = g_has_coin_img ? ((g_coin_img.height > g_coin_img.width && g_coin_img.width > 0) ? g_coin_img.width : g_coin_img.height) : 36;
         int coin_half_h = coin_h_raw / 2;
         for (int i = 0; i < g_treasure_point_count; ++i) {
+            if (!zupather_is_coin_visible(i)) {
+                g_treasure_points[i].selected = false;
+                continue;
+            }
             float ox1 = (float)(g_treasure_points[i].x - coin_half_w);
             float oy1 = (float)(g_treasure_points[i].y - coin_half_h);
             float ox2 = (float)(g_treasure_points[i].x + coin_half_w);
@@ -725,46 +815,11 @@ bool hit_test_bezier(
     int *out_node_idx,
     int *out_type /* 0=anchor, 1=hout, 2=hin */
 ) {
-    if (!g_has_canvas) return false;
+    if (!g_has_canvas || !g_show_curve) return false;
     float handle_r_sq = 7.0f * 7.0f;
     float anchor_r_sq = 8.0f * 8.0f;
 
-    /* 1. Test handles for active path SELECTED nodes only */
-    if (g_active_path_idx >= 0 && g_active_path_idx < g_path_count) {
-        BezierPath *bp = &g_paths[g_active_path_idx];
-        for (int i = 0; i < bp->node_count; ++i) {
-            BezierNode *n = &bp->nodes[i];
-            if (!n->selected) continue;
-            if (g_active_node_idx >= 0 && i != g_active_node_idx) continue; /* Strictly single active node */
-
-            /* Test hout */
-            if (hypotf(n->hout_x, n->hout_y) > 0.5f) {
-                int hx = rc_canvas->left + (int)roundf((n->x + n->hout_x) * g_zoom);
-                int hy = rc_canvas->top + (int)roundf((n->y + n->hout_y) * g_zoom);
-                float dsq = (float)((mx - hx) * (mx - hx) + (my - hy) * (my - hy));
-                if (dsq <= handle_r_sq) {
-                    if (out_path_idx) *out_path_idx = g_active_path_idx;
-                    if (out_node_idx) *out_node_idx = i;
-                    if (out_type) *out_type = 1;
-                    return true;
-                }
-            }
-            /* Test hin */
-            if (hypotf(n->hin_x, n->hin_y) > 0.5f) {
-                int hx = rc_canvas->left + (int)roundf((n->x + n->hin_x) * g_zoom);
-                int hy = rc_canvas->top + (int)roundf((n->y + n->hin_y) * g_zoom);
-                float dsq = (float)((mx - hx) * (mx - hx) + (my - hy) * (my - hy));
-                if (dsq <= handle_r_sq) {
-                    if (out_path_idx) *out_path_idx = g_active_path_idx;
-                    if (out_node_idx) *out_node_idx = i;
-                    if (out_type) *out_type = 2;
-                    return true;
-                }
-            }
-        }
-    }
-
-    /* 2. Test anchors (active path first if valid, then all other paths) */
+    /* 1. Test anchors FIRST (active path first if valid, then all other paths) */
     if (g_active_path_idx >= 0 && g_active_path_idx < g_path_count) {
         BezierPath *bp = &g_paths[g_active_path_idx];
         for (int i = 0; i < bp->node_count; ++i) {
@@ -796,6 +851,50 @@ bool hit_test_bezier(
         }
     }
 
+    /* 2. Test handles for active path SELECTED single node (must be >= 6px from anchor on screen) */
+    if (g_active_path_idx >= 0 && g_active_path_idx < g_path_count) {
+        BezierPath *bp = &g_paths[g_active_path_idx];
+        for (int i = 0; i < bp->node_count; ++i) {
+            BezierNode *n = &bp->nodes[i];
+            if (!n->selected) continue;
+            if (g_active_node_idx >= 0 && i != g_active_node_idx) continue; /* Strictly single active node */
+
+            int ax = rc_canvas->left + (int)roundf(n->x * g_zoom);
+            int ay = rc_canvas->top + (int)roundf(n->y * g_zoom);
+
+            /* Test hout */
+            if (hypotf(n->hout_x, n->hout_y) > 0.5f) {
+                int hx = rc_canvas->left + (int)roundf((n->x + n->hout_x) * g_zoom);
+                int hy = rc_canvas->top + (int)roundf((n->y + n->hout_y) * g_zoom);
+                float off_sq = (float)((hx - ax) * (hx - ax) + (hy - ay) * (hy - ay));
+                if (off_sq >= 36.0f) {
+                    float dsq = (float)((mx - hx) * (mx - hx) + (my - hy) * (my - hy));
+                    if (dsq <= handle_r_sq) {
+                        if (out_path_idx) *out_path_idx = g_active_path_idx;
+                        if (out_node_idx) *out_node_idx = i;
+                        if (out_type) *out_type = 1;
+                        return true;
+                    }
+                }
+            }
+            /* Test hin */
+            if (hypotf(n->hin_x, n->hin_y) > 0.5f) {
+                int hx = rc_canvas->left + (int)roundf((n->x + n->hin_x) * g_zoom);
+                int hy = rc_canvas->top + (int)roundf((n->y + n->hin_y) * g_zoom);
+                float off_sq = (float)((hx - ax) * (hx - ax) + (hy - ay) * (hy - ay));
+                if (off_sq >= 36.0f) {
+                    float dsq = (float)((mx - hx) * (mx - hx) + (my - hy) * (my - hy));
+                    if (dsq <= handle_r_sq) {
+                        if (out_path_idx) *out_path_idx = g_active_path_idx;
+                        if (out_node_idx) *out_node_idx = i;
+                        if (out_type) *out_type = 2;
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+
     return false;
 }
 
@@ -810,7 +909,7 @@ bool hit_test_bezier_segment(
     float *out_canvas_x,
     float *out_canvas_y
 ) {
-    if (!g_has_canvas || g_path_count == 0 || !rc_canvas) return false;
+    if (!g_has_canvas || !g_show_curve || g_path_count == 0 || !rc_canvas) return false;
 
     float max_d_sq = max_screen_dist * max_screen_dist;
     float best_dist_sq = 1e18f;
@@ -960,24 +1059,44 @@ static void draw_curve_span_arc(HDC hdc, BezierPath *bp, const RECT *rc_canvas, 
 
     HPEN old_pen = (HPEN)SelectObject(hdc, pen);
 
-    /* Start vertex */
+    /* Collect deduplicated screen polyline vertices into one batch Polyline() call */
     int i0 = path_cache_find_idx(c, s_start);
+    int max_pts = (c->count - i0) + 4;
+    if (max_pts < 4) max_pts = 4;
+    POINT stack_pts[512];
+    POINT *pts = (max_pts <= 512) ? stack_pts : (POINT *)malloc((size_t)max_pts * sizeof(POINT));
+    if (!pts) {
+        SelectObject(hdc, old_pen);
+        return;
+    }
+
+    int n_pts = 0;
+
+    /* Start vertex */
     double t0 = (c->S[i0 + 1] > c->S[i0]) ? (s_start - c->S[i0]) / (c->S[i0 + 1] - c->S[i0]) : 0.0;
     if (t0 < 0.0) t0 = 0.0;
     if (t0 > 1.0) t0 = 1.0;
     float start_x = (float)((1.0 - t0) * c->x[i0] + t0 * c->x[i0 + 1]);
     float start_y = (float)((1.0 - t0) * c->y[i0] + t0 * c->y[i0 + 1]);
 
-    int sx = rc_canvas->left + (int)roundf(start_x * g_zoom);
-    int sy = rc_canvas->top + (int)roundf(start_y * g_zoom);
-    MoveToEx(hdc, sx, sy, NULL);
+    int last_x = rc_canvas->left + (int)roundf(start_x * g_zoom);
+    int last_y = rc_canvas->top + (int)roundf(start_y * g_zoom);
+    pts[n_pts].x = last_x;
+    pts[n_pts].y = last_y;
+    n_pts++;
 
     /* Intermediate vertices */
     for (int i = i0 + 1; i < c->count; ++i) {
         if (c->S[i] >= s_end) break;
         int vx = rc_canvas->left + (int)roundf(c->x[i] * g_zoom);
         int vy = rc_canvas->top + (int)roundf(c->y[i] * g_zoom);
-        LineTo(hdc, vx, vy);
+        if (vx != last_x || vy != last_y) {
+            pts[n_pts].x = vx;
+            pts[n_pts].y = vy;
+            n_pts++;
+            last_x = vx;
+            last_y = vy;
+        }
     }
 
     /* End vertex */
@@ -990,8 +1109,17 @@ static void draw_curve_span_arc(HDC hdc, BezierPath *bp, const RECT *rc_canvas, 
 
     int ex = rc_canvas->left + (int)roundf(end_x * g_zoom);
     int ey = rc_canvas->top + (int)roundf(end_y * g_zoom);
-    LineTo(hdc, ex, ey);
+    if (ex != last_x || ey != last_y) {
+        pts[n_pts].x = ex;
+        pts[n_pts].y = ey;
+        n_pts++;
+    }
 
+    if (n_pts >= 2) {
+        Polyline(hdc, pts, n_pts);
+    }
+
+    if (pts != stack_pts) free(pts);
     SelectObject(hdc, old_pen);
 }
 
@@ -1142,10 +1270,28 @@ static void draw_curve_span_dots(HDC hdc, BezierPath *bp, const RECT *rc_canvas,
     double spacing = screen_spacing / (g_zoom > 0.01f ? g_zoom : 1.0f);
     if (spacing < 0.5) spacing = 0.5;
 
-    HBRUSH dot_br = CreateSolidBrush(col);
-    HPEN dot_pen = CreatePen(PS_SOLID, 1, col);
-    HBRUSH old_br = (HBRUSH)SelectObject(hdc, dot_br);
-    HPEN old_pen = (HPEN)SelectObject(hdc, dot_pen);
+    bool direct_dots = (hdc == g_active_scene_dc && g_active_scene_bits != NULL && g_active_scene_w > 0 && g_active_scene_h > 0);
+    HBRUSH dot_br = NULL;
+    HPEN dot_pen = NULL;
+    HBRUSH old_br = NULL;
+    HPEN old_pen = NULL;
+    uint32_t dot_bgra = 0;
+    float cx_off = (float)(half_r - half_l) * 0.5f - 0.5f;
+    float r_sq = ((float)d * 0.5f + 0.15f);
+    r_sq = r_sq * r_sq;
+
+    if (direct_dots) {
+        scene_flush_gdi_if_needed();
+        dot_bgra = 0xFF000000u
+                 | ((uint32_t)GetRValue(col) << 16)
+                 | ((uint32_t)GetGValue(col) << 8)
+                 | (uint32_t)GetBValue(col);
+    } else {
+        dot_br = CreateSolidBrush(col);
+        dot_pen = CreatePen(PS_SOLID, 1, col);
+        old_br = (HBRUSH)SelectObject(hdc, dot_br);
+        old_pen = (HPEN)SelectObject(hdc, dot_pen);
+    }
 
     double s = s_start;
     int max_dots = 10000;
@@ -1161,7 +1307,30 @@ static void draw_curve_span_dots(HDC hdc, BezierPath *bp, const RECT *rc_canvas,
         int sx = rc_canvas->left + (int)roundf(px * g_zoom);
         int sy = rc_canvas->top + (int)roundf(py * g_zoom);
 
-        Ellipse(hdc, sx - half_l, sy - half_l, sx + half_r, sy + half_r);
+        if (direct_dots) {
+            int y0 = sy - half_l; if (y0 < TOOLBAR_HEIGHT) y0 = TOOLBAR_HEIGHT;
+            int y1 = sy + half_r; if (y1 > g_active_scene_h) y1 = g_active_scene_h;
+            int x0 = sx - half_l; if (x0 < 0) x0 = 0;
+            int x1 = sx + half_r; if (x1 > g_active_scene_w) x1 = g_active_scene_w;
+            if (d <= 2) {
+                for (int yy = y0; yy < y1; ++yy) {
+                    uint32_t *drow = g_active_scene_bits + (size_t)yy * (size_t)g_active_scene_w;
+                    for (int xx = x0; xx < x1; ++xx) drow[xx] = dot_bgra;
+                }
+            } else {
+                for (int yy = y0; yy < y1; ++yy) {
+                    float dyf = (float)(yy - sy) - cx_off;
+                    float dy2 = dyf * dyf;
+                    uint32_t *drow = g_active_scene_bits + (size_t)yy * (size_t)g_active_scene_w;
+                    for (int xx = x0; xx < x1; ++xx) {
+                        float dxf = (float)(xx - sx) - cx_off;
+                        if (dxf * dxf + dy2 <= r_sq) drow[xx] = dot_bgra;
+                    }
+                }
+            }
+        } else {
+            Ellipse(hdc, sx - half_l, sy - half_l, sx + half_r, sy + half_r);
+        }
 
         if (s >= s_end) break;
         s += spacing;
@@ -1170,10 +1339,12 @@ static void draw_curve_span_dots(HDC hdc, BezierPath *bp, const RECT *rc_canvas,
         }
     }
 
-    SelectObject(hdc, old_br);
-    SelectObject(hdc, old_pen);
-    DeleteObject(dot_br);
-    DeleteObject(dot_pen);
+    if (!direct_dots) {
+        SelectObject(hdc, old_br);
+        SelectObject(hdc, old_pen);
+        DeleteObject(dot_br);
+        DeleteObject(dot_pen);
+    }
 }
 
 /* Helper to evaluate screen point at arc-length s */
@@ -1389,22 +1560,52 @@ static void draw_curve_span_halo(HDC hdc, BezierPath *bp, const RECT *rc_canvas,
             DWORD hr = GetRValue(halo_col);
             DWORD hg = GetGValue(halo_col);
             DWORD hb = GetBValue(halo_col);
-            DWORD pr = (hr * a) / 255;
-            DWORD pg = (hg * a) / 255;
-            DWORD pb = (hb * a) / 255;
-            DWORD premult_px = ((DWORD)a << 24) | (pr << 16) | (pg << 8) | pb;
-
-            for (int y = 0; y < ch; ++y) {
-                uint32_t *row = s_halo_bits + y * s_halo_cap_w;
-                for (int x = 0; x < cw; ++x) {
-                    if (row[x] != 0) {
-                        row[x] = premult_px;
+            if (hdc == g_active_scene_dc && g_active_scene_bits != NULL && g_active_scene_w > 0 && g_active_scene_h > 0) {
+                scene_flush_gdi_if_needed();
+                uint32_t inv_a = 255u - (uint32_t)a;
+                uint32_t sr_a = hr * (uint32_t)a;
+                uint32_t sg_a = hg * (uint32_t)a;
+                uint32_t sb_a = hb * (uint32_t)a;
+                int x_beg = (clip_l < 0) ? -clip_l : 0;
+                int x_end = (clip_l + cw > g_active_scene_w) ? (g_active_scene_w - clip_l) : cw;
+                if (x_beg < x_end) {
+                    for (int y = 0; y < ch; ++y) {
+                        int sy = clip_t + y;
+                        if (sy < TOOLBAR_HEIGHT || sy >= g_active_scene_h) continue;
+                        const uint32_t *hrow = s_halo_bits + (size_t)y * (size_t)s_halo_cap_w;
+                        uint32_t *drow = g_active_scene_bits + (size_t)sy * (size_t)g_active_scene_w + clip_l;
+                        for (int x = x_beg; x < x_end; ++x) {
+                            if (hrow[x] != 0) {
+                                uint32_t dpx = drow[x];
+                                uint32_t tr = sr_a + ((dpx >> 16) & 0xFFu) * inv_a + 128u;
+                                uint32_t tg = sg_a + ((dpx >> 8)  & 0xFFu) * inv_a + 128u;
+                                uint32_t tb = sb_a + (dpx & 0xFFu)         * inv_a + 128u;
+                                uint32_t or_c = (tr + (tr >> 8)) >> 8;
+                                uint32_t og_c = (tg + (tg >> 8)) >> 8;
+                                uint32_t ob_c = (tb + (tb >> 8)) >> 8;
+                                drow[x] = 0xFF000000u | (or_c << 16) | (og_c << 8) | ob_c;
+                            }
+                        }
                     }
                 }
-            }
+            } else {
+                DWORD pr = (hr * a) / 255;
+                DWORD pg = (hg * a) / 255;
+                DWORD pb = (hb * a) / 255;
+                DWORD premult_px = ((DWORD)a << 24) | (pr << 16) | (pg << 8) | pb;
 
-            BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
-            GdiAlphaBlend(hdc, clip_l, clip_t, cw, ch, s_halo_dc, 0, 0, cw, ch, bf);
+                for (int y = 0; y < ch; ++y) {
+                    uint32_t *row = s_halo_bits + y * s_halo_cap_w;
+                    for (int x = 0; x < cw; ++x) {
+                        if (row[x] != 0) {
+                            row[x] = premult_px;
+                        }
+                    }
+                }
+
+                BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
+                GdiAlphaBlend(hdc, clip_l, clip_t, cw, ch, s_halo_dc, 0, 0, cw, ch, bf);
+            }
         }
     }
 
@@ -1876,6 +2077,9 @@ static void draw_curve_directional_arrows(HDC hdc, BezierPath *bp, const RECT *r
     if (cached_br)  DeleteObject(cached_br);
 }
 
+static bool s_rendering_thumbnail = false;
+static const char *s_thumbnail_variant_id = NULL;
+
 /* Pixel-by-pixel spatial Cutout Alpha Masking ("IMAGE DENGAN IMAGE") with integer LUT & clipped bounds */
 static void apply_cutout_mask_to_buffer(
     uint32_t *bits, int stride, int bw, int bh,
@@ -1884,6 +2088,7 @@ static void apply_cutout_mask_to_buffer(
     int mask_xml_order
 ) {
     if (!bits || bw <= 0 || bh <= 0) return;
+    if (!s_rendering_thumbnail && !g_show_cutout) return;
 
     static uint8_t s_cutout_mask255[256];
     static bool s_mask255_init = false;
@@ -1905,6 +2110,11 @@ static void apply_cutout_mask_to_buffer(
 
     for (int c = 0; c < g_cutout_count; ++c) {
         LevelCutout *co = &g_cutouts[c];
+        if (s_rendering_thumbnail
+                ? !zupather_match_when(co->when_expr, s_thumbnail_variant_id ? s_thumbnail_variant_id : "")
+                : !zupather_should_render_when(co->when_expr)) {
+            continue;
+        }
         int co_pri = overlay_effective_pri(co->pri);
 
         if (mask_xml_order < 0) {
@@ -2344,6 +2554,381 @@ static inline uint8_t blend_channel(int mode, uint8_t d, uint8_t s) {
     }
 }
 
+static bool blend_mode_is_separable(int mode) {
+    if (mode <= 0 || mode >= BLEND_MODE_COUNT) return false;
+    switch (mode) {
+        case BLEND_MODE_ERASE:
+        case BLEND_MODE_DARKER_COLOR:
+        case BLEND_MODE_LIGHTER_COLOR:
+        case BLEND_MODE_HUE:
+        case BLEND_MODE_SATURATION:
+        case BLEND_MODE_COLOR:
+        case BLEND_MODE_LUMINOSITY:
+            return false;
+        default:
+            return true;
+    }
+}
+
+static const uint8_t *get_blend_channel_lut(int mode) {
+    if (!blend_mode_is_separable(mode)) return NULL;
+    typedef struct {
+        int      mode;
+        uint32_t stamp;
+        uint8_t *lut;
+    } BlendLutSlot;
+    static BlendLutSlot s_slots[4] = {0};
+    static uint32_t s_clock = 0;
+
+    s_clock++;
+    int empty_idx = -1;
+    int lru_idx = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (s_slots[i].lut && s_slots[i].mode == mode) {
+            s_slots[i].stamp = s_clock;
+            return s_slots[i].lut;
+        }
+        if (!s_slots[i].lut && empty_idx < 0) empty_idx = i;
+        if (s_slots[i].stamp < s_slots[lru_idx].stamp) lru_idx = i;
+    }
+
+    int slot = (empty_idx >= 0) ? empty_idx : lru_idx;
+    if (!s_slots[slot].lut) {
+        s_slots[slot].lut = (uint8_t *)malloc(65536u);
+        if (!s_slots[slot].lut) return NULL;
+    }
+    uint8_t *lut = s_slots[slot].lut;
+    for (int d = 0; d < 256; ++d) {
+        uint8_t *row = lut + ((size_t)d << 8);
+        for (int s = 0; s < 256; ++s) {
+            row[s] = blend_channel(mode, (uint8_t)d, (uint8_t)s);
+        }
+    }
+    s_slots[slot].mode = mode;
+    s_slots[slot].stamp = s_clock;
+    return lut;
+}
+
+static inline void blend_lut_scalar_pixel(
+    uint32_t *dst_px_ptr, uint32_t src_px,
+    uint8_t master_alpha, const uint8_t *lut,
+    const uint32_t *inv_alpha_q16
+) {
+    uint32_t sa = src_px >> 24;
+    if (sa == 0u) return;
+
+    uint32_t eff_sa = (master_alpha == 255) ? sa : (((sa * (uint32_t)master_alpha + 128u) * 257u) >> 16);
+    if (eff_sa == 0u) return;
+
+    uint32_t sr, sg, sb;
+    if (sa == 255u) {
+        sr = (src_px >> 16) & 0xFFu;
+        sg = (src_px >> 8)  & 0xFFu;
+        sb = src_px & 0xFFu;
+    } else {
+        uint32_t inv_q16 = inv_alpha_q16[sa];
+        sr = (((src_px >> 16) & 0xFFu) * inv_q16 + 32768u) >> 16;
+        sg = (((src_px >> 8)  & 0xFFu) * inv_q16 + 32768u) >> 16;
+        sb = ((src_px & 0xFFu)         * inv_q16 + 32768u) >> 16;
+        if (sr > 255u) sr = 255u;
+        if (sg > 255u) sg = 255u;
+        if (sb > 255u) sb = 255u;
+    }
+
+    uint32_t dpx = *dst_px_ptr;
+    uint32_t br = lut[((dpx >> 8) & 0xFF00u) | sr];
+    uint32_t bg = lut[(dpx & 0xFF00u)        | sg];
+    uint32_t bb = lut[((dpx & 0xFFu) << 8)   | sb];
+
+    if (eff_sa == 255u) {
+        *dst_px_ptr = 0xFF000000u | (br << 16) | (bg << 8) | bb;
+    } else {
+        uint32_t inv_a = 255u - eff_sa;
+        uint32_t tr = br * eff_sa + ((dpx >> 16) & 0xFFu) * inv_a + 128u;
+        uint32_t tg = bg * eff_sa + ((dpx >> 8)  & 0xFFu) * inv_a + 128u;
+        uint32_t tb = bb * eff_sa + (dpx & 0xFFu)         * inv_a + 128u;
+        uint32_t or_c = (tr + (tr >> 8)) >> 8;
+        uint32_t og_c = (tg + (tg >> 8)) >> 8;
+        uint32_t ob_c = (tb + (tb >> 8)) >> 8;
+        *dst_px_ptr = 0xFF000000u | (or_c << 16) | (og_c << 8) | ob_c;
+    }
+}
+
+#if defined(__i386__) || defined(__x86_64__)
+static inline bool is_sse2_blend_mode(int mode) {
+    switch (mode) {
+        case BLEND_MODE_HARD_LIGHT:
+        case BLEND_MODE_OVERLAY:
+        case BLEND_MODE_MULTIPLY:
+        case BLEND_MODE_SCREEN:
+        case BLEND_MODE_ADD:
+        case BLEND_MODE_DARKEN:
+        case BLEND_MODE_LIGHTEN:
+            return true;
+        default:
+            return false;
+    }
+}
+
+#if defined(__GNUC__) && (defined(__i386__) || defined(_M_IX86))
+static __attribute__((target("sse2"), force_align_arg_pointer)) void blend_row_sse2(
+#else
+static __attribute__((target("sse2"))) void blend_row_sse2(
+#endif
+    uint32_t *dst_row, const uint32_t *src_row,
+    const int *xmap, int src_x0, bool is_1to1,
+    int blit_w, int mode, uint8_t master_alpha,
+    bool all_opaque, const uint8_t *lut,
+    const uint32_t *inv_alpha_q16
+) {
+    const __m128i zero   = _mm_setzero_si128();
+    const __m128i c127   = _mm_set1_epi16(127);
+    const __m128i c128   = _mm_set1_epi16(128);
+    const __m128i c255   = _mm_set1_epi16(255);
+    const __m128i mask_a = _mm_set1_epi32((int)0xFF000000u);
+    const __m128i v_ma   = _mm_set1_epi16((short)master_alpha);
+    const __m128i v_ima  = _mm_set1_epi16((short)(255 - master_alpha));
+
+    /* Exact unsigned div255 for t in [0, 65025]: ((t + 128) + ((t + 128) >> 8)) >> 8 */
+    #define ZP_DIV255_U16(out16, t16) do { \
+        __m128i _t128 = _mm_add_epi16((t16), c128); \
+        (out16) = _mm_srli_epi16(_mm_add_epi16(_t128, _mm_srli_epi16(_t128, 8)), 8); \
+    } while (0)
+
+    #define ZP_OP_HARD_LIGHT(r16, d16, s16) do { \
+        __m128i _lp = _mm_slli_epi16(_mm_mullo_epi16((d16), (s16)), 1); \
+        __m128i _lb; ZP_DIV255_U16(_lb, _lp); \
+        __m128i _hp = _mm_slli_epi16(_mm_mullo_epi16(_mm_sub_epi16(c255, (d16)), _mm_sub_epi16(c255, (s16))), 1); \
+        __m128i _hb; ZP_DIV255_U16(_hb, _hp); _hb = _mm_sub_epi16(c255, _hb); \
+        __m128i _mk = _mm_cmpgt_epi16((s16), c127); \
+        (r16) = _mm_or_si128(_mm_and_si128(_mk, _hb), _mm_andnot_si128(_mk, _lb)); \
+    } while (0)
+
+    #define ZP_OP_OVERLAY(r16, d16, s16) do { \
+        __m128i _lp = _mm_slli_epi16(_mm_mullo_epi16((d16), (s16)), 1); \
+        __m128i _lb; ZP_DIV255_U16(_lb, _lp); \
+        __m128i _hp = _mm_slli_epi16(_mm_mullo_epi16(_mm_sub_epi16(c255, (d16)), _mm_sub_epi16(c255, (s16))), 1); \
+        __m128i _hb; ZP_DIV255_U16(_hb, _hp); _hb = _mm_sub_epi16(c255, _hb); \
+        __m128i _mk = _mm_cmpgt_epi16((d16), c127); \
+        (r16) = _mm_or_si128(_mm_and_si128(_mk, _hb), _mm_andnot_si128(_mk, _lb)); \
+    } while (0)
+
+    #define ZP_OP_MULTIPLY(r16, d16, s16) do { \
+        __m128i _p = _mm_mullo_epi16((d16), (s16)); \
+        ZP_DIV255_U16((r16), _p); \
+    } while (0)
+
+    #define ZP_OP_SCREEN(r16, d16, s16) do { \
+        __m128i _p = _mm_mullo_epi16(_mm_sub_epi16(c255, (d16)), _mm_sub_epi16(c255, (s16))); \
+        __m128i _q; ZP_DIV255_U16(_q, _p); \
+        (r16) = _mm_sub_epi16(c255, _q); \
+    } while (0)
+
+    #define ZP_OP_ADD(r16, d16, s16) do { \
+        (r16) = _mm_min_epi16(_mm_add_epi16((d16), (s16)), c255); \
+    } while (0)
+
+    #define ZP_OP_DARKEN(r16, d16, s16) do { \
+        (r16) = _mm_min_epi16((d16), (s16)); \
+    } while (0)
+
+    #define ZP_OP_LIGHTEN(r16, d16, s16) do { \
+        (r16) = _mm_max_epi16((d16), (s16)); \
+    } while (0)
+
+    #define ZP_SSE2_ROW_LOOP(OP_MACRO) do { \
+        for (; bx + 4 <= blit_w; bx += 4) { \
+            __m128i spx; \
+            if (is_1to1) { \
+                spx = _mm_loadu_si128((const __m128i *)(src_row + src_x0 + bx)); \
+            } else { \
+                spx = _mm_set_epi32( \
+                    (int)src_row[xmap[bx + 3]], \
+                    (int)src_row[xmap[bx + 2]], \
+                    (int)src_row[xmap[bx + 1]], \
+                    (int)src_row[xmap[bx]] \
+                ); \
+            } \
+            if (!all_opaque) { \
+                __m128i a_only = _mm_and_si128(spx, mask_a); \
+                if (_mm_movemask_epi8(_mm_cmpeq_epi32(a_only, zero)) == 0xFFFF) { \
+                    continue; \
+                } \
+                if (_mm_movemask_epi8(_mm_cmpeq_epi32(a_only, mask_a)) != 0xFFFF) { \
+                    if (is_1to1) { \
+                        const uint32_t *sptr = src_row + src_x0 + bx; \
+                        blend_lut_scalar_pixel(&dst_row[bx + 0], sptr[0], master_alpha, lut, inv_alpha_q16); \
+                        blend_lut_scalar_pixel(&dst_row[bx + 1], sptr[1], master_alpha, lut, inv_alpha_q16); \
+                        blend_lut_scalar_pixel(&dst_row[bx + 2], sptr[2], master_alpha, lut, inv_alpha_q16); \
+                        blend_lut_scalar_pixel(&dst_row[bx + 3], sptr[3], master_alpha, lut, inv_alpha_q16); \
+                    } else { \
+                        blend_lut_scalar_pixel(&dst_row[bx + 0], src_row[xmap[bx + 0]], master_alpha, lut, inv_alpha_q16); \
+                        blend_lut_scalar_pixel(&dst_row[bx + 1], src_row[xmap[bx + 1]], master_alpha, lut, inv_alpha_q16); \
+                        blend_lut_scalar_pixel(&dst_row[bx + 2], src_row[xmap[bx + 2]], master_alpha, lut, inv_alpha_q16); \
+                        blend_lut_scalar_pixel(&dst_row[bx + 3], src_row[xmap[bx + 3]], master_alpha, lut, inv_alpha_q16); \
+                    } \
+                    continue; \
+                } \
+            } \
+            __m128i dpx  = _mm_loadu_si128((const __m128i *)(dst_row + bx)); \
+            __m128i d_lo = _mm_unpacklo_epi8(dpx, zero); \
+            __m128i d_hi = _mm_unpackhi_epi8(dpx, zero); \
+            __m128i s_lo = _mm_unpacklo_epi8(spx, zero); \
+            __m128i s_hi = _mm_unpackhi_epi8(spx, zero); \
+            __m128i r_lo, r_hi; \
+            OP_MACRO(r_lo, d_lo, s_lo); \
+            OP_MACRO(r_hi, d_hi, s_hi); \
+            if (master_alpha < 255) { \
+                __m128i a_lo = _mm_add_epi16(_mm_mullo_epi16(r_lo, v_ma), _mm_mullo_epi16(d_lo, v_ima)); \
+                __m128i a_hi = _mm_add_epi16(_mm_mullo_epi16(r_hi, v_ma), _mm_mullo_epi16(d_hi, v_ima)); \
+                ZP_DIV255_U16(r_lo, a_lo); \
+                ZP_DIV255_U16(r_hi, a_hi); \
+            } \
+            __m128i packed = _mm_or_si128(_mm_packus_epi16(r_lo, r_hi), mask_a); \
+            _mm_storeu_si128((__m128i *)(dst_row + bx), packed); \
+        } \
+    } while (0)
+
+    int bx = 0;
+    switch (mode) {
+        case BLEND_MODE_HARD_LIGHT: ZP_SSE2_ROW_LOOP(ZP_OP_HARD_LIGHT); break;
+        case BLEND_MODE_OVERLAY:    ZP_SSE2_ROW_LOOP(ZP_OP_OVERLAY);    break;
+        case BLEND_MODE_MULTIPLY:   ZP_SSE2_ROW_LOOP(ZP_OP_MULTIPLY);   break;
+        case BLEND_MODE_SCREEN:     ZP_SSE2_ROW_LOOP(ZP_OP_SCREEN);     break;
+        case BLEND_MODE_ADD:        ZP_SSE2_ROW_LOOP(ZP_OP_ADD);        break;
+        case BLEND_MODE_DARKEN:     ZP_SSE2_ROW_LOOP(ZP_OP_DARKEN);     break;
+        case BLEND_MODE_LIGHTEN:    ZP_SSE2_ROW_LOOP(ZP_OP_LIGHTEN);    break;
+        default: break;
+    }
+
+    #undef ZP_SSE2_ROW_LOOP
+    #undef ZP_OP_LIGHTEN
+    #undef ZP_OP_DARKEN
+    #undef ZP_OP_ADD
+    #undef ZP_OP_SCREEN
+    #undef ZP_OP_MULTIPLY
+    #undef ZP_OP_OVERLAY
+    #undef ZP_OP_HARD_LIGHT
+    #undef ZP_DIV255_U16
+
+    for (; bx < blit_w; ++bx) {
+        uint32_t src_px = is_1to1 ? src_row[src_x0 + bx] : src_row[xmap[bx]];
+        blend_lut_scalar_pixel(&dst_row[bx], src_px, master_alpha, lut, inv_alpha_q16);
+    }
+}
+
+#if !defined(_WIN32)
+typedef struct {
+    uint32_t *dst_base;
+    int dst_stride;
+    const uint32_t *active_sp_bits;
+    int active_stride;
+    const int *xmap;
+    int src_x0;
+    bool is_1to1;
+    int blit_w;
+    int blit_h;
+    int64_t v_start;
+    int64_t v_step;
+    int max_sy;
+    int mode;
+    uint8_t master_alpha;
+    bool all_opaque;
+    const uint8_t *lut;
+    const uint32_t *inv_alpha_q16;
+} ZpBlendJob;
+
+static void zp_blend_exec_strip(const ZpBlendJob *j, int y0, int y1) {
+    int64_t v_cur = j->v_start + (int64_t)y0 * j->v_step;
+    for (int by = y0; by < y1; ++by, v_cur += j->v_step) {
+        int src_y = (int)(v_cur >> 16);
+        if (src_y < 0) src_y = 0; else if (src_y > j->max_sy) src_y = j->max_sy;
+        const uint32_t *src_row = j->active_sp_bits + (size_t)src_y * (size_t)j->active_stride;
+        uint32_t *dst_row = j->dst_base + (size_t)by * (size_t)j->dst_stride;
+        blend_row_sse2(dst_row, src_row, j->xmap, j->src_x0, j->is_1to1,
+                       j->blit_w, j->mode, j->master_alpha, j->all_opaque, j->lut, j->inv_alpha_q16);
+    }
+}
+
+#define ZP_BLEND_WORKERS 3
+static pthread_mutex_t g_blend_pool_mtx   = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t  g_blend_pool_start = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t  g_blend_pool_done  = PTHREAD_COND_INITIALIZER;
+static uint64_t        g_blend_pool_gen   = 0;
+static int             g_blend_pool_rem   = 0;
+static int             g_blend_pool_nthreads = 1;
+static ZpBlendJob      g_blend_pool_job;
+static bool            g_blend_pool_init  = false;
+
+static void *zp_blend_worker_main(void *arg) {
+    int worker_idx = (int)(intptr_t)arg; /* 1..ZP_BLEND_WORKERS */
+    uint64_t seen_gen = 0;
+    for (;;) {
+        pthread_mutex_lock(&g_blend_pool_mtx);
+        while (g_blend_pool_gen == seen_gen) {
+            pthread_cond_wait(&g_blend_pool_start, &g_blend_pool_mtx);
+        }
+        seen_gen = g_blend_pool_gen;
+        ZpBlendJob job = g_blend_pool_job;
+        int nthreads = g_blend_pool_nthreads;
+        pthread_mutex_unlock(&g_blend_pool_mtx);
+
+        if (worker_idx < nthreads) {
+            int y0 = (job.blit_h * worker_idx) / nthreads;
+            int y1 = (job.blit_h * (worker_idx + 1)) / nthreads;
+            if (y0 < y1) zp_blend_exec_strip(&job, y0, y1);
+        }
+
+        pthread_mutex_lock(&g_blend_pool_mtx);
+        if (--g_blend_pool_rem <= 0) {
+            pthread_cond_signal(&g_blend_pool_done);
+        }
+        pthread_mutex_unlock(&g_blend_pool_mtx);
+    }
+    return NULL;
+}
+
+static void zp_blend_dispatch_mt(const ZpBlendJob *job) {
+    pthread_mutex_lock(&g_blend_pool_mtx);
+    if (!g_blend_pool_init) {
+        g_blend_pool_init = true;
+        int launched = 0;
+        for (int i = 0; i < ZP_BLEND_WORKERS; ++i) {
+            pthread_t th;
+            if (pthread_create(&th, NULL, zp_blend_worker_main, (void *)(intptr_t)(i + 1)) == 0) {
+                pthread_detach(th);
+                launched++;
+            } else {
+                break;
+            }
+        }
+        g_blend_pool_nthreads = 1 + launched;
+    }
+    int nthreads = g_blend_pool_nthreads;
+    if (nthreads <= 1) {
+        pthread_mutex_unlock(&g_blend_pool_mtx);
+        zp_blend_exec_strip(job, 0, job->blit_h);
+        return;
+    }
+    g_blend_pool_job = *job;
+    g_blend_pool_rem = nthreads - 1;
+    g_blend_pool_gen++;
+    pthread_cond_broadcast(&g_blend_pool_start);
+    pthread_mutex_unlock(&g_blend_pool_mtx);
+
+    int y0 = 0;
+    int y1 = job->blit_h / nthreads;
+    if (y0 < y1) zp_blend_exec_strip(job, y0, y1);
+
+    pthread_mutex_lock(&g_blend_pool_mtx);
+    while (g_blend_pool_rem > 0) {
+        pthread_cond_wait(&g_blend_pool_done, &g_blend_pool_mtx);
+    }
+    pthread_mutex_unlock(&g_blend_pool_mtx);
+}
+#endif
+#endif
+
 static inline uint32_t blend_pixel(int mode, uint32_t dst_px, uint32_t src_px, uint8_t effective_sa) {
     if (effective_sa == 0) return dst_px;
 
@@ -2424,6 +3009,10 @@ static void draw_sprite_blended(
     bool apply_cutout_mask
 ) {
     if (!sp) return;
+    if (sp->opacity >= 0.0f && sp->opacity <= 0.0001f) return;
+    if (sp->opacity > 0.0f && sp->opacity < 0.999f) {
+        master_alpha = (BYTE)roundf((float)master_alpha * sp->opacity);
+    }
     HDC sp_hdc = sp->has_img ? sp->img.hdc_mem : (g_has_default_sprite_img ? g_default_sprite_img.hdc_mem : NULL);
     int img_w = sp->has_img ? sp->img.width : (g_has_default_sprite_img ? g_default_sprite_img.width : 120);
     int img_h = sp->has_img ? sp->img.height : (g_has_default_sprite_img ? g_default_sprite_img.height : 120);
@@ -2439,9 +3028,14 @@ static void draw_sprite_blended(
 
     /* Fast check: does any higher-(pri, xml_order) cutout cover & overlap this sprite? */
     bool needs_mask = false;
-    if (apply_cutout_mask) {
+    if (apply_cutout_mask && (s_rendering_thumbnail || g_show_cutout)) {
         for (int c = 0; c < g_cutout_count; ++c) {
             LevelCutout *co = &g_cutouts[c];
+            if (s_rendering_thumbnail
+                    ? !zupather_match_when(co->when_expr, s_thumbnail_variant_id ? s_thumbnail_variant_id : "")
+                    : !zupather_should_render_when(co->when_expr)) {
+                continue;
+            }
             if (!overlay_cutout_covers_sprite(co, sp)) continue;
 
             int cw = co->has_img ? co->img.width : (g_has_default_cutout_img ? g_default_cutout_img.width : 160);
@@ -2651,6 +3245,7 @@ static void draw_sprite_blended(
         dst_stride = s_blend_cap_w;
     }
 
+    const uint8_t *lut = get_blend_channel_lut(mode);
     const int64_t u_step  = ((int64_t)img_w << 16) / sw;
     const int64_t v_step  = ((int64_t)img_h << 16) / sh;
     const int64_t u_start = (int64_t)(clip_left - sx) * u_step + (u_step >> 1);
@@ -2658,42 +3253,178 @@ static void draw_sprite_blended(
     const int max_sx = img_w - 1;
     const int max_sy = img_h - 1;
 
-    for (int by = 0; by < blit_h; ++by, v_cur += v_step) {
-        int src_y = (int)(v_cur >> 16);
-        if (src_y < 0) src_y = 0; else if (src_y > max_sy) src_y = max_sy;
+    static int *s_blend_xmap = NULL;
+    static int s_blend_xmap_cap = 0;
 
-        const uint32_t *src_row = active_sp_bits + (size_t)src_y * (size_t)active_stride;
-        uint32_t *dst_row = dst_base + (size_t)by * (size_t)dst_stride;
-        int64_t u_cur = u_start;
-
-        for (int bx = 0; bx < blit_w; ++bx, u_cur += u_step) {
-            int src_x = (int)(u_cur >> 16);
-            if (src_x < 0) src_x = 0; else if (src_x > max_sx) src_x = max_sx;
-
-            uint32_t src_px = src_row[src_x];
-            uint32_t sa = src_px >> 24;
-            if (sa == 0u) continue;
-
-            uint8_t sr, sg, sb;
-            if (sa == 255u) {
-                sr = (uint8_t)(src_px >> 16);
-                sg = (uint8_t)(src_px >> 8);
-                sb = (uint8_t)(src_px);
-            } else {
-                uint32_t inv_q16 = s_inv_alpha_q16[sa];
-                uint32_t tr = (((src_px >> 16) & 0xFFu) * inv_q16 + 32768u) >> 16;
-                uint32_t tg = (((src_px >> 8)  & 0xFFu) * inv_q16 + 32768u) >> 16;
-                uint32_t tb = ((src_px & 0xFFu) * inv_q16 + 32768u) >> 16;
-                sr = (uint8_t)(tr > 255u ? 255u : tr);
-                sg = (uint8_t)(tg > 255u ? 255u : tg);
-                sb = (uint8_t)(tb > 255u ? 255u : tb);
+#if defined(__i386__) || defined(__x86_64__)
+    bool used_sse2 = false;
+    if (lut && is_sse2_blend_mode(mode) && has_sse2_cr()) {
+        bool is_1to1 = (sw == img_w) && (clip_left >= sx) && (clip_left + blit_w <= sx + img_w);
+        int src_x0 = is_1to1 ? (clip_left - sx) : 0;
+        if (!is_1to1) {
+            if (blit_w > s_blend_xmap_cap) {
+                int new_cap = ZP_IMAX(blit_w + 64, 256);
+                int *nb = (int *)realloc(s_blend_xmap, (size_t)new_cap * sizeof(int));
+                if (nb) {
+                    s_blend_xmap = nb;
+                    s_blend_xmap_cap = new_cap;
+                }
             }
+            if (s_blend_xmap && s_blend_xmap_cap >= blit_w) {
+                int64_t u_cur = u_start;
+                for (int bx = 0; bx < blit_w; ++bx, u_cur += u_step) {
+                    int src_x = (int)(u_cur >> 16);
+                    if (src_x < 0) src_x = 0; else if (src_x > max_sx) src_x = max_sx;
+                    s_blend_xmap[bx] = src_x;
+                }
+                used_sse2 = true;
+            }
+        } else {
+            used_sse2 = true;
+        }
 
-            uint32_t eff_sa = (master_alpha == 255) ? sa : (((sa * (uint32_t)master_alpha + 128u) * 257u) >> 16);
-            if (eff_sa == 0u) continue;
+        if (used_sse2) {
+            bool all_opaque = (!needs_mask && sp->has_img && sp->img.is_opaque);
+#if !defined(_WIN32)
+            if (blit_h >= 128 && (size_t)blit_w * (size_t)blit_h >= 131072u) {
+                ZpBlendJob job = {
+                    dst_base, dst_stride, active_sp_bits, active_stride,
+                    s_blend_xmap, src_x0, is_1to1, blit_w, blit_h,
+                    v_cur, v_step, max_sy, mode, master_alpha,
+                    all_opaque, lut, s_inv_alpha_q16
+                };
+                zp_blend_dispatch_mt(&job);
+            } else
+#endif
+            {
+                for (int by = 0; by < blit_h; ++by, v_cur += v_step) {
+                    int src_y = (int)(v_cur >> 16);
+                    if (src_y < 0) src_y = 0; else if (src_y > max_sy) src_y = max_sy;
+                    const uint32_t *src_row = active_sp_bits + (size_t)src_y * (size_t)active_stride;
+                    uint32_t *dst_row = dst_base + (size_t)by * (size_t)dst_stride;
+                    blend_row_sse2(dst_row, src_row, s_blend_xmap, src_x0, is_1to1,
+                                   blit_w, mode, master_alpha, all_opaque, lut, s_inv_alpha_q16);
+                }
+            }
+        }
+    }
+    if (used_sse2) {
+        /* Already rasterized into dst_base via SSE2 */
+    } else
+#endif
+    if (lut && master_alpha == 255 && !needs_mask && sp->has_img && sp->img.is_opaque) {
+        for (int by = 0; by < blit_h; ++by, v_cur += v_step) {
+            int src_y = (int)(v_cur >> 16);
+            if (src_y < 0) src_y = 0; else if (src_y > max_sy) src_y = max_sy;
 
-            uint32_t straight_src = (eff_sa << 24) | ((uint32_t)sr << 16) | ((uint32_t)sg << 8) | (uint32_t)sb;
-            dst_row[bx] = blend_pixel(mode, dst_row[bx], straight_src, (uint8_t)eff_sa);
+            const uint32_t *src_row = active_sp_bits + (size_t)src_y * (size_t)active_stride;
+            uint32_t *dst_row = dst_base + (size_t)by * (size_t)dst_stride;
+            int64_t u_cur = u_start;
+
+            for (int bx = 0; bx < blit_w; ++bx, u_cur += u_step) {
+                int src_x = (int)(u_cur >> 16);
+                if (src_x < 0) src_x = 0; else if (src_x > max_sx) src_x = max_sx;
+
+                uint32_t spx = src_row[src_x];
+                uint32_t dpx = dst_row[bx];
+                uint32_t br = lut[((dpx >> 8) & 0xFF00u) | ((spx >> 16) & 0xFFu)];
+                uint32_t bg = lut[(dpx & 0xFF00u)        | ((spx >> 8)  & 0xFFu)];
+                uint32_t bb = lut[((dpx & 0xFFu) << 8)   | (spx & 0xFFu)];
+                dst_row[bx] = 0xFF000000u | (br << 16) | (bg << 8) | bb;
+            }
+        }
+    } else if (lut) {
+        for (int by = 0; by < blit_h; ++by, v_cur += v_step) {
+            int src_y = (int)(v_cur >> 16);
+            if (src_y < 0) src_y = 0; else if (src_y > max_sy) src_y = max_sy;
+
+            const uint32_t *src_row = active_sp_bits + (size_t)src_y * (size_t)active_stride;
+            uint32_t *dst_row = dst_base + (size_t)by * (size_t)dst_stride;
+            int64_t u_cur = u_start;
+
+            for (int bx = 0; bx < blit_w; ++bx, u_cur += u_step) {
+                int src_x = (int)(u_cur >> 16);
+                if (src_x < 0) src_x = 0; else if (src_x > max_sx) src_x = max_sx;
+
+                uint32_t src_px = src_row[src_x];
+                uint32_t sa = src_px >> 24;
+                if (sa == 0u) continue;
+
+                uint32_t eff_sa = (master_alpha == 255) ? sa : (((sa * (uint32_t)master_alpha + 128u) * 257u) >> 16);
+                if (eff_sa == 0u) continue;
+
+                uint32_t sr, sg, sb;
+                if (sa == 255u) {
+                    sr = (src_px >> 16) & 0xFFu;
+                    sg = (src_px >> 8)  & 0xFFu;
+                    sb = src_px & 0xFFu;
+                } else {
+                    uint32_t inv_q16 = s_inv_alpha_q16[sa];
+                    sr = (((src_px >> 16) & 0xFFu) * inv_q16 + 32768u) >> 16;
+                    sg = (((src_px >> 8)  & 0xFFu) * inv_q16 + 32768u) >> 16;
+                    sb = ((src_px & 0xFFu)         * inv_q16 + 32768u) >> 16;
+                    if (sr > 255u) sr = 255u;
+                    if (sg > 255u) sg = 255u;
+                    if (sb > 255u) sb = 255u;
+                }
+
+                uint32_t dpx = dst_row[bx];
+                uint32_t br = lut[((dpx >> 8) & 0xFF00u) | sr];
+                uint32_t bg = lut[(dpx & 0xFF00u)        | sg];
+                uint32_t bb = lut[((dpx & 0xFFu) << 8)   | sb];
+
+                if (eff_sa == 255u) {
+                    dst_row[bx] = 0xFF000000u | (br << 16) | (bg << 8) | bb;
+                } else {
+                    uint32_t inv_a = 255u - eff_sa;
+                    uint32_t tr = br * eff_sa + ((dpx >> 16) & 0xFFu) * inv_a + 128u;
+                    uint32_t tg = bg * eff_sa + ((dpx >> 8)  & 0xFFu) * inv_a + 128u;
+                    uint32_t tb = bb * eff_sa + (dpx & 0xFFu)         * inv_a + 128u;
+                    uint32_t or_c = (tr + (tr >> 8)) >> 8;
+                    uint32_t og_c = (tg + (tg >> 8)) >> 8;
+                    uint32_t ob_c = (tb + (tb >> 8)) >> 8;
+                    dst_row[bx] = 0xFF000000u | (or_c << 16) | (og_c << 8) | ob_c;
+                }
+            }
+        }
+    } else {
+        for (int by = 0; by < blit_h; ++by, v_cur += v_step) {
+            int src_y = (int)(v_cur >> 16);
+            if (src_y < 0) src_y = 0; else if (src_y > max_sy) src_y = max_sy;
+
+            const uint32_t *src_row = active_sp_bits + (size_t)src_y * (size_t)active_stride;
+            uint32_t *dst_row = dst_base + (size_t)by * (size_t)dst_stride;
+            int64_t u_cur = u_start;
+
+            for (int bx = 0; bx < blit_w; ++bx, u_cur += u_step) {
+                int src_x = (int)(u_cur >> 16);
+                if (src_x < 0) src_x = 0; else if (src_x > max_sx) src_x = max_sx;
+
+                uint32_t src_px = src_row[src_x];
+                uint32_t sa = src_px >> 24;
+                if (sa == 0u) continue;
+
+                uint8_t sr, sg, sb;
+                if (sa == 255u) {
+                    sr = (uint8_t)(src_px >> 16);
+                    sg = (uint8_t)(src_px >> 8);
+                    sb = (uint8_t)(src_px);
+                } else {
+                    uint32_t inv_q16 = s_inv_alpha_q16[sa];
+                    uint32_t tr = (((src_px >> 16) & 0xFFu) * inv_q16 + 32768u) >> 16;
+                    uint32_t tg = (((src_px >> 8)  & 0xFFu) * inv_q16 + 32768u) >> 16;
+                    uint32_t tb = ((src_px & 0xFFu) * inv_q16 + 32768u) >> 16;
+                    sr = (uint8_t)(tr > 255u ? 255u : tr);
+                    sg = (uint8_t)(tg > 255u ? 255u : tg);
+                    sb = (uint8_t)(tb > 255u ? 255u : tb);
+                }
+
+                uint32_t eff_sa = (master_alpha == 255) ? sa : (((sa * (uint32_t)master_alpha + 128u) * 257u) >> 16);
+                if (eff_sa == 0u) continue;
+
+                uint32_t straight_src = (eff_sa << 24) | ((uint32_t)sr << 16) | ((uint32_t)sg << 8) | (uint32_t)sb;
+                dst_row[bx] = blend_pixel(mode, dst_row[bx], straight_src, (uint8_t)eff_sa);
+            }
         }
     }
 
@@ -2792,6 +3523,7 @@ static int collect_merged_preview_skulls(MergedPreviewSkull *skulls, int max_sku
     for (int p = 0; p < g_path_count; ++p) {
         BezierPath *bp = &g_paths[p];
         if (bp->node_count < 1) continue;
+        if (bp->has_zr_params && bp->zr_params.draw_pit == 0) continue;
         if (bp->node_count >= 2 && bp->cache.is_dirty) path_cache_update(bp);
 
         float end_x = 0.0f, end_y = 0.0f, end_angle = 0.0f;
@@ -2810,7 +3542,14 @@ static int collect_merged_preview_skulls(MergedPreviewSkull *skulls, int max_sku
         }
 
         float skull_angle;
-        if (g_map_has_skullrot) {
+        if (bp->has_zr_params) {
+            if (bp->zr_params.skull_rotation >= 0) {
+                skull_angle = (float)zr_skull_rot_to_zp(bp->zr_params.skull_rotation) * ((float)M_PI / 180.0f);
+            } else {
+                /* ZR Auto (-1): align skull mouth with incoming track tangent (overrides ZD skullrot) */
+                skull_angle = end_angle + (float)(M_PI / 2.0);
+            }
+        } else if (g_map_has_skullrot) {
             skull_angle = g_map_skullrot * ((float)M_PI / 180.0f);
         } else if (bp->skullrot >= 0) {
             skull_angle = (float)bp->skullrot * ((float)M_PI / 180.0f);
@@ -2846,9 +3585,15 @@ static int collect_merged_preview_skulls(MergedPreviewSkull *skulls, int max_sku
 }
 
 static void draw_sprites_at_priority(HDC mem_dc, const RECT *rc_canvas, int p, float zoom) {
+    if (!s_rendering_thumbnail && !g_show_sprite) return;
     int sp_idx_list[MAX_SPRITES];
     int sp_match_cnt = 0;
     for (int i = 0; i < g_sprite_count; ++i) {
+        if (s_rendering_thumbnail
+                ? !zupather_match_when(g_sprites[i].when_expr, s_thumbnail_variant_id ? s_thumbnail_variant_id : "")
+                : !zupather_should_render_when(g_sprites[i].when_expr)) {
+            continue;
+        }
         if (overlay_effective_pri(g_sprites[i].pri) == p) {
             sp_idx_list[sp_match_cnt++] = i;
         }
@@ -2870,9 +3615,18 @@ static void draw_sprites_at_priority(HDC mem_dc, const RECT *rc_canvas, int p, f
     }
 }
 
+static void render_placed_overlays_prio(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th,
+                                        int min_pri_filter, int max_pri_filter,
+                                        int *out_hovered_co_idx, int *out_adjusting_co_idx,
+                                        int *out_hovered_sp_idx, int *out_adjusting_sp_idx);
+
 /* Render Level Preview Simulation: Adaptive-color rolling ball trains & merged skulls */
-static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th) {
-    (void)th;
+static void render_level_preview_simulation(
+    HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th,
+    int min_pri_filter, int max_pri_filter,
+    int *out_hovered_co_idx, int *out_adjusting_co_idx,
+    int *out_hovered_sp_idx, int *out_adjusting_sp_idx
+) {
     if (!g_has_canvas) return;
 
     load_level_preview_assets();
@@ -2920,12 +3674,17 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
     int color_count = (g_preview_ball_color_count > 0) ? g_preview_ball_color_count : DEFAULT_PREVIEW_BALL_COLORS;
     const double ball_wp_spacing = 32.0; /* 32 waypoints per ball in Zuma Deluxe */
     const double wave_wp_gap = 256.0;
-    const double wave_wp_period = (double)color_count * ball_wp_spacing + wave_wp_gap;
 
     for (int p = 0; p < g_path_count; ++p) {
         BezierPath *bp = &g_paths[p];
         if (bp->node_count < 2) continue;
         if (!path_cache_ensure_resampled(bp)) continue;
+
+        int curve_color_count = color_count;
+        if (bp->has_zr_params && bp->zr_params.num_colors >= 1) {
+            curve_color_count = (bp->zr_params.num_colors < color_count) ? bp->zr_params.num_colors : color_count;
+        }
+        const double wave_wp_period = (double)curve_color_count * ball_wp_spacing + wave_wp_gap;
 
         const ResampledPathPoint *pts = bp->cache.resampled_pts;
         int wp_count = bp->cache.resampled_count;
@@ -2941,7 +3700,7 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
         for (int k = k_min; k <= k_max; ++k) {
             double leader_w = max_sim_wp - (double)k * wave_wp_period;
 
-            for (int b = 0; b < color_count; ++b) {
+            for (int b = 0; b < curve_color_count; ++b) {
                 double ball_w = leader_w - (double)b * ball_wp_spacing;
                 if (ball_w >= 0.0 && ball_w <= max_wp) {
                     int i0 = (int)floor(ball_w);
@@ -2987,24 +3746,27 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
         }
     }
 
-    /* 3. Render Sprites, Skulls, and Balls interleaved by Priority using compact active priority list */
-    static int s_active_prios[MAX_PATHS + MAX_SPRITES + 8192 + 4];
+    /* 3. Render Sprites/Cutouts, Skulls, and Balls interleaved by Priority within [min_pri_filter, max_pri_filter] */
+    static int s_active_prios[MAX_PATHS + MAX_SPRITES + MAX_CUTOUTS + 8192 + 4];
     int active_prio_cnt = 0;
-    s_active_prios[active_prio_cnt++] = 10;
     for (int s = 0; s < skull_count; ++s) {
         s_active_prios[active_prio_cnt++] = skulls[s].prio;
     }
     for (int i = 0; i < g_sprite_count; ++i) {
         s_active_prios[active_prio_cnt++] = overlay_effective_pri(g_sprites[i].pri);
     }
+    for (int i = 0; i < g_cutout_count; ++i) {
+        s_active_prios[active_prio_cnt++] = overlay_effective_pri(g_cutouts[i].pri);
+    }
     for (int i = 0; i < sim_ball_count; ++i) {
         s_active_prios[active_prio_cnt++] = s_sim_balls[i].prio;
     }
-    /* Dedup and insertion-sort unique active priority tiers */
+
     int unique_prios[256];
     int unique_cnt = 0;
     for (int idx = 0; idx < active_prio_cnt; ++idx) {
         int val = s_active_prios[idx];
+        if (val < min_pri_filter || val > max_pri_filter) continue;
         bool dup = false;
         for (int u = 0; u < unique_cnt; ++u) {
             if (unique_prios[u] == val) { dup = true; break; }
@@ -3020,22 +3782,16 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
         }
     }
 
-    bool frog_and_coins_drawn = false;
     for (int ui = 0; ui < unique_cnt; ++ui) {
         int p = unique_prios[ui];
-        /* Frog & Coins are rendered at priority threshold p == 10:
-         * Below all p >= 10 overhead layers, but above all p < 10 background layers! */
-        if (p >= 10 && !frog_and_coins_drawn) {
-            render_placed_coins(mem_dc, rc_canvas, th);
-            render_placed_frog(mem_dc, rc_canvas, th);
-            frog_and_coins_drawn = true;
-        }
 
-        /* A. Sprites dengan prioritas p (diurutkan sesuai xml_order; hanya di-mask Cutout yang lebih tinggi Z-nya) */
-        draw_sprites_at_priority(mem_dc, rc_canvas, p, g_zoom);
+        /* A. Sprites & Cutouts with priority p (respects Show Sprite, Show Cutout, when, hover/selection) */
+        render_placed_overlays_prio(mem_dc, rc_canvas, th, p, p,
+                                    out_hovered_co_idx, out_adjusting_co_idx,
+                                    out_hovered_sp_idx, out_adjusting_sp_idx);
 
-        /* B. Skulls di ujung kurva dengan prioritas p (Di atas sprite, di bawah bola) */
-        if (g_has_skull_img) {
+        /* B. Skulls at curve endpoints with priority p (Above sprites, below balls) */
+        if (g_show_skull && g_has_skull_img) {
             for (int s = 0; s < skull_count; ++s) {
                 if (skulls[s].prio != p) continue;
                 float scx = (float)rc_canvas->left + skulls[s].x * g_zoom;
@@ -3043,11 +3799,11 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
                 draw_rotated_image_fast(mem_dc, &g_skull_img, scx, scy,
                                         skulls[s].angle, g_zoom, 255,
                                         skulls[s].x, skulls[s].y,
-                                        skulls[s].prio, true);
+                                        skulls[s].prio, g_show_cutout);
             }
         }
 
-        /* C. Balls dengan prioritas p (Paling atas di antara p yang sama: di atas skull dan sprite) */
+        /* C. Rolling Balls with priority p (Top within same p, optional Colorblind emblem) */
         for (int i = 0; i < sim_ball_count; ++i) {
             if (s_sim_balls[i].prio != p) continue;
 
@@ -3060,8 +3816,6 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
                 int cel_h = (rows > 1) ? g_ball_imgs[b].width : g_ball_imgs[b].height;
                 int cel = 0;
                 if (rows > 1) {
-                    /* Clump-aware physical rolling (1.0 cel / pixel along cumulative arc-length ball_s),
-                     * matching ZuCompleluxe's zumapathattr.dll physical rolling hook 1:1. */
                     cel = (int)floor(s_sim_balls[i].dist) % rows;
                     if (cel < 0) cel += rows;
                 }
@@ -3070,15 +3824,25 @@ static void render_level_preview_simulation(HDC mem_dc, const RECT *rc_canvas, c
                 draw_rotated_image_fast_cel(mem_dc, &g_ball_imgs[b], cel_y, cel_h, scx, scy,
                                             s_sim_balls[i].angle, g_zoom, 255,
                                             s_sim_balls[i].x, s_sim_balls[i].y,
-                                            s_sim_balls[i].prio, true);
+                                            s_sim_balls[i].prio, g_show_cutout);
+
+                if (g_colorblind_mode) {
+                    if (!g_has_cb_symbol_imgs[0]) {
+                        load_colorblind_symbols();
+                    }
+                    int cb_idx = get_preview_ball_cb_index(b);
+                    if (cb_idx >= 0 && cb_idx < COLORBLIND_SYMBOL_COUNT && g_has_cb_symbol_imgs[cb_idx]) {
+                        const CanvasImage *sym = &g_cb_symbol_imgs[cb_idx];
+                        float ball_d = (float)((g_ball_imgs[b].width > 0) ? g_ball_imgs[b].width : cel_h);
+                        float cb_scale = g_zoom * ((sym->height > 0) ? (ball_d / (float)sym->height) : 1.0f);
+                        draw_rotated_image_fast(mem_dc, sym, scx, scy,
+                                                0.0f, cb_scale, 255,
+                                                s_sim_balls[i].x, s_sim_balls[i].y,
+                                                s_sim_balls[i].prio, g_show_cutout);
+                    }
+                }
             }
         }
-    }
-
-    if (!frog_and_coins_drawn) {
-        render_placed_coins(mem_dc, rc_canvas, th);
-        render_placed_frog(mem_dc, rc_canvas, th);
-        frog_and_coins_drawn = true;
     }
 }
 
@@ -3095,8 +3859,9 @@ static COLORREF parse_hex_colorref(const char *s, COLORREF fallback) {
     return RGB(r, g, b);
 }
 
-bool render_zupather_level_thumbnail_to_file(const char *dest_jpg_path) {
+bool render_zupather_level_thumbnail_for_variant(const char *dest_jpg_path, const char *variant_id) {
     if (!dest_jpg_path || !dest_jpg_path[0] || !g_has_canvas) return false;
+    s_thumbnail_variant_id = (variant_id && variant_id[0]) ? variant_id : "";
 
     load_level_preview_assets();
     load_default_cutout_sprite();
@@ -3156,6 +3921,7 @@ bool render_zupather_level_thumbnail_to_file(const char *dest_jpg_path) {
         if (skulls[s].prio > max_p) max_p = skulls[s].prio;
     }
 
+    s_rendering_thumbnail = true;
     for (int p = 0; p <= max_p; ++p) {
         if (p <= 9) {
             draw_sprites_at_priority(mem_dc, &rc_canvas, p, 1.0f);
@@ -3171,6 +3937,8 @@ bool render_zupather_level_thumbnail_to_file(const char *dest_jpg_path) {
             }
         }
     }
+    s_rendering_thumbnail = false;
+    s_thumbnail_variant_id = NULL;
 
 #if defined(_WIN32) && !defined(__APPLE__)
     GdiFlush();
@@ -3289,6 +4057,11 @@ bool render_zupather_level_thumbnail_to_file(const char *dest_jpg_path) {
     return ok;
 }
 
+bool render_zupather_level_thumbnail_to_file(const char *dest_jpg_path) {
+    const char *base_var = (g_level_variant_count > 0 && g_level_variants[0].id[0]) ? g_level_variants[0].id : "";
+    return render_zupather_level_thumbnail_for_variant(dest_jpg_path, base_var);
+}
+
 /* Render Bezier Paths, Anchors, Handles, and Marquee Box */
 static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w, int work_h, const ThemeColors *th) {
     if (!g_has_canvas) return;
@@ -3347,7 +4120,7 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
         draw_curve_directional_arrows(mem_dc, bp, rc_canvas, arrow_col, select_state);
 
         /* A2. Render Active Attribute Drag Preview */
-        if (is_active_path && g_var_dragging && g_curve_submode != CURVE_SUBMODE_DRAW) {
+        if (is_active_path && g_var_dragging && is_curve_span_brush_submode(g_curve_submode)) {
             double s_min = (g_var_drag_s_start < g_var_drag_s_cur) ? g_var_drag_s_start : g_var_drag_s_cur;
             double s_max = (g_var_drag_s_start > g_var_drag_s_cur) ? g_var_drag_s_start : g_var_drag_s_cur;
             if (s_max > s_min + 0.5) {
@@ -3529,7 +4302,10 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
             DeleteObject(mq_pen);
         }
     }
+}
 
+/* Hover Reticles & Attribute Brush Badges (Drawn AFTER pri >= 10 overlays so overlays never occlude them) */
+static void render_curve_hover_overlays(HDC mem_dc, const RECT *rc_canvas, int client_w, int work_h, const ThemeColors *th) {
     /* E. Prospective Path Segment Preview on Hover (Rubber-banding / Next Node Preview) - Draw Mode only */
     if (g_mode_curve && g_curve_submode == CURVE_SUBMODE_DRAW && g_has_canvas && g_mouse_screen_y >= TOOLBAR_HEIGHT && g_pen_drag_state == PEN_DRAG_NONE) {
         int hit_p = -1, hit_n = -1, hit_type = -1;
@@ -3785,7 +4561,7 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
     }
 
     /* F. Real-time Curve Attribute Tooltip Badge */
-    if (g_mode_curve && g_curve_submode != CURVE_SUBMODE_DRAW && !g_var_dragging) {
+    if (g_mode_curve && is_curve_span_brush_submode(g_curve_submode) && !g_var_dragging) {
         if (g_var_hover_active) {
             char badge_txt[128];
             const char *tun_str = g_var_hover_tun ? "Unhittable (Tunnel)" : "Hittable";
@@ -3832,11 +4608,20 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
                 pt_col = get_priority_full_color(g_var_hover_prio);
             }
 
+            bool is_outside = (g_var_hover_x < 0.0f || g_var_hover_x > (float)g_canvas_w ||
+                               g_var_hover_y < 0.0f || g_var_hover_y > (float)g_canvas_h);
+            if (is_outside) {
+                strncat(badge_txt, " (Off-Canvas)", sizeof(badge_txt) - strlen(badge_txt) - 1);
+                badge_border = th->text_accent_red;
+                pt_col = th->text_accent_red;
+            }
+            COLORREF txt_col = is_outside ? th->text_accent_red : th->text_primary;
+
             int center_sx = rc_canvas->left + (int)roundf(g_var_hover_x * g_zoom);
             int badge_y = rc_canvas->top + (int)roundf(g_var_hover_y * g_zoom) - 28;
             if (badge_y < rc_canvas->top + 4) badge_y = rc_canvas->top + (int)roundf(g_var_hover_y * g_zoom) + 14;
 
-            render_coord_badge_alpha(mem_dc, center_sx, badge_y, badge_txt, th, badge_border, th->text_primary, 128); /* 50% opacity */
+            render_coord_badge_alpha(mem_dc, center_sx, badge_y, badge_txt, th, badge_border, txt_col, 160);
 
             /* Highlight point on curve */
             int cx_pt = center_sx;
@@ -3850,10 +4635,8 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
             SelectObject(mem_dc, old_pt_pen);
             DeleteObject(pt_br);
             DeleteObject(pt_pen);
-        } else if (!g_is_panning && g_mouse_screen_y >= TOOLBAR_HEIGHT &&
-                   g_canvas_mouse_x >= 0.0f && g_canvas_mouse_x <= (float)g_canvas_w &&
-                   g_canvas_mouse_y >= 0.0f && g_canvas_mouse_y <= (float)g_canvas_h) {
-            /* Hover on Canvas directly (Non-path) */
+        } else if (!g_is_panning && g_mouse_screen_y >= TOOLBAR_HEIGHT && g_mouse_screen_x >= 0) {
+            /* Hover Brush Reticle & Badge (On-Canvas or Red Off-Canvas) */
             RECT rc_tr, rc_tl;
             get_top_right_hud_rect(client_w, work_h, &rc_tr);
             get_top_left_hud_rect(work_h, &rc_tl);
@@ -3862,6 +4645,8 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
                             (g_mouse_screen_x >= rc_tl.left && g_mouse_screen_x <= rc_tl.right &&
                              g_mouse_screen_y >= rc_tl.top && g_mouse_screen_y <= rc_tl.bottom);
             if (!over_hud) {
+                bool is_outside = (g_canvas_mouse_x < 0.0f || g_canvas_mouse_x > (float)g_canvas_w ||
+                                   g_canvas_mouse_y < 0.0f || g_canvas_mouse_y > (float)g_canvas_h);
                 char badge_txt[128];
                 COLORREF badge_border;
                 if (g_curve_submode == CURVE_SUBMODE_CLAMP) {
@@ -3890,12 +4675,29 @@ static void render_bezier_curves(HDC mem_dc, const RECT *rc_canvas, int client_w
                     snprintf(badge_txt, sizeof(badge_txt), "Priority Brush | Prio: %u", g_var_prio_val);
                     badge_border = get_priority_full_color(g_var_prio_val);
                 }
+                if (is_outside) {
+                    strncat(badge_txt, " (Off-Canvas)", sizeof(badge_txt) - strlen(badge_txt) - 1);
+                    badge_border = th->text_accent_red;
+                }
+                COLORREF reticle_col = is_outside ? th->text_accent_red : badge_border;
+                COLORREF txt_col = is_outside ? th->text_accent_red : th->text_primary;
 
-                int center_sx = rc_canvas->left + (int)roundf(g_canvas_mouse_x * g_zoom);
-                int badge_y = rc_canvas->top + (int)roundf(g_canvas_mouse_y * g_zoom) - 28;
-                if (badge_y < rc_canvas->top + 4) badge_y = rc_canvas->top + (int)roundf(g_canvas_mouse_y * g_zoom) + 14;
+                int center_sx = g_mouse_screen_x;
+                int center_sy = g_mouse_screen_y;
+                HPEN br_pen = CreatePen(PS_SOLID, 1, reticle_col);
+                HPEN old_bp = (HPEN)SelectObject(mem_dc, br_pen);
+                SelectObject(mem_dc, GetStockObject(NULL_BRUSH));
+                Ellipse(mem_dc, center_sx - 6, center_sy - 6, center_sx + 7, center_sy + 7);
+                MoveToEx(mem_dc, center_sx - 10, center_sy, NULL);
+                LineTo(mem_dc, center_sx + 11, center_sy);
+                MoveToEx(mem_dc, center_sx, center_sy - 10, NULL);
+                LineTo(mem_dc, center_sx, center_sy + 11);
+                SelectObject(mem_dc, old_bp);
+                DeleteObject(br_pen);
 
-                render_coord_badge_alpha(mem_dc, center_sx, badge_y, badge_txt, th, badge_border, th->text_primary, 128); /* 50% opacity */
+                int badge_y = center_sy - 28;
+                if (badge_y < TOOLBAR_HEIGHT + 4) badge_y = center_sy + 14;
+                render_coord_badge_alpha(mem_dc, center_sx, badge_y, badge_txt, th, reticle_col, txt_col, 160);
             }
         }
     }
@@ -4178,6 +4980,7 @@ void render_canvas_transform_handles(HDC hdc, int client_w, int work_h, const Th
 
 /* Placed Coins / Treasure Points Renderer */
 static void render_placed_coins(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th) {
+    if (!s_rendering_thumbnail && !g_show_coin) return;
     load_coin_sprite();
     if (!g_has_coin_img || !g_coin_img.hbm || !g_coin_img.hdc_mem) return;
     int coin_w = g_coin_img.width;
@@ -4187,19 +4990,20 @@ static void render_placed_coins(HDC mem_dc, const RECT *rc_canvas, const ThemeCo
 
     int rows = (coin_h > 0) ? (g_coin_img.height / coin_h) : 1;
     int cel = (rows > 1) ? (rows / 2) : 0;
-    if (rows > 1 && g_level_preview_active) {
-        /* Zuma.exe Board::DrawTreasure (0x004041D0): (mUpdateCnt >> 2) % 30 at 100Hz = 25 fps (40ms/frame). */
-        cel = (int)(g_preview_elapsed_ms / 40) % rows;
+    if (rows > 1 && !s_rendering_thumbnail) {
+        /* Zuma.exe Board::DrawTreasure (0x004041D0): 25 fps (40ms/frame) continuously when animated */
+        cel = (int)(g_coin_anim_elapsed_ms / 40u) % rows;
     }
     int src_y = cel * coin_h;
 
     for (int i = 0; i < g_treasure_point_count; ++i) {
+        if (!zupather_should_render_when(g_treasure_points[i].when_expr)) continue;
         int center_sx = rc_canvas->left + (int)roundf((float)g_treasure_points[i].x * g_zoom);
         int center_sy = rc_canvas->top + (int)roundf((float)g_treasure_points[i].y * g_zoom);
         int cx = center_sx - cw / 2;
         int cy = center_sy - ch / 2;
 
-        bool is_coin_hovered = (!g_level_preview_active && !g_placing_coin && !g_placing_frog && g_mode_element && g_hovered_coin_idx == i);
+        bool is_coin_hovered = (!g_placing_coin && !g_placing_frog && g_mode_element && g_hovered_coin_idx == i);
         BYTE alpha = is_coin_hovered ? 128 : 255;
 
         if (mem_dc == g_active_scene_dc && g_active_scene_bits && g_coin_img.bits) {
@@ -4218,7 +5022,7 @@ static void render_placed_coins(HDC mem_dc, const RECT *rc_canvas, const ThemeCo
             if (mem_dc == g_active_scene_dc) g_active_scene_gdi_dirty = true;
         }
 
-        if (!g_level_preview_active && g_treasure_points[i].selected) {
+        if (g_treasure_points[i].selected) {
             draw_object_selection_indicator(mem_dc, cx, cy, cw, ch, th->text_accent_blue);
             if (mem_dc == g_active_scene_dc) g_active_scene_gdi_dirty = true;
         }
@@ -4227,10 +5031,11 @@ static void render_placed_coins(HDC mem_dc, const RECT *rc_canvas, const ThemeCo
 
 static void render_placed_coin_hover_badge(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th) {
     load_coin_sprite();
-    if (!g_has_coin_img || g_level_preview_active || g_placing_coin || g_placing_frog || !g_mode_element) return;
+    if (!g_show_coin || !g_has_coin_img || g_placing_coin || g_placing_frog || !g_mode_element) return;
     if (g_hovered_coin_idx < 0 || g_hovered_coin_idx >= g_treasure_point_count) return;
 
     int i = g_hovered_coin_idx;
+    if (!zupather_is_coin_visible(i)) return;
     int coin_h = (g_coin_img.height > g_coin_img.width && g_coin_img.width > 0) ? g_coin_img.width : g_coin_img.height;
     int ch = (int)roundf((float)coin_h * g_zoom);
     int center_sx = rc_canvas->left + (int)roundf((float)g_treasure_points[i].x * g_zoom);
@@ -4246,14 +5051,20 @@ static void render_placed_coin_hover_badge(HDC mem_dc, const RECT *rc_canvas, co
     DeleteObject(hover_pen);
 
     /* On-canvas coordinate badge on hover */
-    char coin_badge[64];
-    snprintf(coin_badge, sizeof(coin_badge), "Coin #%d [X: %d, Y: %d]", i + 1, g_treasure_points[i].x, g_treasure_points[i].y);
+    char coin_badge[128];
+    if (g_treasure_points[i].when_expr[0]) {
+        snprintf(coin_badge, sizeof(coin_badge), "Coin #%d [X: %d, Y: %d] | when: %s",
+                 i + 1, g_treasure_points[i].x, g_treasure_points[i].y, g_treasure_points[i].when_expr);
+    } else {
+        snprintf(coin_badge, sizeof(coin_badge), "Coin #%d [X: %d, Y: %d]", i + 1, g_treasure_points[i].x, g_treasure_points[i].y);
+    }
     int badge_y = (center_sy - ch / 2 - 24 >= rc_canvas->top + 4) ? (center_sy - ch / 2 - 24) : (center_sy + ch / 2 + 8);
     render_coord_badge(mem_dc, center_sx, badge_y, coin_badge, th);
 }
 
 /* Placed Frog Shooter Renderer */
 static void render_placed_frog(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th) {
+    if (!s_rendering_thumbnail && !g_show_frog) return;
     load_frog_sprite();
     if (!g_has_frog || g_placing_frog || !g_has_frog_img || !g_frog_img.hbm || !g_frog_img.hdc_mem) return;
     int center_sx = rc_canvas->left + (int)roundf((float)g_frog_gx * g_zoom);
@@ -4263,7 +5074,7 @@ static void render_placed_frog(HDC mem_dc, const RECT *rc_canvas, const ThemeCol
     int fx = center_sx - fw / 2;
     int fy = center_sy - fh / 2;
 
-    bool is_frog_hovered = (!g_level_preview_active && g_frog_hovered && g_mode_element);
+    bool is_frog_hovered = (g_frog_hovered && g_mode_element);
     BYTE alpha = is_frog_hovered ? 128 : 255;
     if (mem_dc == g_active_scene_dc && g_active_scene_bits && g_frog_img.bits) {
         scene_flush_gdi_if_needed();
@@ -4280,7 +5091,7 @@ static void render_placed_frog(HDC mem_dc, const RECT *rc_canvas, const ThemeCol
         if (mem_dc == g_active_scene_dc) g_active_scene_gdi_dirty = true;
     }
 
-    if (!g_level_preview_active && g_frog_selected) {
+    if (g_frog_selected) {
         draw_object_selection_indicator(mem_dc, fx, fy, fw, fh, th->text_accent_blue);
         if (mem_dc == g_active_scene_dc) g_active_scene_gdi_dirty = true;
     }
@@ -4288,7 +5099,7 @@ static void render_placed_frog(HDC mem_dc, const RECT *rc_canvas, const ThemeCol
 
 static void render_placed_frog_hover_badge(HDC mem_dc, const RECT *rc_canvas, const ThemeColors *th) {
     load_frog_sprite();
-    if (!g_has_frog || g_placing_frog || !g_has_frog_img || g_level_preview_active) return;
+    if (!g_show_frog || !g_has_frog || g_placing_frog || !g_has_frog_img) return;
     bool is_frog_hovered = (g_frog_hovered && g_mode_element);
     if (!is_frog_hovered) return;
 
@@ -4317,7 +5128,6 @@ void render_splash_elements(HDC mem_dc, int view_w, int view_h, const ThemeColor
 
     int banner_w = 580;
     int banner_h = 290;
-    int pill_w = 340;
     int pill_h = 34;
     int card_w = 184;
     int card_h = 74;
@@ -4375,51 +5185,102 @@ void render_splash_elements(HDC mem_dc, int view_w, int view_h, const ThemeColor
         DrawTextA(mem_dc, ZUPATHER_VERSION_STR, -1, &rc_ver, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
     }
 
-    /* 2. GitHub Link Pill Button ("Developed by Rizky Bayuu" -> GitHub ↗) */
-    int pill_x = (view_w - pill_w) / 2;
+    /* 2. Author Attribution + GitHub & GitLab Pill Buttons */
     int pill_y = banner_y + banner_h + 14;
+    const char *dev_label = "Developed by Rizky Bayuu";
+    const char *gh_label = "GitHub >";
+    const char *gl_label = "GitLab >";
 
-    RECT rc_pill = { pill_x, pill_y, pill_x + pill_w, pill_y + pill_h };
-    g_splash_rc_github = rc_pill;
-
-    bool is_gh_hover = (g_splash_hover_item == 1);
-    COLORREF gh_bg = is_gh_hover ? (is_dark ? RGB(45, 52, 64) : RGB(225, 234, 246))
-                                 : (is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255));
-    COLORREF gh_border = is_gh_hover ? th->text_accent_blue : th->bar_border;
-    COLORREF gh_text = is_gh_hover ? th->text_accent_blue : th->text_primary;
-
-    HBRUSH br_gh = CreateSolidBrush(gh_bg);
-    HPEN pen_gh = CreatePen(PS_SOLID, 1, gh_border);
-    HPEN old_pen_gh = (HPEN)SelectObject(mem_dc, pen_gh);
-    HBRUSH old_br_gh = (HBRUSH)SelectObject(mem_dc, br_gh);
-    RoundRect(mem_dc, rc_pill.left, rc_pill.top, rc_pill.right, rc_pill.bottom, 16, 16);
-    SelectObject(mem_dc, old_br_gh);
-    SelectObject(mem_dc, old_pen_gh);
-    DeleteObject(br_gh);
-    DeleteObject(pen_gh);
-
-    /* Draw vector GitHub SVG logo */
-    draw_github_svg_logo(mem_dc, pill_x + 14, pill_y + 8, 18, gh_text);
-
-    /* Draw "Developed by Rizky Bayuu" text */
     SetBkMode(mem_dc, TRANSPARENT);
+    HFONT link_font = g_font_mono_bold ? g_font_mono_bold : g_font_primary_bold;
+
+    SIZE sz_dev = {0};
     SelectObject(mem_dc, g_font_primary_bold);
-    SetTextColor(mem_dc, gh_text);
-    RECT rc_gh_txt = { pill_x + 38, pill_y, pill_x + 242, pill_y + pill_h };
-    DrawTextA(mem_dc, "Developed by Rizky Bayuu", -1, &rc_gh_txt, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+    GetTextExtentPoint32A(mem_dc, dev_label, (int)strlen(dev_label), &sz_dev);
 
-    /* Divider */
-    HPEN pen_div = CreatePen(PS_SOLID, 1, is_gh_hover ? th->text_accent_blue : th->bar_border);
-    HPEN old_p_div = (HPEN)SelectObject(mem_dc, pen_div);
-    MoveToEx(mem_dc, pill_x + 246, pill_y + 7, NULL);
-    LineTo(mem_dc, pill_x + 246, pill_y + pill_h - 7);
-    SelectObject(mem_dc, old_p_div);
-    DeleteObject(pen_div);
+    SIZE sz_gh = {0}, sz_gl = {0};
+    SelectObject(mem_dc, link_font);
+    GetTextExtentPoint32A(mem_dc, gh_label, (int)strlen(gh_label), &sz_gh);
+    GetTextExtentPoint32A(mem_dc, gl_label, (int)strlen(gl_label), &sz_gl);
 
-    /* GitHub link mark */
-    SelectObject(mem_dc, g_font_mono_bold ? g_font_mono_bold : g_font_primary_bold);
-    RECT rc_gh_arr = { pill_x + 252, pill_y, pill_x + pill_w - 12, pill_y + pill_h };
-    DrawTextA(mem_dc, "GitHub >", -1, &rc_gh_arr, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+    int icon_sz = 16;
+    int pad_x = 13;
+    int icon_gap = 7;
+    int max_txt_w = (sz_gh.cx > sz_gl.cx) ? sz_gh.cx : sz_gl.cx;
+    int btn_w = pad_x * 2 + icon_sz + icon_gap + max_txt_w;
+    if (btn_w < 118) btn_w = 118;
+
+    int dev_gap = 14;
+    int btn_gap = 10;
+    int row_w = sz_dev.cx + dev_gap + btn_w + btn_gap + btn_w;
+    int row_x = (view_w - row_w) / 2;
+
+    SelectObject(mem_dc, g_font_primary_bold);
+    SetTextColor(mem_dc, th->text_secondary);
+    RECT rc_dev = { row_x, pill_y, row_x + sz_dev.cx, pill_y + pill_h };
+    DrawTextA(mem_dc, dev_label, -1, &rc_dev, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+    int gh_x = row_x + sz_dev.cx + dev_gap;
+    int gl_x = gh_x + btn_w + btn_gap;
+    g_splash_rc_github = (RECT){ gh_x, pill_y, gh_x + btn_w, pill_y + pill_h };
+    g_splash_rc_gitlab = (RECT){ gl_x, pill_y, gl_x + btn_w, pill_y + pill_h };
+
+    struct {
+        int id;
+        const char *label;
+        SIZE text_sz;
+        RECT rc;
+        COLORREF hover_bg;
+        COLORREF hover_border;
+        COLORREF hover_fg;
+    } repo_btns[2] = {
+        {
+            1, gh_label, sz_gh, g_splash_rc_github,
+            is_dark ? RGB(45, 52, 64) : RGB(225, 234, 246),
+            th->text_accent_blue,
+            th->text_accent_blue
+        },
+        {
+            5, gl_label, sz_gl, g_splash_rc_gitlab,
+            is_dark ? RGB(56, 40, 34) : RGB(254, 238, 228),
+            is_dark ? RGB(252, 125, 60) : RGB(226, 67, 41),
+            is_dark ? RGB(255, 155, 96) : RGB(198, 52, 26)
+        }
+    };
+
+    for (int i = 0; i < 2; ++i) {
+        bool is_btn_hover = (g_splash_hover_item == repo_btns[i].id);
+        COLORREF bg = is_btn_hover ? repo_btns[i].hover_bg
+                                   : (is_dark ? RGB(32, 36, 44) : RGB(255, 255, 255));
+        COLORREF border = is_btn_hover ? repo_btns[i].hover_border : th->bar_border;
+        COLORREF fg = is_btn_hover ? repo_btns[i].hover_fg : th->text_primary;
+
+        HBRUSH br_btn = CreateSolidBrush(bg);
+        HPEN pen_btn = CreatePen(PS_SOLID, 1, border);
+        HPEN old_pen_btn = (HPEN)SelectObject(mem_dc, pen_btn);
+        HBRUSH old_br_btn = (HBRUSH)SelectObject(mem_dc, br_btn);
+        RoundRect(mem_dc, repo_btns[i].rc.left, repo_btns[i].rc.top,
+                  repo_btns[i].rc.right, repo_btns[i].rc.bottom, 16, 16);
+        SelectObject(mem_dc, old_br_btn);
+        SelectObject(mem_dc, old_pen_btn);
+        DeleteObject(br_btn);
+        DeleteObject(pen_btn);
+
+        int content_w = icon_sz + icon_gap + repo_btns[i].text_sz.cx;
+        int content_x = repo_btns[i].rc.left + (btn_w - content_w) / 2;
+        int icon_y = pill_y + (pill_h - icon_sz) / 2;
+
+        if (repo_btns[i].id == 1) {
+            draw_github_svg_logo(mem_dc, content_x, icon_y, icon_sz, fg);
+        } else {
+            draw_gitlab_svg_logo(mem_dc, content_x, icon_y, icon_sz, fg);
+        }
+
+        SelectObject(mem_dc, link_font);
+        SetTextColor(mem_dc, fg);
+        RECT rc_lbl = { content_x + icon_sz + icon_gap, pill_y, repo_btns[i].rc.right - 6, pill_y + pill_h };
+        DrawTextA(mem_dc, repo_btns[i].label, -1, &rc_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+    }
 
     /* 3. Three Action Start Cards (New Canvas, Open Canvas, Map Manager) */
     int cards_start_x = (view_w - total_cards_w) / 2;
@@ -4516,23 +5377,29 @@ static void render_placed_overlays_prio(HDC mem_dc, const RECT *rc_canvas, const
     RenderOverlayItem items[MAX_CUTOUTS + MAX_SPRITES];
     int count = 0;
 
-    for (int i = 0; i < g_cutout_count; ++i) {
-        int p = overlay_effective_pri(g_cutouts[i].pri);
-        if (p < min_pri_filter || p > max_pri_filter) continue;
-        items[count].type = 0;
-        items[count].idx = i;
-        items[count].pri = p;
-        items[count].xml_order = g_cutouts[i].xml_order;
-        count++;
+    if (g_show_cutout) {
+        for (int i = 0; i < g_cutout_count; ++i) {
+            if (!zupather_should_render_when(g_cutouts[i].when_expr)) continue;
+            int p = overlay_effective_pri(g_cutouts[i].pri);
+            if (p < min_pri_filter || p > max_pri_filter) continue;
+            items[count].type = 0;
+            items[count].idx = i;
+            items[count].pri = p;
+            items[count].xml_order = g_cutouts[i].xml_order;
+            count++;
+        }
     }
-    for (int i = 0; i < g_sprite_count; ++i) {
-        int p = overlay_effective_pri(g_sprites[i].pri);
-        if (p < min_pri_filter || p > max_pri_filter) continue;
-        items[count].type = 1;
-        items[count].idx = i;
-        items[count].pri = p;
-        items[count].xml_order = g_sprites[i].xml_order;
-        count++;
+    if (g_show_sprite) {
+        for (int i = 0; i < g_sprite_count; ++i) {
+            if (!zupather_should_render_when(g_sprites[i].when_expr)) continue;
+            int p = overlay_effective_pri(g_sprites[i].pri);
+            if (p < min_pri_filter || p > max_pri_filter) continue;
+            items[count].type = 1;
+            items[count].idx = i;
+            items[count].pri = p;
+            items[count].xml_order = g_sprites[i].xml_order;
+            count++;
+        }
     }
 
     /* Sort ascending by (pri, xml_order) so Cutout and Sprite share an identical Z hierarchy */
@@ -4717,9 +5584,16 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
 
     /* 1. Workspace Background */
     RECT rc_work = {0, TOOLBAR_HEIGHT, client_w, TOOLBAR_HEIGHT + work_h};
-    HBRUSH bg_brush = CreateSolidBrush(th->workspace_bg);
-    FillRect(mem_dc, &rc_work, bg_brush);
-    DeleteObject(bg_brush);
+    if (s_scene_bits) {
+        fill_rect_bgra_direct(s_scene_bits, client_w, client_w, client_h,
+                              rc_work.left, rc_work.top, rc_work.right, rc_work.bottom, th->workspace_bg);
+        g_active_scene_gdi_dirty = false;
+    } else {
+        HBRUSH bg_brush = CreateSolidBrush(th->workspace_bg);
+        FillRect(mem_dc, &rc_work, bg_brush);
+        DeleteObject(bg_brush);
+        g_active_scene_gdi_dirty = true;
+    }
 
     if (!g_has_canvas) {
         SetBkMode(mem_dc, TRANSPARENT);
@@ -4739,6 +5613,10 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
         DrawTextA(mem_dc, "Press Ctrl+N to create a new canvas, Ctrl+O to open an existing project, or Ctrl+Shift+M for Map Manager", -1, &rc_text2, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
         SelectObject(mem_dc, old_f);
+
+        if (g_hud_tool_tooltip.active && g_hud_tool_tooltip.anchor_below) {
+            render_hud_tool_tooltip(mem_dc, client_w, th);
+        }
 
         BitBlt(hdc, 0, TOOLBAR_HEIGHT, client_w, work_h, mem_dc, 0, TOOLBAR_HEIGHT, SRCCOPY);
         g_active_scene_dc   = NULL;
@@ -4762,10 +5640,17 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
     }
 
     /* 3 & 4 & 5. Canvas Body Sheet + Single-Pass Background Artwork (50% overflow outside + 100% clipped inside) */
-    HBRUSH canvas_brush = CreateSolidBrush(th->canvas_bg);
-    FillRect(mem_dc, &rc_canvas, canvas_brush);
-    DeleteObject(canvas_brush);
-    g_active_scene_gdi_dirty = true;
+    if (s_scene_bits) {
+        fill_rect_bgra_direct(s_scene_bits, client_w, client_w, client_h,
+                              ZP_IMAX(0, rc_canvas.left), ZP_IMAX(TOOLBAR_HEIGHT, rc_canvas.top),
+                              ZP_IMIN(client_w, rc_canvas.right), ZP_IMIN(TOOLBAR_HEIGHT + work_h, rc_canvas.bottom),
+                              th->canvas_bg);
+    } else {
+        HBRUSH canvas_brush = CreateSolidBrush(th->canvas_bg);
+        FillRect(mem_dc, &rc_canvas, canvas_brush);
+        DeleteObject(canvas_brush);
+        g_active_scene_gdi_dirty = true;
+    }
 
     if (g_has_bg_image && g_canvas_img.hbm) {
         int place_x = 0, place_y = 0, place_w = g_canvas_img.width, place_h = g_canvas_img.height;
@@ -4828,11 +5713,12 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
     /* 6. Placed BackgroundAlpha Elements (Bottom-most overlay layer) */
     int hovered_ba_idx = -1;
     int adjusting_ba_idx = -1;
-    if (!g_level_preview_active) {
+    if (g_show_bgalpha) {
         load_default_bgalpha_sprite();
         bool is_dark = (g_current_theme == THEME_DARK);
         for (int i = 0; i < g_bg_alpha_count; ++i) {
             LevelBackgroundAlpha *ba = &g_bg_alphas[i];
+            if (!zupather_should_render_when(ba->when_expr)) continue;
             HDC ba_hdc = ba->has_img ? ba->img.hdc_mem : (g_has_default_bgalpha_img ? g_default_bgalpha_img.hdc_mem : NULL);
             int img_w = ba->has_img ? ba->img.width : (g_has_default_bgalpha_img ? g_default_bgalpha_img.width : 160);
             int img_h = ba->has_img ? ba->img.height : (g_has_default_bgalpha_img ? g_default_bgalpha_img.height : 140);
@@ -4912,45 +5798,32 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
         }
     }
 
-    /* 7. Low-Priority Sprites & Cutouts (pri < 10: Under coins, frog, grid, and curves) */
+    /* 7. Low-Priority Layers (pri <= 9: Under coins, frog, grid, and curves) */
     int hovered_sp_idx = -1;
     int adjusting_sp_idx = -1;
     int hovered_co_idx = -1;
     int adjusting_co_idx = -1;
-    if (!g_level_preview_active) {
+    if (g_show_rolling_balls) {
+        render_level_preview_simulation(mem_dc, &rc_canvas, th, -99999, 9,
+                                        &hovered_co_idx, &adjusting_co_idx,
+                                        &hovered_sp_idx, &adjusting_sp_idx);
+    } else {
         render_placed_overlays_prio(mem_dc, &rc_canvas, th, 0, 9,
                                     &hovered_co_idx, &adjusting_co_idx,
                                     &hovered_sp_idx, &adjusting_sp_idx);
     }
 
-    /* 8. Placed Coins / Treasure Points (Edit Mode: under high-priority layers & hover tooltips) */
-    if (!g_level_preview_active) {
-        render_placed_coins(mem_dc, &rc_canvas, th);
-    }
+    /* 8. Placed Coins / Treasure Points (always respects g_show_coin & variant when) */
+    render_placed_coins(mem_dc, &rc_canvas, th);
 
-    /* 9. Placed Frog (Edit Mode: under high-priority layers & hover tooltips) */
-    if (!g_level_preview_active) {
-        render_placed_frog(mem_dc, &rc_canvas, th);
-    }
+    /* 9. Placed Frog (always respects g_show_frog) */
+    render_placed_frog(mem_dc, &rc_canvas, th);
 
     /* 11. Adaptive Grid Rendering (Rendered IN FRONT OF placed elements, strictly under hover badges and curves) */
     if (g_show_grid) {
         int step_major = 40;
         int step_minor = 20;
         get_adaptive_grid_steps(g_zoom, &step_major, &step_minor);
-
-        HPEN pen_ws_major = CreatePen(PS_SOLID, 1, th->workspace_grid_major);
-        HPEN pen_ws_minor = CreatePen(PS_SOLID, 1, th->workspace_grid_minor);
-        HPEN pen_cv_major = CreatePen(PS_SOLID, 1, th->canvas_grid_major);
-        HPEN pen_cv_minor = CreatePen(PS_SOLID, 1, th->canvas_grid_minor);
-        HPEN old_pen = (HPEN)GetCurrentObject(mem_dc, OBJ_PEN);
-
-        /* 11.1 Outside Grid (Strictly clipped to workspace excluding canvas) */
-        HRGN hrgn_total = CreateRectRgn(0, TOOLBAR_HEIGHT, client_w, TOOLBAR_HEIGHT + work_h);
-        HRGN hrgn_cv = CreateRectRgn(rc_canvas.left, rc_canvas.top, rc_canvas.right, rc_canvas.bottom);
-        HRGN hrgn_outside = CreateRectRgn(0, 0, 0, 0);
-        CombineRgn(hrgn_outside, hrgn_total, hrgn_cv, RGN_DIFF);
-        SelectClipRgn(mem_dc, hrgn_outside);
 
         float min_cx = ((float)0 - (float)rc_canvas.left) / g_zoom;
         float max_cx = ((float)client_w - (float)rc_canvas.left) / g_zoom;
@@ -4962,52 +5835,117 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
         int start_cy = (int)floorf(min_cy / (float)step_minor) * step_minor;
         int end_cy   = (int)ceilf(max_cy / (float)step_minor) * step_minor;
 
-        for (int cx = start_cx; cx <= end_cx; cx += step_minor) {
-            int sx = rc_canvas.left + (int)roundf((float)cx * g_zoom);
-            if (sx < 0 || sx > client_w) continue;
-            SelectObject(mem_dc, (cx % step_major == 0) ? pen_ws_major : pen_ws_minor);
-            MoveToEx(mem_dc, sx, TOOLBAR_HEIGHT, NULL);
-            LineTo(mem_dc, sx, TOOLBAR_HEIGHT + work_h);
+        if (g_active_scene_bits && g_active_scene_w == client_w && g_active_scene_h == client_h) {
+            scene_flush_gdi_if_needed();
+            #define ZP_GRID_BGRA(c) (0xFF000000u | ((uint32_t)GetRValue(c) << 16) | ((uint32_t)GetGValue(c) << 8) | (uint32_t)GetBValue(c))
+            uint32_t col_ws_major = ZP_GRID_BGRA(th->workspace_grid_major);
+            uint32_t col_ws_minor = ZP_GRID_BGRA(th->workspace_grid_minor);
+            uint32_t col_cv_major = ZP_GRID_BGRA(th->canvas_grid_major);
+            uint32_t col_cv_minor = ZP_GRID_BGRA(th->canvas_grid_minor);
+            #undef ZP_GRID_BGRA
+
+            int ws_top = TOOLBAR_HEIGHT;
+            int ws_bot = ZP_IMIN(client_h, TOOLBAR_HEIGHT + work_h);
+            int cv_l = ZP_IMAX(0, rc_canvas.left);
+            int cv_t = ZP_IMAX(ws_top, rc_canvas.top);
+            int cv_r = ZP_IMIN(client_w, rc_canvas.right);
+            int cv_b = ZP_IMIN(ws_bot, rc_canvas.bottom);
+            bool has_cv = (cv_r > cv_l && cv_b > cv_t);
+
+            for (int cx = start_cx; cx <= end_cx; cx += step_minor) {
+                int sx = rc_canvas.left + (int)roundf((float)cx * g_zoom);
+                if (sx < 0 || sx >= client_w) continue;
+                uint32_t col = (cx % step_major == 0) ? col_ws_major : col_ws_minor;
+                if (has_cv && sx >= cv_l && sx < cv_r) {
+                    for (int y = ws_top; y < cv_t; ++y) g_active_scene_bits[(size_t)y * (size_t)client_w + sx] = col;
+                    for (int y = cv_b; y < ws_bot; ++y) g_active_scene_bits[(size_t)y * (size_t)client_w + sx] = col;
+                } else {
+                    for (int y = ws_top; y < ws_bot; ++y) g_active_scene_bits[(size_t)y * (size_t)client_w + sx] = col;
+                }
+            }
+            for (int cy = start_cy; cy <= end_cy; cy += step_minor) {
+                int sy = rc_canvas.top + (int)roundf((float)cy * g_zoom);
+                if (sy < ws_top || sy >= ws_bot) continue;
+                uint32_t col = (cy % step_major == 0) ? col_ws_major : col_ws_minor;
+                uint32_t *row = g_active_scene_bits + (size_t)sy * (size_t)client_w;
+                if (has_cv && sy >= cv_t && sy < cv_b) {
+                    for (int x = 0; x < cv_l; ++x) row[x] = col;
+                    for (int x = cv_r; x < client_w; ++x) row[x] = col;
+                } else {
+                    for (int x = 0; x < client_w; ++x) row[x] = col;
+                }
+            }
+            if (has_cv) {
+                for (int cx = 0; cx <= g_canvas_w; cx += step_minor) {
+                    int sx = rc_canvas.left + (int)roundf((float)cx * g_zoom);
+                    if (sx < cv_l || sx >= cv_r) continue;
+                    uint32_t col = (cx % step_major == 0) ? col_cv_major : col_cv_minor;
+                    for (int y = cv_t; y < cv_b; ++y) g_active_scene_bits[(size_t)y * (size_t)client_w + sx] = col;
+                }
+                for (int cy = 0; cy <= g_canvas_h; cy += step_minor) {
+                    int sy = rc_canvas.top + (int)roundf((float)cy * g_zoom);
+                    if (sy < cv_t || sy >= cv_b) continue;
+                    uint32_t col = (cy % step_major == 0) ? col_cv_major : col_cv_minor;
+                    uint32_t *row = g_active_scene_bits + (size_t)sy * (size_t)client_w;
+                    for (int x = cv_l; x < cv_r; ++x) row[x] = col;
+                }
+            }
+        } else {
+            HPEN pen_ws_major = CreatePen(PS_SOLID, 1, th->workspace_grid_major);
+            HPEN pen_ws_minor = CreatePen(PS_SOLID, 1, th->workspace_grid_minor);
+            HPEN pen_cv_major = CreatePen(PS_SOLID, 1, th->canvas_grid_major);
+            HPEN pen_cv_minor = CreatePen(PS_SOLID, 1, th->canvas_grid_minor);
+            HPEN old_pen = (HPEN)GetCurrentObject(mem_dc, OBJ_PEN);
+
+            HRGN hrgn_total = CreateRectRgn(0, TOOLBAR_HEIGHT, client_w, TOOLBAR_HEIGHT + work_h);
+            HRGN hrgn_cv = CreateRectRgn(rc_canvas.left, rc_canvas.top, rc_canvas.right, rc_canvas.bottom);
+            HRGN hrgn_outside = CreateRectRgn(0, 0, 0, 0);
+            CombineRgn(hrgn_outside, hrgn_total, hrgn_cv, RGN_DIFF);
+            SelectClipRgn(mem_dc, hrgn_outside);
+
+            for (int cx = start_cx; cx <= end_cx; cx += step_minor) {
+                int sx = rc_canvas.left + (int)roundf((float)cx * g_zoom);
+                if (sx < 0 || sx > client_w) continue;
+                SelectObject(mem_dc, (cx % step_major == 0) ? pen_ws_major : pen_ws_minor);
+                MoveToEx(mem_dc, sx, TOOLBAR_HEIGHT, NULL);
+                LineTo(mem_dc, sx, TOOLBAR_HEIGHT + work_h);
+            }
+            for (int cy = start_cy; cy <= end_cy; cy += step_minor) {
+                int sy = rc_canvas.top + (int)roundf((float)cy * g_zoom);
+                if (sy < TOOLBAR_HEIGHT || sy > TOOLBAR_HEIGHT + work_h) continue;
+                SelectObject(mem_dc, (cy % step_major == 0) ? pen_ws_major : pen_ws_minor);
+                MoveToEx(mem_dc, 0, sy, NULL);
+                LineTo(mem_dc, client_w, sy);
+            }
+
+            SelectClipRgn(mem_dc, hrgn_cv);
+            for (int cx = 0; cx <= g_canvas_w; cx += step_minor) {
+                int sx = rc_canvas.left + (int)roundf((float)cx * g_zoom);
+                SelectObject(mem_dc, (cx % step_major == 0) ? pen_cv_major : pen_cv_minor);
+                MoveToEx(mem_dc, sx, rc_canvas.top, NULL);
+                LineTo(mem_dc, sx, rc_canvas.bottom);
+            }
+            for (int cy = 0; cy <= g_canvas_h; cy += step_minor) {
+                int sy = rc_canvas.top + (int)roundf((float)cy * g_zoom);
+                SelectObject(mem_dc, (cy % step_major == 0) ? pen_cv_major : pen_cv_minor);
+                MoveToEx(mem_dc, rc_canvas.left, sy, NULL);
+                LineTo(mem_dc, rc_canvas.right, sy);
+            }
+
+            SelectClipRgn(mem_dc, NULL);
+            SelectObject(mem_dc, old_pen);
+            DeleteObject(pen_ws_major);
+            DeleteObject(pen_ws_minor);
+            DeleteObject(pen_cv_major);
+            DeleteObject(pen_cv_minor);
+            DeleteObject(hrgn_outside);
+            DeleteObject(hrgn_total);
+            DeleteObject(hrgn_cv);
         }
-
-        for (int cy = start_cy; cy <= end_cy; cy += step_minor) {
-            int sy = rc_canvas.top + (int)roundf((float)cy * g_zoom);
-            if (sy < TOOLBAR_HEIGHT || sy > TOOLBAR_HEIGHT + work_h) continue;
-            SelectObject(mem_dc, (cy % step_major == 0) ? pen_ws_major : pen_ws_minor);
-            MoveToEx(mem_dc, 0, sy, NULL);
-            LineTo(mem_dc, client_w, sy);
-        }
-
-        /* 11.2 Inside Grid (Strictly clipped inside canvas, drawn on top of canvas bg & elements) */
-        SelectClipRgn(mem_dc, hrgn_cv);
-
-        for (int cx = 0; cx <= g_canvas_w; cx += step_minor) {
-            int sx = rc_canvas.left + (int)roundf((float)cx * g_zoom);
-            SelectObject(mem_dc, (cx % step_major == 0) ? pen_cv_major : pen_cv_minor);
-            MoveToEx(mem_dc, sx, rc_canvas.top, NULL);
-            LineTo(mem_dc, sx, rc_canvas.bottom);
-        }
-
-        for (int cy = 0; cy <= g_canvas_h; cy += step_minor) {
-            int sy = rc_canvas.top + (int)roundf((float)cy * g_zoom);
-            SelectObject(mem_dc, (cy % step_major == 0) ? pen_cv_major : pen_cv_minor);
-            MoveToEx(mem_dc, rc_canvas.left, sy, NULL);
-            LineTo(mem_dc, rc_canvas.right, sy);
-        }
-
-        SelectClipRgn(mem_dc, NULL);
-        SelectObject(mem_dc, old_pen);
-        DeleteObject(pen_ws_major);
-        DeleteObject(pen_ws_minor);
-        DeleteObject(pen_cv_major);
-        DeleteObject(pen_cv_minor);
-        DeleteObject(hrgn_outside);
-        DeleteObject(hrgn_total);
-        DeleteObject(hrgn_cv);
     }
 
     /* 12. Center Crosshair */
-    if (!g_level_preview_active) {
+    {
         HPEN center_pen = CreatePen(PS_SOLID, 1, th->canvas_crosshair);
         HPEN old_pen = (HPEN)SelectObject(mem_dc, center_pen);
         int center_sx = rc_canvas.left + (int)roundf((float)g_canvas_w * 0.5f * g_zoom);
@@ -5029,21 +5967,45 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
     DeleteObject(border_pen);
     g_active_scene_gdi_dirty = true;
 
-    /* 14. Bezier Curve Paths, Anchors, and Handles (Edit Mode) OR Simulation (Preview Mode) */
-    if (!g_level_preview_active) {
+    /* 14. Bezier Curve Paths, Skulls, and High-Priority Overlays / Rolling Balls (pri >= 10) */
+    if (!g_show_rolling_balls && g_show_skull && g_path_count > 0) {
+        if (!g_has_skull_img) load_level_preview_assets();
+        if (g_has_skull_img) {
+            MergedPreviewSkull edit_skulls[MAX_PATHS];
+            int edit_skull_cnt = collect_merged_preview_skulls(edit_skulls, MAX_PATHS);
+            for (int s = 0; s < edit_skull_cnt; ++s) {
+                float scx = (float)rc_canvas.left + edit_skulls[s].x * g_zoom;
+                float scy = (float)rc_canvas.top + edit_skulls[s].y * g_zoom;
+                draw_rotated_image_fast(mem_dc, &g_skull_img, scx, scy,
+                                        edit_skulls[s].angle, g_zoom, 225,
+                                        edit_skulls[s].x, edit_skulls[s].y,
+                                        edit_skulls[s].prio, g_show_cutout);
+            }
+        }
+    }
+    if (g_show_curve) {
         render_bezier_curves(mem_dc, &rc_canvas, client_w, work_h, th);
-        g_active_scene_gdi_dirty = true;
+    }
+    g_active_scene_gdi_dirty = true;
 
-        /* 14.1 High-Priority Layers (pri >= 10): Rendered ON TOP of frog, coins, and curves to occlude them! */
+    /* 14.1 High-Priority Layers (pri >= 10): Rendered ON TOP of frog, coins, and curves */
+    if (g_show_rolling_balls) {
+        render_level_preview_simulation(mem_dc, &rc_canvas, th, 10, 99999,
+                                        &hovered_co_idx, &adjusting_co_idx,
+                                        &hovered_sp_idx, &adjusting_sp_idx);
+    } else {
         render_placed_overlays_prio(mem_dc, &rc_canvas, th, 10, 99999,
                                     &hovered_co_idx, &adjusting_co_idx,
                                     &hovered_sp_idx, &adjusting_sp_idx);
-    } else {
-        render_level_preview_simulation(mem_dc, &rc_canvas, th);
     }
 
-    /* 15. Placed Elements Hover Badges and Brackets (Always in front of grid) */
-    if (!g_level_preview_active) {
+    /* 14.2 Hover Brushes & Curve Cursor Badges (Rendered ON TOP of all overlays >= 10!) */
+    if (g_show_curve) {
+        render_curve_hover_overlays(mem_dc, &rc_canvas, client_w, work_h, th);
+    }
+
+    /* 15. Placed Elements Hover Badges and Brackets (Always in front of grid & overlays) */
+    {
         render_placed_frog_hover_badge(mem_dc, &rc_canvas, th);
         render_placed_coin_hover_badge(mem_dc, &rc_canvas, th);
 
@@ -5059,14 +6021,16 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
 
             draw_topleft_corner_brackets(mem_dc, sx, sy, sw, sh, th->text_accent_blue);
             if (hovered_co_idx >= 0) {
-                char co_badge[128];
+                char co_badge[192];
                 const char *c_id = co->image_name[0] ? co->image_name : ((g_cutout_count == 1) ? "tunnel" : "tunnel1");
                 if (co->blend_mode > 0 && co->blend_mode < BLEND_MODE_COUNT) {
-                    snprintf(co_badge, sizeof(co_badge), "Cutout ID: %s | Pri: %d | Blend: %s (#%d) [X: %d, Y: %d]",
-                             c_id, overlay_effective_pri(co->pri), get_zuma_blend_mode_name(co->blend_mode), idx + 1, co->x, co->y);
+                    snprintf(co_badge, sizeof(co_badge), "Cutout ID: %s | Pri: %d | Blend: %s (#%d) [X: %d, Y: %d]%s%s",
+                             c_id, overlay_effective_pri(co->pri), get_zuma_blend_mode_name(co->blend_mode), idx + 1, co->x, co->y,
+                             co->when_expr[0] ? " | when: " : "", co->when_expr[0] ? co->when_expr : "");
                 } else {
-                    snprintf(co_badge, sizeof(co_badge), "Cutout ID: %s | Pri: %d (#%d) [X: %d, Y: %d]",
-                             c_id, overlay_effective_pri(co->pri), idx + 1, co->x, co->y);
+                    snprintf(co_badge, sizeof(co_badge), "Cutout ID: %s | Pri: %d (#%d) [X: %d, Y: %d]%s%s",
+                             c_id, overlay_effective_pri(co->pri), idx + 1, co->x, co->y,
+                             co->when_expr[0] ? " | when: " : "", co->when_expr[0] ? co->when_expr : "");
                 }
                 int badge_y = (sy - 24 >= rc_canvas.top + 4) ? (sy - 24) : (sy + sh + 8);
                 render_coord_badge(mem_dc, sx + sw / 2, badge_y, co_badge, th);
@@ -5085,18 +6049,20 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
 
             draw_topleft_corner_brackets(mem_dc, sx, sy, sw, sh, th->text_accent_blue);
             if (hovered_sp_idx >= 0) {
-                char sp_badge[128];
+                char sp_badge[192];
                 int s_pri = overlay_effective_pri(sp->pri);
                 bool is_overlay = (s_pri >= 10);
                 const char *type_name = is_overlay ? "Overlay" : "Sprite";
                 const char *def_id = is_overlay ? "overlay" : "sprite";
                 const char *s_id = sp->image_name[0] ? sp->image_name : def_id;
                 if (sp->blend_mode > 0 && sp->blend_mode < BLEND_MODE_COUNT) {
-                    snprintf(sp_badge, sizeof(sp_badge), "%s ID: %s | Pri: %d | Blend: %s (#%d) [X: %d, Y: %d]",
-                             type_name, s_id, s_pri, get_zuma_blend_mode_name(sp->blend_mode), idx + 1, sp->x, sp->y);
+                    snprintf(sp_badge, sizeof(sp_badge), "%s ID: %s | Pri: %d | Blend: %s (#%d) [X: %d, Y: %d]%s%s",
+                             type_name, s_id, s_pri, get_zuma_blend_mode_name(sp->blend_mode), idx + 1, sp->x, sp->y,
+                             sp->when_expr[0] ? " | when: " : "", sp->when_expr[0] ? sp->when_expr : "");
                 } else {
-                    snprintf(sp_badge, sizeof(sp_badge), "%s ID: %s | Pri: %d (#%d) [X: %d, Y: %d]",
-                             type_name, s_id, s_pri, idx + 1, sp->x, sp->y);
+                    snprintf(sp_badge, sizeof(sp_badge), "%s ID: %s | Pri: %d (#%d) [X: %d, Y: %d]%s%s",
+                             type_name, s_id, s_pri, idx + 1, sp->x, sp->y,
+                             sp->when_expr[0] ? " | when: " : "", sp->when_expr[0] ? sp->when_expr : "");
                 }
                 int badge_y = (sy - 24 >= rc_canvas.top + 4) ? (sy - 24) : (sy + sh + 8);
                 render_coord_badge(mem_dc, sx + sw / 2, badge_y, sp_badge, th);
@@ -5115,10 +6081,11 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
 
             draw_topleft_corner_brackets(mem_dc, sx, sy, sw, sh, th->text_accent_blue);
             if (hovered_ba_idx >= 0) {
-                char ba_badge[128];
+                char ba_badge[192];
                 const char *b_id = ba->image_name[0] ? ba->image_name : ((g_bg_alpha_count == 1) ? "quake" : "quake1");
-                snprintf(ba_badge, sizeof(ba_badge), "BgAlpha ID: %s | Vx: %d, Vy: %d (#%d) [X: %d, Y: %d]",
-                         b_id, ba->vx, ba->vy, idx + 1, ba->x, ba->y);
+                snprintf(ba_badge, sizeof(ba_badge), "BgAlpha ID: %s | Vx: %d, Vy: %d (#%d) [X: %d, Y: %d]%s%s",
+                         b_id, ba->vx, ba->vy, idx + 1, ba->x, ba->y,
+                         ba->when_expr[0] ? " | when: " : "", ba->when_expr[0] ? ba->when_expr : "");
                 int badge_y = (sy - 24 >= rc_canvas.top + 4) ? (sy - 24) : (sy + sh + 8);
                 render_coord_badge(mem_dc, sx + sw / 2, badge_y, ba_badge, th);
             }
@@ -5138,8 +6105,12 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             GdiAlphaBlend(mem_dc, fx, fy, fw, fh,
                           g_frog_img.hdc_mem, 0, 0, g_frog_img.width, g_frog_img.height, bf_ghost);
 
+            bool is_outside = (g_canvas_mouse_x < 0.0f || g_canvas_mouse_x > (float)g_canvas_w ||
+                               g_canvas_mouse_y < 0.0f || g_canvas_mouse_y > (float)g_canvas_h);
+            COLORREF g_col = is_outside ? th->text_accent_red : th->text_accent_blue;
+
             /* Center reticle at cursor position for pixel-perfect placement */
-            HPEN ghost_pen = CreatePen(PS_SOLID, 1, th->text_accent_blue);
+            HPEN ghost_pen = CreatePen(PS_SOLID, 1, g_col);
             HPEN old_pen_g = (HPEN)SelectObject(mem_dc, ghost_pen);
             MoveToEx(mem_dc, g_mouse_screen_x - 10, g_mouse_screen_y, NULL);
             LineTo(mem_dc, g_mouse_screen_x + 11, g_mouse_screen_y);
@@ -5147,6 +6118,13 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             LineTo(mem_dc, g_mouse_screen_x, g_mouse_screen_y + 11);
             SelectObject(mem_dc, old_pen_g);
             DeleteObject(ghost_pen);
+
+            char fg_badge[96];
+            snprintf(fg_badge, sizeof(fg_badge), "Frog [%d, %d]%s",
+                     (int)roundf(g_canvas_mouse_x), (int)roundf(g_canvas_mouse_y),
+                     is_outside ? " (Off-Canvas)" : "");
+            render_coord_badge_ex(mem_dc, g_mouse_screen_x, g_mouse_screen_y - fh / 2 - 20,
+                                  fg_badge, th, g_col, is_outside ? th->text_accent_red : th->text_primary);
         }
     }
 
@@ -5161,15 +6139,19 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             int cy = g_mouse_screen_y - ch / 2;
 
             int rows = (coin_h > 0) ? (g_coin_img.height / coin_h) : 1;
-            int cel = (rows > 1) ? (rows / 2) : 0;
+            int cel = (rows > 1) ? ((int)(g_coin_anim_elapsed_ms / 40u) % rows) : 0;
             int src_y = cel * coin_h;
 
             BLENDFUNCTION bf_ghost = { AC_SRC_OVER, 0, 64, AC_SRC_ALPHA };
             GdiAlphaBlend(mem_dc, cx, cy, cw, ch,
                           g_coin_img.hdc_mem, 0, src_y, coin_w, coin_h, bf_ghost);
 
+            bool is_outside = (g_canvas_mouse_x < 0.0f || g_canvas_mouse_x > (float)g_canvas_w ||
+                               g_canvas_mouse_y < 0.0f || g_canvas_mouse_y > (float)g_canvas_h);
+            COLORREF g_col = is_outside ? th->text_accent_red : th->text_accent_blue;
+
             /* Center reticle at cursor position for pixel-perfect placement */
-            HPEN ghost_pen = CreatePen(PS_SOLID, 1, th->text_accent_blue);
+            HPEN ghost_pen = CreatePen(PS_SOLID, 1, g_col);
             HPEN old_pen_g = (HPEN)SelectObject(mem_dc, ghost_pen);
             MoveToEx(mem_dc, g_mouse_screen_x - 10, g_mouse_screen_y, NULL);
             LineTo(mem_dc, g_mouse_screen_x + 11, g_mouse_screen_y);
@@ -5177,6 +6159,13 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             LineTo(mem_dc, g_mouse_screen_x, g_mouse_screen_y + 11);
             SelectObject(mem_dc, old_pen_g);
             DeleteObject(ghost_pen);
+
+            char cn_badge[96];
+            snprintf(cn_badge, sizeof(cn_badge), "Coin [%d, %d]%s",
+                     (int)roundf(g_canvas_mouse_x), (int)roundf(g_canvas_mouse_y),
+                     is_outside ? " (Off-Canvas)" : "");
+            render_coord_badge_ex(mem_dc, g_mouse_screen_x, g_mouse_screen_y - ch / 2 - 20,
+                                  cn_badge, th, g_col, is_outside ? th->text_accent_red : th->text_primary);
         }
     }
 
@@ -5206,8 +6195,12 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             GdiAlphaBlend(mem_dc, sx, sy, sw, sh,
                           co_hdc, 0, 0, img_w, img_h, bf_ghost);
 
+            bool is_outside = (g_canvas_mouse_x < 0.0f || g_canvas_mouse_x > (float)g_canvas_w ||
+                               g_canvas_mouse_y < 0.0f || g_canvas_mouse_y > (float)g_canvas_h);
+            COLORREF g_col = is_outside ? th->text_accent_red : th->text_accent_blue;
+
             /* Top-left corner indicator for pixel-perfect placement */
-            HPEN ghost_pen = CreatePen(PS_SOLID, 1, th->text_accent_blue);
+            HPEN ghost_pen = CreatePen(PS_SOLID, 1, g_col);
             HPEN old_pen_g = (HPEN)SelectObject(mem_dc, ghost_pen);
             MoveToEx(mem_dc, sx - 1, sy - 1, NULL);
             LineTo(mem_dc, sx + 15, sy - 1);
@@ -5216,9 +6209,11 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             SelectObject(mem_dc, old_pen_g);
             DeleteObject(ghost_pen);
 
-            char pri_badge[32];
-            snprintf(pri_badge, sizeof(pri_badge), "Pri: %d", g_overlay_current_prio);
-            render_coord_badge(mem_dc, sx + 24, sy - 12, pri_badge, th);
+            char pri_badge[64];
+            snprintf(pri_badge, sizeof(pri_badge), "Pri: %d%s", g_overlay_current_prio,
+                     is_outside ? " (Off-Canvas)" : "");
+            render_coord_badge_ex(mem_dc, sx + 24, sy - 12, pri_badge, th, g_col,
+                                  is_outside ? th->text_accent_red : th->text_primary);
         }
     }
 
@@ -5248,8 +6243,12 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             GdiAlphaBlend(mem_dc, sx, sy, sw, sh,
                           sp_hdc, 0, 0, img_w, img_h, bf_ghost);
 
+            bool is_outside = (g_canvas_mouse_x < 0.0f || g_canvas_mouse_x > (float)g_canvas_w ||
+                               g_canvas_mouse_y < 0.0f || g_canvas_mouse_y > (float)g_canvas_h);
+            COLORREF g_col = is_outside ? th->text_accent_red : th->text_accent_blue;
+
             /* Top-left corner indicator for pixel-perfect placement */
-            HPEN ghost_pen = CreatePen(PS_SOLID, 1, th->text_accent_blue);
+            HPEN ghost_pen = CreatePen(PS_SOLID, 1, g_col);
             HPEN old_pen_g = (HPEN)SelectObject(mem_dc, ghost_pen);
             MoveToEx(mem_dc, sx - 1, sy - 1, NULL);
             LineTo(mem_dc, sx + 15, sy - 1);
@@ -5258,9 +6257,11 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             SelectObject(mem_dc, old_pen_g);
             DeleteObject(ghost_pen);
 
-            char pri_badge[32];
-            snprintf(pri_badge, sizeof(pri_badge), "Pri: %d", g_overlay_current_prio);
-            render_coord_badge(mem_dc, sx + 24, sy - 12, pri_badge, th);
+            char pri_badge[64];
+            snprintf(pri_badge, sizeof(pri_badge), "Pri: %d%s", g_overlay_current_prio,
+                     is_outside ? " (Off-Canvas)" : "");
+            render_coord_badge_ex(mem_dc, sx + 24, sy - 12, pri_badge, th, g_col,
+                                  is_outside ? th->text_accent_red : th->text_primary);
         }
     }
 
@@ -5290,8 +6291,12 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             GdiAlphaBlend(mem_dc, sx, sy, sw, sh,
                           ba_hdc, 0, 0, img_w, img_h, bf_ghost);
 
+            bool is_outside = (g_canvas_mouse_x < 0.0f || g_canvas_mouse_x > (float)g_canvas_w ||
+                               g_canvas_mouse_y < 0.0f || g_canvas_mouse_y > (float)g_canvas_h);
+            COLORREF g_col = is_outside ? th->text_accent_red : th->text_accent_blue;
+
             /* Top-left corner indicator for pixel-perfect placement */
-            HPEN ghost_pen = CreatePen(PS_SOLID, 1, th->text_accent_blue);
+            HPEN ghost_pen = CreatePen(PS_SOLID, 1, g_col);
             HPEN old_pen_g = (HPEN)SelectObject(mem_dc, ghost_pen);
             MoveToEx(mem_dc, sx - 1, sy - 1, NULL);
             LineTo(mem_dc, sx + 15, sy - 1);
@@ -5300,9 +6305,12 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             SelectObject(mem_dc, old_pen_g);
             DeleteObject(ghost_pen);
 
-            char pos_badge[32];
-            snprintf(pos_badge, sizeof(pos_badge), "[X: %d, Y: %d]", (int)roundf(g_canvas_mouse_x), (int)roundf(g_canvas_mouse_y));
-            render_coord_badge(mem_dc, sx + 36, sy - 12, pos_badge, th);
+            char pos_badge[64];
+            snprintf(pos_badge, sizeof(pos_badge), "[X: %d, Y: %d]%s",
+                     (int)roundf(g_canvas_mouse_x), (int)roundf(g_canvas_mouse_y),
+                     is_outside ? " (Off-Canvas)" : "");
+            render_coord_badge_ex(mem_dc, sx + 36, sy - 12, pos_badge, th, g_col,
+                                  is_outside ? th->text_accent_red : th->text_primary);
         }
     }
 
@@ -5347,9 +6355,7 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
     }
 
     /* 9.4.7 Canvas Objects Selection Marquee Box */
-    if (!g_level_preview_active) {
-        render_object_marquee_box(mem_dc, th);
-    }
+    render_object_marquee_box(mem_dc, th);
 
     /* 9.5 Floating Workspace HUD Panels (Canvas Mode vs Curve Mode vs Overlay Mode vs Element Mode vs Preview Mode) */
     bool need_prio_edit = (g_mode_curve && g_curve_submode == CURVE_SUBMODE_PRIORITY && !g_hud_mode_collapsed) ||
@@ -5359,9 +6365,20 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
         ShowWindow(g_edit_prio, SW_HIDE);
     }
 
+    bool need_opacity_edit = (g_mode_overlay && g_has_canvas && !g_hud_overlay_collapsed &&
+                              (g_placing_sprite || get_active_selected_sprite_idx() >= 0));
+    if (!need_opacity_edit && g_edit_overlay_opacity && IsWindowVisible(g_edit_overlay_opacity)) {
+        ShowWindow(g_edit_overlay_opacity, SW_HIDE);
+    }
+
     bool need_clamp_edit = (g_mode_curve && g_curve_submode == CURVE_SUBMODE_CLAMP && !g_hud_mode_collapsed);
     if (!need_clamp_edit && g_edit_clamp_dist && IsWindowVisible(g_edit_clamp_dist)) {
         ShowWindow(g_edit_clamp_dist, SW_HIDE);
+    }
+
+    bool need_zr_diff_edits = (g_mode_curve && g_curve_submode == CURVE_SUBMODE_DIFF && !g_hud_mode_collapsed);
+    if (!need_zr_diff_edits) {
+        hide_all_zr_diff_edits();
     }
 
     bool need_cv_edit = (g_mode_canvas && g_has_canvas && !g_hud_canvas_collapsed);
@@ -5394,6 +6411,12 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
         if (!g_hud_preview_info_collapsed) {
             render_map_attr_tooltip(mem_dc, client_w, work_h, th, g_hud_map_attr_hover, g_hud_map_attr_hover_y);
         }
+    }
+
+    if (g_hud_tool_tooltip.active &&
+        (g_hud_tool_tooltip.anchor_below || g_mode_canvas || g_mode_curve || g_mode_overlay || g_mode_element ||
+         g_hud_map_attr_hover == MAP_ATTR_HOVER_NONE)) {
+        render_hud_tool_tooltip(mem_dc, client_w, th);
     }
 
     /* 10. BitBlt Workspace Only (Toolbar handled cleanly by child viewports) */

@@ -1,0 +1,34 @@
+# Security & Code Signing Policy (`ZuPather`)
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+## Code Signing Policy
+
+### Scope of Signed Artifacts
+
+Official release binaries built from public source (`https://github.com/rizkybayuu/ZuPather` / `https://gitlab.com/rizkybayuu/ZuPather`) cover both actively supported desktop platforms (note: macOS is **deprecated / unsupported** starting v0.6):
+
+| Platform | Artifact(s) | Signing Authority / Mechanism | Verification Details |
+| :--- | :--- | :--- | :--- |
+| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-<tag>-windows.zip` (`ZuPather.exe` standalone zero-dependency C11 vector path & level composer) | **SignPath Foundation** (HSM Authenticode via automated CI) | Subject / Issuer: `SignPath Foundation`; compiled reproducibly from clean-room C11 sources with statically linked `libwebp`, `libzstd`, `zlib`, and `BearSSL`. |
+| **Linux** (`x86_64`) | `ZuPather-<tag>-linux.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **Sigstore `cosign`** (keyless CI OIDC `.sigstore.json`) + **GPG2** detached signature (`.asc`) | Verified against public CI OIDC identity and `SHA256SUMS.txt`. |
+
+### Build Provenance
+
+- Every official release binary is compiled exclusively from tagged commits or protected branches on automated **GitLab CI/CD** (`.gitlab-ci.yml`) and **GitHub Actions** (`.github/workflows/build.yml`) pipelines directly from public source in this repository.
+- Artifacts are transferred directly from CI build jobs to SignPath HSM without manual local tampering or third-party uploaders.
+
+### Team Roles & Access Control
+
+- **Committer, Reviewer, Approver**: Rizky Bayuu (`@rizkybayuu`)
+- Signing tokens (`SIGNPATH_API_TOKEN`, `SIGNPATH_ORGANIZATION_ID`) and GPG keys are stored exclusively as **masked & protected CI/CD Variables/Secrets** and never committed to source control.
+
+### Open-Source & Clean-Room Compliance
+
+- **License**: **GNU General Public License v3.0 (GPLv3)** (see [`LICENSE.md`](LICENSE.md)).
+- **No Proprietary Third-Party Binaries**: Neither the repository nor any release package contains retail commercial executables, game `.pak` archives, audio tracks, or proprietary SDKs.
+- **No Credential Harvesting / Telemetry**: Binaries contain zero telemetry, zero advertising SDKs, and never read external application credentials from system stores. Network access is strictly limited to user-initiated release update checks against official GitHub/GitLab API endpoints and user-triggered browser links.
+
+## Reporting a Vulnerability
+
+Please report security issues, false-positive AV/SmartScreen detections, or build integrity concerns via **GitLab Confidential Issues** (`https://gitlab.com/rizkybayuu/ZuPather/-/issues` with *"This issue is confidential"*) or **GitHub Security Advisories** (`https://github.com/rizkybayuu/ZuPather/security`).

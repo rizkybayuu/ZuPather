@@ -3,8 +3,8 @@
 
 #if defined(_WIN32) && !defined(__APPLE__)
 #include <windows.h>
-#elif defined(__APPLE__)
-#include "compat/win32_macos_shim.h"
+#elif defined(__APPLE__) || defined(__linux__)
+#include "compat/common/win32_posix_shim.h"
 #endif
 #include <stdbool.h>
 
@@ -49,6 +49,11 @@ bool undo_jump_to_index(int target_idx, HWND hwnd_main);
 
 /* Reset all undo history (e.g. when opening a brand new project session) */
 void undo_reset(void);
+
+/* Unsaved-change tracking relative to the last opened or saved snapshot */
+bool undo_is_dirty(void);
+void undo_mark_saved(void);
+void undo_mark_dirty(void);
 
 #ifdef __cplusplus
 }

@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 if(WIN32)
-    project(ZuPather VERSION 0.5.3 LANGUAGES C RC)
+    project(ZuPather VERSION 0.6.0 LANGUAGES C RC)
 elseif(APPLE)
-    project(ZuPather VERSION 0.5.3 LANGUAGES C OBJC)
+    project(ZuPather VERSION 0.6.0 LANGUAGES C OBJC)
 else()
-    project(ZuPather VERSION 0.5.3 LANGUAGES C)
+    project(ZuPather VERSION 0.6.0 LANGUAGES C)
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -14,6 +14,12 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 include(cmake/sources.cmake)
 
 if(WIN32)
+    file(GLOB_RECURSE BEARSSL_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/bearssl/src/*.c")
+    list(APPEND ZUPATHER_SOURCES
+        compat/windows/win32_xp_compat.c
+        compat/windows/win32_tls12_http.c
+        ${BEARSSL_SOURCES}
+    )
     # Windows Resource file (.rc)
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/res/zupather.rc")
         list(APPEND ZUPATHER_SOURCES res/zupather.rc)
@@ -24,10 +30,13 @@ if(WIN32)
 
     target_include_directories(ZuPather PRIVATE
         src
+        compat/windows
+        third_party/bearssl/inc
+        third_party/bearssl/src
         ${CMAKE_CURRENT_SOURCE_DIR}
     )
 
-    # Common Windows System Libraries
+    # Common Windows System Libraries (Vista+ APIs like uxtheme/dwmapi/mfplat are loaded dynamically via LoadLibraryA)
     target_link_libraries(ZuPather PRIVATE
         user32
         gdi32
@@ -37,13 +46,11 @@ if(WIN32)
         windowscodecs
         ole32
         shell32
-        uxtheme
-        dwmapi
-        mfplat
-        mfreadwrite
         mfuuid
         winmm
         wininet
+        ws2_32
+        advapi32
     )
 elseif(APPLE)
     # Homebrew / MacPorts search paths
@@ -51,12 +58,12 @@ elseif(APPLE)
 
     # macOS Compatibility Layer (CoreGraphics, CoreText & Cocoa View Subsystem)
     list(APPEND ZUPATHER_SOURCES
-        src/compat/win32_macos_gdi.m
-        src/compat/win32_macos_user.m
-        src/compat/win32_macos_io.m
+        compat/macos/win32_macos_gdi.m
+        compat/macos/win32_macos_user.m
+        compat/macos/win32_macos_io.m
     )
     list(APPEND ZUPATHER_HEADERS
-        src/compat/win32_macos_shim.h
+        compat/common/win32_posix_shim.h
     )
 
     # Bundle Resources for macOS App Bundle
@@ -106,7 +113,7 @@ elseif(APPLE)
 
     target_include_directories(ZuPather PRIVATE
         src
-        src/compat
+        compat/common
         ${CMAKE_CURRENT_SOURCE_DIR}
     )
 
@@ -128,6 +135,54 @@ elseif(APPLE)
         "-framework ImageIO"
         "-framework UniformTypeIdentifiers"
     )
+elseif(UNIX AND NOT APPLE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(GTK3 REQUIRED gtk+-3.0 cairo pangocairo pangoft2 gdk-pixbuf-2.0 fontconfig)
+
+    list(APPEND ZUPATHER_SOURCES
+        compat/linux/win32_linux_gdi.c
+        compat/linux/win32_linux_user.c
+        compat/linux/win32_linux_io.c
+    )
+    list(APPEND ZUPATHER_HEADERS
+        compat/common/win32_posix_shim.h
+    )
+
+    add_executable(ZuPather
+        ${ZUPATHER_SOURCES}
+        ${ZUPATHER_HEADERS}
+    )
+
+    target_include_directories(ZuPather PRIVATE
+        src
+        compat/common
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${GTK3_INCLUDE_DIRS}
+    )
+
+    target_link_directories(ZuPather PRIVATE
+        ${GTK3_LIBRARY_DIRS}
+    )
+
+    target_compile_definitions(ZuPather PRIVATE
+        _stricmp=strcasecmp
+        _strnicmp=strncasecmp
+        _GNU_SOURCE
+    )
+
+    target_link_libraries(ZuPather PRIVATE
+        ${GTK3_LIBRARIES}
+        pthread
+        m
+        dl
+    )
+
+    add_custom_command(TARGET ZuPather POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_SOURCE_DIR}/assets"
+            "$<TARGET_FILE_DIR:ZuPather>/assets"
+        COMMENT "Copying runtime assets beside Linux ZuPather binary"
+    )
 endif()
 
 # WebP Library Resolution
@@ -139,7 +194,6 @@ if(MINGW)
         -lwebpdemux
         -lwebp
         -lsharpyuv
-        -Wl,-Bdynamic
     )
 elseif(APPLE)
     # Prefer static Homebrew/local archives so ZuPather.app stays self-contained
@@ -210,7 +264,6 @@ if(MINGW)
         -Wl,-Bstatic
         -lzstd
         -lz
-        -Wl,-Bdynamic
     )
 elseif(APPLE)
     find_path(ZSTD_APPLE_INCLUDE_DIR NAMES zstd.h
@@ -273,6 +326,8 @@ if(MSVC)
     target_compile_definitions(ZuPather PRIVATE
         _CRT_SECURE_NO_WARNINGS
         _USE_MATH_DEFINES
+        BR_USE_WIN32_RAND=1
+        BR_USE_WIN32_TIME=1
     )
     target_compile_options(ZuPather PRIVATE
         /O2
@@ -301,7 +356,28 @@ elseif(MINGW OR CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
         -Wno-unused-parameter
     )
     if(WIN32)
-        target_link_options(ZuPather PRIVATE -static -static-libgcc)
+        target_compile_definitions(ZuPather PRIVATE
+            _WIN32_WINNT=0x0501
+            WINVER=0x0501
+            BR_SSE2=0
+            BR_AES_X86NI=0
+            BR_RDRAND=0
+            BR_USE_WIN32_RAND=1
+            BR_USE_WIN32_TIME=1
+        )
+        if(CMAKE_SIZEOF_VOID_P EQUAL 4 OR CMAKE_SYSTEM_PROCESSOR MATCHES "i.86|x86")
+            target_compile_options(ZuPather PRIVATE -march=i686 -mno-sse -mno-sse2 -mstackrealign)
+            target_link_options(ZuPather PRIVATE
+                -static -static-libgcc
+                -Wl,--major-os-version=5,--minor-os-version=1,--major-subsystem-version=5,--minor-subsystem-version=1
+                -Wl,--build-id,--nxcompat,--dynamicbase
+            )
+        else()
+            target_link_options(ZuPather PRIVATE -static -static-libgcc -Wl,--build-id,--nxcompat,--dynamicbase)
+        endif()
+    elseif(UNIX AND NOT APPLE)
+        target_compile_options(ZuPather PRIVATE -fstack-protector-strong -ffunction-sections -fdata-sections)
+        target_link_options(ZuPather PRIVATE -s -Wl,-z,relro,-z,now -Wl,--gc-sections)
     endif()
     target_link_libraries(ZuPather PRIVATE -lm)
 endif()

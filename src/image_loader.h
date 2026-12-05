@@ -4,8 +4,8 @@
 #if defined(_WIN32) && !defined(__APPLE__)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#elif defined(__APPLE__)
-#include "compat/win32_macos_shim.h"
+#elif defined(__APPLE__) || defined(__linux__)
+#include "compat/common/win32_posix_shim.h"
 #endif
 #include <stdbool.h>
 #include <stdint.h>
@@ -127,6 +127,9 @@ bool image_load_from_resource(int res_id, CanvasImage *out_img);
 
 /* Advance animation frame by checking elapsed time (returns true if canvas redraw is needed) */
 bool image_advance_animation(CanvasImage *img);
+
+/* Hibernate animated WebP decoder/buffers to 0 RAM & open handles (optionally resetting frame 0) */
+void image_hibernate_webp(CanvasImage *img, bool reset_to_frame0);
 
 /* Free image and media playback resources */
 void image_free(CanvasImage *img);

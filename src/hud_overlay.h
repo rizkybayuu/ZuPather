@@ -2,9 +2,39 @@
 #define HUD_OVERLAY_H
 
 #include "zupather_state.h"
+#include "ui/zupather_clay.h"
 
 #define GUIDE_HUD_EXPANDED_WIDTH 330
 #define GUIDE_HUD_COLLAPSED_WIDTH 135
+#define HUD_RIGHT_PANEL_W 268
+#define HUD_RIGHT_COLLAPSED_W 180
+
+/* Unified Top-Right HUD Category & Control Y-Offsets */
+#define CURVE_HUD_VIEWS_HDR_Y    26
+#define CURVE_HUD_VIEW_ROW_H     20
+#define CURVE_HUD_VIEWS_SEP_Y    106
+#define CURVE_HUD_TOOLS_TOP_Y    114
+#define CURVE_CLAMP_SLIDER_X0    16
+#define CURVE_CLAMP_SLIDER_X1    (HUD_RIGHT_PANEL_W - 16)
+
+/* Curve Difficulty (Zuma's Revenge) Submode Layout Offset */
+#define CURVE_DIFF_TOP_Y         (CURVE_HUD_TOOLS_TOP_Y + 52)
+bool get_curve_diff_clay_layout(ZupatherClayCurveDiffLayout *out_layout);
+
+#define ELEMENT_HUD_VIEWS_HDR_Y  26
+#define ELEMENT_HUD_VIEW_ROW_H   20
+#define ELEMENT_HUD_VIEWS_SEP_Y  106
+#define ELEMENT_HUD_TOOLS_TOP_Y  114
+
+#define CANVAS_HUD_VIEWS_HDR_Y   26
+#define CANVAS_HUD_VIEW_ROW_H    20
+#define CANVAS_HUD_VIEWS_SEP_Y   86
+#define CANVAS_HUD_TOOLS_TOP_Y   94
+
+#define MAP_ATTR_VIEWS_HDR_Y     26
+#define MAP_ATTR_VIEW_ROW_H      20
+#define MAP_ATTR_VIEWS_SEP_Y     126
+#define MAP_ATTR_BALLSPEED_Y     134
 
 int get_guide_content_height(void);
 int get_guide_hud_max_scroll(int work_h);
@@ -65,7 +95,10 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
 typedef enum {
     MAP_ATTR_HIT_NONE = 0,
-    MAP_ATTR_HIT_PLAY_BTN,
+    MAP_ATTR_HIT_VIEW_GRID,
+    MAP_ATTR_HIT_VIEW_ROLLING_BALLS,
+    MAP_ATTR_HIT_VIEW_COLORBLIND,
+    MAP_ATTR_HIT_VIEW_ANIMATE_MEDIA,
     MAP_ATTR_HIT_CHECK_SKULLROT,
     MAP_ATTR_HIT_CHECK_SPACE,
     MAP_ATTR_HIT_CHECK_DRAWCURVE,
@@ -81,11 +114,21 @@ typedef enum {
 MapAttrHitTarget hit_test_map_attr_hud(int rel_x, int rel_y, int tr_w);
 void hide_all_map_attr_edits(void);
 void sync_all_map_attr_edits_from_state(void);
+void hide_all_zr_diff_edits(void);
+void sync_zr_diff_edit_box(int field_idx);
+void sync_all_zr_diff_edits_from_state(void);
 void sync_preview_ball_speed_edit_box(void);
 void step_preview_ball_speed_decade(int dir);
+bool step_map_attr_field_wheel(int field_id, int dir, bool shift_held, bool ctrl_held);
 MapAttrHoverItem hit_test_map_attr_hover(int rel_x, int rel_y, int tr_w, int *out_anchor_y);
 void get_map_attr_hud_layout(int *out_box_y, int *out_skull_y, int *out_space_y, int *out_sep3_y, int *out_sum_y, int *out_sep4_y, int *out_dev_y, int out_dev_items_y[8], int *out_total_h);
 void get_map_attr_item_info(MapAttrHoverItem item, const char **out_title, const char **out_tag, const char **out_desc, const char **out_status);
 void render_map_attr_tooltip(HDC mem_dc, int client_w, int work_h, const ThemeColors *th, MapAttrHoverItem hover_item, int anchor_y);
+void render_hud_floating_tooltip(HDC mem_dc, const RECT *rc_tr, const ThemeColors *th, const char *title, const char *tag, const char *desc, int anchor_y);
+void render_hud_floating_tooltip_ex(HDC mem_dc, const RECT *rc_anchor, int client_w, bool anchor_below, const ThemeColors *th, const char *title, const char *tag, const char *desc, int anchor_y);
+void render_hud_tool_tooltip(HDC mem_dc, int client_w, const ThemeColors *th);
+bool hit_test_hud_tool_tooltip(int mx, int my, int client_w, int work_h, HudHoverTooltip *out_tip);
+bool get_overlay_tools_clay_layout(int work_h, ZupatherClayOverlayToolsLayout *out_layout);
+void show_element_variant_popup_menu(HWND hwnd, int screen_x, int screen_y);
 
 #endif /* HUD_OVERLAY_H */

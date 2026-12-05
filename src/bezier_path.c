@@ -2,11 +2,243 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 #include <math.h>
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__APPLE__) || defined(__linux__)
+#include "compat/common/win32_posix_shim.h"
 #endif
+
+static void zp_fmt_c_float(char *out, size_t out_sz, double val, int prec) {
+    if (!out || out_sz == 0) return;
+    char fmt[16];
+    snprintf(fmt, sizeof(fmt), "%%.%df", prec);
+    snprintf(out, out_sz, fmt, val);
+    for (char *c = out; *c; ++c) {
+        if (*c == ',') *c = '.';
+    }
+    char *dot = strchr(out, '.');
+    if (dot) {
+        char *end = out + strlen(out) - 1;
+        while (end > dot + 1 && *end == '0') {
+            *end-- = '\0';
+        }
+    }
+    if (strcmp(out, "-0.0") == 0) {
+        snprintf(out, out_sz, "0.0");
+    }
+}
+
+static bool zp_parse_c_double(const char *s, double *out) {
+    if (!s || !out) return false;
+    while (*s && isspace((unsigned char)*s)) s++;
+    if (!*s) return false;
+    char buf[64];
+    size_t i = 0;
+    while (s[i] && !isspace((unsigned char)s[i]) && i + 1 < sizeof(buf)) {
+        buf[i] = (s[i] == ',') ? '.' : s[i];
+        i++;
+    }
+    buf[i] = '\0';
+    char *endp = NULL;
+    double v = strtod(buf, &endp);
+    if (endp == buf || *endp != '\0') return false;
+    *out = v;
+    return true;
+}
+
+static bool zp_atomic_replace_file(const char *tmp_filepath, const char *out_filepath) {
+#if defined(_WIN32) || defined(__APPLE__) || defined(__linux__)
+    if (!MoveFileExA(tmp_filepath, out_filepath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
+        remove(tmp_filepath);
+        return false;
+    }
+    return true;
+#else
+    remove(out_filepath);
+    if (rename(tmp_filepath, out_filepath) != 0) {
+        remove(tmp_filepath);
+        return false;
+    }
+    return true;
+#endif
+}
+
+void zr_curve_params_set_powerup_tier(ZrCurveParams *p, int tier) {
+    if (!p) return;
+    static const int k_basic4[4] = { 0, 1, 2, 3 };
+    static const int k_std7[7]   = { 0, 1, 2, 3, 7, 8, 9 };
+    p->num_powerups = 14;
+    for (int i = 0; i < 14; ++i) {
+        p->powerup_freq[i] = 0;
+        p->powerup_max_num[i] = 100000000;
+    }
+    if (tier <= 0) return;
+    if (tier == 1) {
+        for (int i = 0; i < 4; ++i) {
+            int idx = k_basic4[i];
+            p->powerup_freq[idx] = 100;
+            p->powerup_max_num[idx] = 100000000;
+        }
+        return;
+    }
+    for (int i = 0; i < 7; ++i) {
+        int idx = k_std7[i];
+        p->powerup_freq[idx] = 100;
+        p->powerup_max_num[idx] = 100000000;
+    }
+    if (tier == 2) {
+        p->powerup_max_num[7] = 2;
+        p->powerup_max_num[8] = 1;
+    }
+}
+
+int zr_curve_params_get_powerup_tier(const ZrCurveParams *p) {
+    if (!p) return 0;
+    bool any_on = false;
+    bool basic_mask = true;
+    bool std7_mask = true;
+    for (int i = 0; i < 14; ++i) {
+        bool on = (p->powerup_freq[i] > 0);
+        if (on) any_on = true;
+        bool in_basic4 = (i >= 0 && i <= 3);
+        bool in_std7   = ((i >= 0 && i <= 3) || (i >= 7 && i <= 9));
+        if (on != in_basic4) basic_mask = false;
+        if (on != in_std7)   std7_mask = false;
+    }
+    if (!any_on) return 0;
+    if (basic_mask) return 1;
+    if (std7_mask) {
+        return (p->powerup_max_num[7] <= 5 || p->powerup_max_num[8] <= 5) ? 2 : 3;
+    }
+    return -1;
+}
+
+void zr_curve_params_apply_preset(ZrCurveParams *p, ZrDiffPreset preset) {
+    if (!p) return;
+    int32_t saved_rot = p->skull_rotation;
+    int32_t saved_last_rot = (p->last_skull_rotation >= 0 && p->last_skull_rotation < 360)
+                           ? p->last_skull_rotation
+                           : ((saved_rot >= 0) ? (((saved_rot % 360) + 360) % 360) : 180);
+    uint8_t saved_sv  = p->small_ver;
+    memset(p, 0, sizeof(*p));
+    p->unk_54 = 0;
+    p->accel_rate = 0.0f;
+    p->max_speed = 100.0f;
+    p->skull_rotation = saved_rot;
+    p->last_skull_rotation = saved_last_rot;
+    p->small_ver = saved_sv;
+    p->draw_curve = 1;
+    p->draw_tunnels = 1;
+    p->destroy_all = 1; /* Binary 1 = must clear remaining balls after ZUMA! (retail 202/202); 0 = auto-explode */
+    p->draw_pit = 1;
+    p->die_at_end = 1;
+
+    switch (preset) {
+        case ZR_DIFF_PRESET_EASY:
+            p->speed = 0.50f;
+            p->num_colors = 4;
+            p->score_target = 1250;
+            p->ball_repeat = 45;
+            p->max_single = 2;
+            p->max_clump_size = 6;
+            p->start_distance = 65;
+            p->danger_distance = 200;
+            p->zuma_back = 300;
+            p->zuma_slow = 1100;
+            p->slow_factor = 4.0f;
+            p->global_powerup_freq = 600;
+            zr_curve_params_set_powerup_tier(p, 1);
+            break;
+        case ZR_DIFF_PRESET_HARD:
+            p->speed = 0.90f;
+            p->num_colors = 6;
+            p->score_target = 4650;
+            p->ball_repeat = 35;
+            p->max_single = 8;
+            p->max_clump_size = 3;
+            p->start_distance = 55;
+            p->danger_distance = 200;
+            p->zuma_back = 550;
+            p->zuma_slow = 1000;
+            p->slow_factor = 3.4f;
+            p->global_powerup_freq = 650;
+            zr_curve_params_set_powerup_tier(p, 3);
+            break;
+        case ZR_DIFF_PRESET_IRON:
+            p->speed = 0.90f;
+            p->num_colors = 6;
+            p->score_target = 5000;
+            p->ball_repeat = 35;
+            p->max_single = 10;
+            p->max_clump_size = 3;
+            p->start_distance = 55;
+            p->danger_distance = 150;
+            p->zuma_back = 300;
+            p->zuma_slow = 1100;
+            p->slow_factor = 3.5f;
+            p->global_powerup_freq = 600;
+            zr_curve_params_set_powerup_tier(p, 3);
+            break;
+        case ZR_DIFF_PRESET_NORMAL:
+        default:
+            p->speed = 0.85f;
+            p->num_colors = 5;
+            p->score_target = 4600;
+            p->ball_repeat = 39;
+            p->max_single = 7;
+            p->max_clump_size = 4;
+            p->start_distance = 55;
+            p->danger_distance = 200;
+            p->zuma_back = 450;
+            p->zuma_slow = 1100;
+            p->slow_factor = 3.8f;
+            p->global_powerup_freq = 550;
+            zr_curve_params_set_powerup_tier(p, 2);
+            break;
+    }
+}
+
+ZrDiffPreset zr_curve_params_detect_preset(const ZrCurveParams *p) {
+    if (!p) return ZR_DIFF_PRESET_CUSTOM;
+    static const ZrDiffPreset presets[4] = {
+        ZR_DIFF_PRESET_EASY, ZR_DIFF_PRESET_NORMAL, ZR_DIFF_PRESET_HARD, ZR_DIFF_PRESET_IRON
+    };
+    int tier = zr_curve_params_get_powerup_tier(p);
+    for (int i = 0; i < 4; ++i) {
+        ZrCurveParams ref;
+        ref.skull_rotation = p->skull_rotation;
+        ref.last_skull_rotation = p->last_skull_rotation;
+        ref.small_ver = p->small_ver;
+        zr_curve_params_apply_preset(&ref, presets[i]);
+        if (fabsf(p->speed - ref.speed) < 0.005f &&
+            p->num_colors == ref.num_colors &&
+            p->score_target == ref.score_target &&
+            p->ball_repeat == ref.ball_repeat &&
+            p->max_single == ref.max_single &&
+            p->max_clump_size == ref.max_clump_size &&
+            p->start_distance == ref.start_distance &&
+            p->danger_distance == ref.danger_distance &&
+            p->zuma_back == ref.zuma_back &&
+            p->zuma_slow == ref.zuma_slow &&
+            fabsf(p->slow_factor - ref.slow_factor) < 0.01f &&
+            p->global_powerup_freq == ref.global_powerup_freq &&
+            tier == zr_curve_params_get_powerup_tier(&ref)) {
+            return presets[i];
+        }
+    }
+    return ZR_DIFF_PRESET_CUSTOM;
+}
+
+void zr_curve_params_init_defaults(ZrCurveParams *p) {
+    if (!p) return;
+    p->skull_rotation = -1;
+    p->last_skull_rotation = 180;
+    p->small_ver = 0;
+    zr_curve_params_apply_preset(p, ZR_DIFF_PRESET_NORMAL);
+}
 
 /* Initialize empty Bezier path */
 /* Initialize empty PathCache */
@@ -73,6 +305,8 @@ void bezier_path_init(BezierPath *path, const char *name) {
     }
     path->next_node_id = 1;
     path->skullrot = -1;
+    path->has_zr_params = false;
+    zr_curve_params_init_defaults(&path->zr_params);
     path->spans = NULL;
     path->span_count = 0;
     path->span_capacity = 0;
@@ -103,6 +337,8 @@ void bezier_path_clear(BezierPath *path) {
     path->node_count = 0;
     path->span_count = 0;
     path->skullrot = -1;
+    path->has_zr_params = false;
+    zr_curve_params_init_defaults(&path->zr_params);
     path_cache_invalidate(path);
 }
 
@@ -457,6 +693,9 @@ bool bezier_path_split_at_node(BezierPath *orig_path, int split_node_idx, Bezier
     char new_name[64];
     snprintf(new_name, sizeof(new_name), "%.50s-split", orig_path->name[0] ? orig_path->name : "track");
     bezier_path_init(out_new_path, new_name);
+    out_new_path->has_zr_params = orig_path->has_zr_params;
+    out_new_path->zr_params = orig_path->zr_params;
+    out_new_path->skullrot = orig_path->skullrot;
 
     /* 3. Copy nodes from split_node_idx to end into out_new_path */
     int num_tail_nodes = orig_path->node_count - split_node_idx;
@@ -615,6 +854,13 @@ bool bezier_path_join_paths(BezierPath *path_a, int endpoint_a, BezierPath *path
             );
         }
         free(saved_b);
+    }
+
+    /* Preserve Zuma's Revenge metadata if target did not already have one */
+    if (!path_a->has_zr_params && path_b->has_zr_params) {
+        path_a->has_zr_params = true;
+        path_a->zr_params = path_b->zr_params;
+        path_a->skullrot = path_b->skullrot;
     }
 
     /* Clear path_b */
@@ -1680,7 +1926,14 @@ ResampledPathPoint* bezier_path_resample(
 
         uint8_t tun = 0, prio = 0;
         float cl = 0.0f;
-        attrs_at(c->baked_spans, c->baked_span_count, cur_target_s, &tun, &prio, &cl);
+        double attr_s = (cur_target_s >= total_length - 1e-4) ? fmax(0.0, total_length - 1e-3) : cur_target_s;
+        attrs_at(c->baked_spans, c->baked_span_count, attr_s, &tun, &prio, &cl);
+        if (cl >= 0.995f && cur_target_s > 1e-3 && !just_teleported) {
+            uint8_t in_tun = 0, in_prio = 0;
+            attrs_at(c->baked_spans, c->baked_span_count, cur_target_s - 1e-3, &in_tun, &in_prio, NULL);
+            if (tun == 0 && in_tun != 0) tun = in_tun;
+            if (prio == 0 && in_prio != 0) prio = in_prio;
+        }
 
         resampled[res_count].x = rx;
         resampled[res_count].y = ry;
@@ -1700,6 +1953,16 @@ ResampledPathPoint* bezier_path_resample(
             while (probe_s < total_length) {
                 double next_probe = probe_s + probe_step;
                 if (next_probe > total_length) next_probe = total_length;
+                if (c->baked_spans) {
+                    for (int k = 0; k < c->baked_span_count; ++k) {
+                        if (c->baked_spans[k].active && c->baked_spans[k].has_clamp) {
+                            double sc = c->baked_spans[k].s_c + 1e-4;
+                            if (sc > probe_s + 1e-5 && sc < next_probe) next_probe = sc;
+                            double sd = c->baked_spans[k].s_d + 1e-4;
+                            if (sd > probe_s + 1e-5 && sd < next_probe) next_probe = sd;
+                        }
+                    }
+                }
                 float probe_cl = 0.0f;
                 attrs_at(c->baked_spans, c->baked_span_count, next_probe, NULL, NULL, &probe_cl);
                 probe_s = next_probe;
@@ -1762,7 +2025,7 @@ ResampledPathPoint* bezier_path_resample(
             if (res_count < res_cap) {
                 uint8_t tun = 0, prio = 0;
                 float cl = 0.0f;
-                attrs_at(c->baked_spans, c->baked_span_count, total_length - 1e-6, &tun, &prio, &cl);
+                attrs_at(c->baked_spans, c->baked_span_count, fmax(0.0, total_length - 1e-3), &tun, &prio, &cl);
 
                 resampled[res_count].x = last_x;
                 resampled[res_count].y = last_y;
@@ -2147,17 +2410,7 @@ bool bezier_path_export_dat(BezierPath *path, const char *out_filepath) {
         return false;
     }
 
-#ifdef _WIN32
-    if (!MoveFileExA(tmp_filepath, out_filepath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
-        remove(tmp_filepath);
-        return false;
-    }
-#else
-    remove(out_filepath);
-    rename(tmp_filepath, out_filepath);
-#endif
-
-    return true;
+    return zp_atomic_replace_file(tmp_filepath, out_filepath);
 }
 
 const char* dat_import_error_to_string(DatImportError err) {
@@ -2165,11 +2418,11 @@ const char* dat_import_error_to_string(DatImportError err) {
         case DAT_ERR_OK: return "Success";
         case DAT_ERR_INVALID_PARAM: return "Invalid input arguments.";
         case DAT_ERR_FILE_NOT_FOUND: return "Could not open file (file not found or access denied).";
-        case DAT_ERR_INVALID_MAGIC: return "Invalid binary signature (expected 'CURV'). Not a Zuma Deluxe path file.";
-        case DAT_ERR_UNSUPPORTED_VERSION: return "Unsupported CURV format version (expected version 1 or 2).";
+        case DAT_ERR_INVALID_MAGIC: return "Invalid binary signature (expected 'CURV'). Not a valid Zuma path file.";
+        case DAT_ERR_UNSUPPORTED_VERSION: return "Unsupported CURV format version (expected Zuma Deluxe v1-v2 or Zuma's Revenge v3-v15).";
         case DAT_ERR_INVALID_EDIT_TYPE: return "Unsupported CURV edit type (expected type 1).";
         case DAT_ERR_INVALID_CP_COUNT: return "Corrupted curve header: invalid control point count or buffer size mismatch.";
-        case DAT_ERR_READ_CP_FAILED: return "Unexpected end of file while reading control points.";
+        case DAT_ERR_READ_CP_FAILED: return "Unexpected end of file while reading curve data.";
         case DAT_ERR_ALLOC_FAILED: return "Memory allocation failure while importing curve.";
         default: return "Unknown Zuma path import error.";
     }
@@ -2484,16 +2737,994 @@ static uint32_t* extract_adaptive_control_points(
     return node_arr;
 }
 
-/* Import official Zuma Deluxe CURV (.dat) binary file into BezierPath with detailed error reporting.
- * Follows the exact Zuma.exe binary parsing engine: supports vanilla files, mods (e.g. ZGR),
- * and third-party tools (GScienceStudio, DeathKnight Bessel Generator, stripped .dat). */
-bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float alpha, DatImportError *out_error) {
+static inline bool is_tp_jump_at(
+    uint32_t idx, uint32_t i0,
+    const float *pt_x, const float *pt_y,
+    bool explicit_tp_flags, const uint8_t *pt_tp
+) {
+    if (idx <= i0) return false;
+    if (explicit_tp_flags) return (pt_tp && pt_tp[idx] != 0);
+    return hypot((double)(pt_x[idx] - pt_x[idx - 1]), (double)(pt_y[idx] - pt_y[idx - 1])) > 36.0;
+}
+
+/* Extract contiguous Tunnel, Priority, Clump/Loose/Trap, and (for legacy curves) Teleport spans
+ * across point range [i0 .. i1] using pre-projected Bezier arc-length coordinates bez_pt_s[]. */
+static void extract_spans_from_trajectory_range(
+    BezierPath *path,
+    const float *pt_x, const float *pt_y,
+    const uint8_t *pt_tunnel, const uint8_t *pt_priority,
+    const double *bez_pt_s,
+    uint32_t i0, uint32_t i1,
+    bool direct_step_clump,
+    bool explicit_tp_flags,
+    const uint8_t *pt_tp
+) {
+    if (!path || !pt_x || !pt_y || !pt_tunnel || !pt_priority || !bez_pt_s || i1 <= i0) return;
+
+    /* 1. Contiguous Tunnel runs */
+    uint32_t t_start = i0;
+    bool in_t = false;
+    for (uint32_t i = i0; i <= i1; ++i) {
+        bool jumped = is_tp_jump_at(i, i0, pt_x, pt_y, explicit_tp_flags, pt_tp);
+        if (jumped && in_t) {
+            double s_start = bez_pt_s[t_start];
+            double s_end   = bez_pt_s[i - 1];
+            if (s_end > s_start + 0.5) {
+                bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
+            }
+            in_t = false;
+        }
+        if (pt_tunnel[i] != 0 && !in_t) {
+            in_t = true;
+            t_start = i;
+        } else if (pt_tunnel[i] == 0 && in_t) {
+            in_t = false;
+            double s_start = bez_pt_s[t_start];
+            double s_end   = bez_pt_s[i];
+            if (s_end > s_start + 0.5) {
+                bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
+            }
+        }
+    }
+    if (in_t) {
+        double s_start = bez_pt_s[t_start];
+        double s_end   = bez_pt_s[i1];
+        if (s_end > s_start + 0.5) {
+            bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
+        }
+    }
+
+    /* 2. Contiguous Priority runs */
+    uint32_t p_start = i0;
+    uint8_t cur_prio = 0;
+    bool in_p = false;
+    for (uint32_t i = i0; i <= i1; ++i) {
+        bool jumped = is_tp_jump_at(i, i0, pt_x, pt_y, explicit_tp_flags, pt_tp);
+        if (jumped && in_p) {
+            double s_start = bez_pt_s[p_start];
+            double s_end   = bez_pt_s[i - 1];
+            if (s_end > s_start + 0.5) {
+                bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
+            }
+            in_p = false;
+        }
+        uint8_t p = pt_priority[i];
+        if (p != 0 && (!in_p || p != cur_prio)) {
+            if (in_p) {
+                double s_start = bez_pt_s[p_start];
+                double s_end   = bez_pt_s[i];
+                if (s_end > s_start + 0.5) {
+                    bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
+                }
+            }
+            in_p = true;
+            p_start = i;
+            cur_prio = p;
+        } else if (p == 0 && in_p) {
+            in_p = false;
+            double s_start = bez_pt_s[p_start];
+            double s_end   = bez_pt_s[i];
+            if (s_end > s_start + 0.5) {
+                bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
+            }
+        }
+    }
+    if (in_p) {
+        double s_start = bez_pt_s[p_start];
+        double s_end   = bez_pt_s[i1];
+        if (s_end > s_start + 0.5) {
+            bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
+        }
+    }
+
+    /* 3. Clump / Loose / Ball Trap & Teleport spans */
+    uint32_t seg_n = i1 - i0 + 1;
+    float *pt_cl = (float*)calloc(seg_n, sizeof(float));
+    if (!pt_cl) {
+        return;
+    }
+
+    for (uint32_t i = i0 + 1; i <= i1; ++i) {
+        bool is_jump = is_tp_jump_at(i, i0, pt_x, pt_y, explicit_tp_flags, pt_tp);
+        double step = hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1]));
+        if (is_jump) {
+            double s_start = bez_pt_s[i - 1];
+            double s_end   = bez_pt_s[i];
+            if (s_end > s_start + 1.0) {
+                bezier_path_add_span_from_s_ex(path, s_start, s_end, false, 0, false, 0, true, 1.0f);
+            }
+            pt_cl[i - i0] = 0.0f;
+        } else if (step <= 0.02) {
+            pt_cl[i - i0] = -1.0f;
+        } else if (direct_step_clump) {
+            if (step > 1.005 || step < 0.995) {
+                float cl = pixel_spacing_to_clamp((float)(step * 32.0));
+                pt_cl[i - i0] = roundf(cl * 1000.0f) / 1000.0f;
+            }
+        } else {
+            uint32_t w0 = (i >= i0 + 3) ? (i - 2) : (i0 + 1);
+            uint32_t w1 = (i + 2 <= i1) ? (i + 2) : i1;
+            double sum_s = 0.0;
+            uint32_t cnt_s = 0;
+            for (uint32_t w = w0; w <= w1; ++w) {
+                if (!is_tp_jump_at(w, i0, pt_x, pt_y, explicit_tp_flags, pt_tp)) {
+                    sum_s += hypot((double)(pt_x[w] - pt_x[w - 1]), (double)(pt_y[w] - pt_y[w - 1]));
+                    cnt_s++;
+                }
+            }
+            double avg_step = (cnt_s > 0) ? (sum_s / (double)cnt_s) : step;
+            if (avg_step > 1.01 || avg_step < 0.99) {
+                float cl = pixel_spacing_to_clamp((float)(avg_step * 32.0));
+                pt_cl[i - i0] = roundf(cl * 1000.0f) / 1000.0f;
+            }
+        }
+    }
+
+    uint32_t c_start = i0;
+    float cur_cl = 0.0f;
+    double accum_cl = 0.0;
+    uint32_t accum_cnt = 0;
+    for (uint32_t i = i0 + 1; i <= i1 + 1; ++i) {
+        bool jumped = (i <= i1) ? is_tp_jump_at(i, i0, pt_x, pt_y, explicit_tp_flags, pt_tp) : false;
+        float cl = (i <= i1 && !jumped) ? pt_cl[i - i0] : 0.0f;
+        bool same_run = false;
+        if (!jumped && i <= i1) {
+            if (fabsf(cur_cl) <= 0.0005f && fabsf(cl) <= 0.0005f) {
+                same_run = true;
+            } else if (fabsf(cur_cl) > 0.0005f && fabsf(cl) > 0.0005f &&
+                       (cur_cl * cl > 0.0f) && fabsf(cl - cur_cl) <= 0.01f) {
+                same_run = true;
+            }
+        }
+
+        if (!same_run) {
+            if (fabsf(cur_cl) > 0.0005f && accum_cnt >= 3) {
+                float final_cl = roundf((float)(accum_cl / (double)accum_cnt) * 1000.0f) / 1000.0f;
+                uint32_t end_idx = i - 1;
+                double s_start = bez_pt_s[c_start];
+                double s_end   = bez_pt_s[end_idx];
+                if (final_cl <= -0.995f && accum_cnt >= 16 && s_end < s_start + 2.0) {
+                    double max_len = path->cache.total_length;
+                    double mid = 0.5 * (s_start + s_end);
+                    s_start = fmax(0.0, mid - 1.0);
+                    s_end   = fmin(max_len, s_start + 2.0);
+                }
+                if (s_end > s_start + 0.5 && fabsf(final_cl) >= 0.005f) {
+                    bezier_path_add_span_from_s_ex(path, s_start, s_end, false, 0, false, 0, true, final_cl);
+                }
+            }
+            c_start = jumped ? i : (i - 1);
+            cur_cl = (i <= i1) ? pt_cl[i - i0] : 0.0f;
+            accum_cl = (double)cur_cl;
+            accum_cnt = 1;
+        } else if (i <= i1 && fabsf(cl) > 0.001f) {
+            accum_cl += (double)cl;
+            accum_cnt++;
+            cur_cl = (float)(accum_cl / (double)accum_cnt);
+        }
+    }
+
+    free(pt_cl);
+}
+
+/* Project discrete trajectory points [k_start .. k_end] onto PathCache polyline range [s_min .. s_max] */
+static void project_points_to_cache_range(
+    const PathCache *c,
+    const float *pt_x, const float *pt_y,
+    uint32_t k_start, uint32_t k_end,
+    double s_min, double s_max,
+    bool explicit_tp_flags, const uint8_t *pt_tp,
+    double *bez_pt_s
+) {
+    if (!c || c->count < 2 || k_end <= k_start) return;
+
+    int lo = 0, hi = c->count - 2;
+    while (lo < hi) {
+        int mid = lo + (hi - lo + 1) / 2;
+        if (c->S[mid] <= s_min + 1e-6) lo = mid;
+        else hi = mid - 1;
+    }
+    int m_start = lo;
+
+    lo = m_start; hi = c->count - 2;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (c->S[mid + 1] >= s_max - 1e-6) hi = mid;
+        else lo = mid + 1;
+    }
+    int m_end = lo;
+
+    int cur_hint_m = m_start;
+    for (uint32_t i = k_start; i <= k_end; i++) {
+        double ptx = (double)pt_x[i], pty = (double)pt_y[i];
+        bool is_jump = (i > k_start) && (explicit_tp_flags
+            ? (pt_tp && pt_tp[i] != 0)
+            : (hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0));
+        double best_d2 = 1e30;
+        double best_s = s_min;
+        int best_m = cur_hint_m;
+
+        if (i > k_start && !is_jump) {
+            double step_d = hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1]));
+            double win_hi = bez_pt_s[i - 1] + step_d * 2.0 + 10.0;
+            int w0 = (cur_hint_m > m_start) ? (cur_hint_m - 1) : m_start;
+            for (int m = w0; m <= m_end; ++m) {
+                if (m > w0 && c->S[m] > win_hi) break;
+                double x0 = c->x[m], y0 = c->y[m];
+                double x1 = c->x[m + 1], y1 = c->y[m + 1];
+                double vx = x1 - x0, vy = y1 - y0;
+                double seg_len_sq = vx * vx + vy * vy;
+                double t = (seg_len_sq > 1e-12) ? (((ptx - x0) * vx + (pty - y0) * vy) / seg_len_sq) : 0.0;
+                if (t < 0.0) t = 0.0;
+                if (t > 1.0) t = 1.0;
+                double px = x0 + t * vx, py = y0 + t * vy;
+                double d2 = (ptx - px) * (ptx - px) + (pty - py) * (pty - py);
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                    best_s = c->S[m] + t * (c->S[m + 1] - c->S[m]);
+                    best_m = m;
+                }
+            }
+        }
+
+        if (best_d2 > 4.0) {
+            best_d2 = 1e30;
+            for (int m = m_start; m <= m_end; ++m) {
+                double x0 = c->x[m], y0 = c->y[m];
+                double x1 = c->x[m + 1], y1 = c->y[m + 1];
+                double vx = x1 - x0, vy = y1 - y0;
+                double seg_len_sq = vx * vx + vy * vy;
+                double t = (seg_len_sq > 1e-12) ? (((ptx - x0) * vx + (pty - y0) * vy) / seg_len_sq) : 0.0;
+                if (t < 0.0) t = 0.0;
+                if (t > 1.0) t = 1.0;
+                double px = x0 + t * vx, py = y0 + t * vy;
+                double d2 = (ptx - px) * (ptx - px) + (pty - py) * (pty - py);
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                    best_s = c->S[m] + t * (c->S[m + 1] - c->S[m]);
+                    best_m = m;
+                }
+            }
+        }
+
+        if (best_s < s_min) best_s = s_min;
+        if (best_s > s_max) best_s = s_max;
+        bez_pt_s[i] = best_s;
+        cur_hint_m = best_m;
+    }
+}
+
+/* Reconstruct multi-segment warp curve (e.g. Zuma's Revenge warp .dat or ZumaCurveEditor .txt)
+ * by fitting cubic Bezier splines independently within each continuous sub-segment and linking
+ * boundaries with NODE_CUSP zero-handle teleport bridges. */
+static bool reconstruct_warp_segmented_bezier(
+    BezierPath *path,
+    const float *pt_x, const float *pt_y,
+    const uint8_t *pt_tunnel, const uint8_t *pt_priority,
+    const uint8_t *pt_tp, uint32_t pt_count,
+    bool has_popcap_cp, uint32_t cp_count,
+    const int32_t *raw_x, const int32_t *raw_y, const uint8_t *raw_flags,
+    bool direct_step_clump
+) {
+    if (!path || !pt_x || !pt_y || !pt_tp || pt_count < 2) return false;
+
+    uint32_t seg_count = 1;
+    for (uint32_t i = 1; i < pt_count; ++i) {
+        if (pt_tp[i] != 0) seg_count++;
+    }
+
+    uint32_t *seg_s0 = (uint32_t*)malloc(seg_count * sizeof(uint32_t));
+    uint32_t *seg_s1 = (uint32_t*)malloc(seg_count * sizeof(uint32_t));
+    int *seg_n_start = (int*)malloc(seg_count * sizeof(int));
+    int *seg_n_end   = (int*)malloc(seg_count * sizeof(int));
+    if (!seg_s0 || !seg_s1 || !seg_n_start || !seg_n_end) {
+        free(seg_s0); free(seg_s1); free(seg_n_start); free(seg_n_end);
+        return false;
+    }
+
+    uint32_t si = 0;
+    seg_s0[0] = 0;
+    for (uint32_t i = 1; i < pt_count; ++i) {
+        if (pt_tp[i] != 0) {
+            seg_s1[si++] = i - 1;
+            seg_s0[si] = i;
+        }
+    }
+    seg_s1[si] = pt_count - 1;
+
+    /* Check if PopCap control points cleanly partition at warp flag (0x02) boundaries */
+    uint32_t *cp_slice_start = (uint32_t*)calloc(seg_count, sizeof(uint32_t));
+    uint32_t *cp_slice_end   = (uint32_t*)calloc(seg_count, sizeof(uint32_t));
+    bool use_popcap_slices = false;
+    if (has_popcap_cp && raw_x && raw_y && raw_flags && cp_count >= seg_count * 2 && cp_slice_start && cp_slice_end) {
+        uint32_t split_hits = 0;
+        for (uint32_t k = 0; k + 1 < cp_count; ++k) {
+            if ((raw_flags[k] & 0x02u) != 0) split_hits++;
+        }
+        if (split_hits == seg_count - 1) {
+            uint32_t s_cur = 0;
+            cp_slice_start[0] = 0;
+            for (uint32_t k = 0; k + 1 < cp_count; ++k) {
+                if ((raw_flags[k] & 0x02u) != 0) {
+                    cp_slice_end[s_cur++] = k;
+                    cp_slice_start[s_cur] = k + 1;
+                }
+            }
+            cp_slice_end[s_cur] = cp_count - 1;
+            use_popcap_slices = true;
+            for (uint32_t s = 0; s < seg_count; ++s) {
+                if (cp_slice_end[s] <= cp_slice_start[s]) {
+                    use_popcap_slices = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    double *local_s = (double*)malloc(pt_count * sizeof(double));
+    if (!local_s) {
+        free(cp_slice_start); free(cp_slice_end);
+        free(seg_s0); free(seg_s1); free(seg_n_start); free(seg_n_end);
+        return false;
+    }
+
+    for (uint32_t s = 0; s < seg_count; ++s) {
+        uint32_t n0 = seg_s0[s];
+        uint32_t n1 = seg_s1[s];
+        uint32_t seg_n = n1 - n0 + 1;
+
+        local_s[n0] = 0.0;
+        for (uint32_t k = n0 + 1; k <= n1; ++k) {
+            local_s[k] = local_s[k - 1] + hypot((double)(pt_x[k] - pt_x[k - 1]), (double)(pt_y[k] - pt_y[k - 1]));
+        }
+
+        if (seg_n < 2) {
+            BezierNode nd;
+            memset(&nd, 0, sizeof(nd));
+            nd.x = pt_x[n0];
+            nd.y = pt_y[n0];
+            nd.type = NODE_CUSP;
+            if (s > 0) {
+                BezierNode *prev = &path->nodes[seg_n_end[s - 1]];
+                if (hypot((double)(nd.x - prev->x), (double)(nd.y - prev->y)) < 0.5) nd.x += 0.5f;
+            }
+            seg_n_start[s] = path->node_count;
+            bezier_path_add_node(path, &nd);
+            nd.x += 0.5f;
+            seg_n_end[s] = path->node_count;
+            bezier_path_add_node(path, &nd);
+            continue;
+        }
+
+        uint32_t *seg_cp_idx = NULL;
+        uint32_t m = 0;
+
+        if (use_popcap_slices) {
+            uint32_t c0 = cp_slice_start[s];
+            uint32_t c1 = cp_slice_end[s];
+            uint32_t cand_m = c1 - c0 + 1;
+            uint32_t *cand_idx = (uint32_t*)malloc(cand_m * sizeof(uint32_t));
+            bool ok_slice = (cand_idx != NULL);
+            if (ok_slice) {
+                cand_idx[0] = n0;
+                cand_idx[cand_m - 1] = n1;
+                double d2_start = (double)(pt_x[n0] - (float)raw_x[c0]) * (double)(pt_x[n0] - (float)raw_x[c0]) +
+                                  (double)(pt_y[n0] - (float)raw_y[c0]) * (double)(pt_y[n0] - (float)raw_y[c0]);
+                double d2_end   = (double)(pt_x[n1] - (float)raw_x[c1]) * (double)(pt_x[n1] - (float)raw_x[c1]) +
+                                  (double)(pt_y[n1] - (float)raw_y[c1]) * (double)(pt_y[n1] - (float)raw_y[c1]);
+                if (d2_start > 256.0 || d2_end > 256.0) ok_slice = false;
+                uint32_t cur_start = n0;
+                for (uint32_t i = 1; i + 1 < cand_m && ok_slice; ++i) {
+                    float cx = (float)raw_x[c0 + i];
+                    float cy = (float)raw_y[c0 + i];
+                    uint32_t best_k = cur_start;
+                    double best_d2 = 1e18;
+                    for (uint32_t k = cur_start; k <= n1; ++k) {
+                        double d2 = (double)(pt_x[k] - cx) * (double)(pt_x[k] - cx) +
+                                    (double)(pt_y[k] - cy) * (double)(pt_y[k] - cy);
+                        if (d2 < best_d2) {
+                            best_d2 = d2;
+                            best_k = k;
+                        } else if (best_d2 <= 16.0 && d2 > best_d2 + 36.0) {
+                            break;
+                        }
+                    }
+                    if (best_d2 <= 25.0) {
+                        cand_idx[i] = best_k;
+                        cur_start = best_k;
+                    } else {
+                        ok_slice = false;
+                    }
+                }
+            }
+            if (ok_slice) {
+                seg_cp_idx = cand_idx;
+                m = cand_m;
+            } else if (cand_idx) {
+                free(cand_idx);
+            }
+        }
+
+        if (!seg_cp_idx) {
+            uint32_t *rel_idx = extract_adaptive_control_points(
+                &pt_x[n0], &pt_y[n0], &pt_tunnel[n0], &pt_priority[n0],
+                &local_s[n0], seg_n, &m
+            );
+            if (rel_idx && m >= 2) {
+                for (uint32_t i = 0; i < m; ++i) rel_idx[i] += n0;
+                seg_cp_idx = rel_idx;
+            } else {
+                if (rel_idx) free(rel_idx);
+                seg_cp_idx = (uint32_t*)malloc(2 * sizeof(uint32_t));
+                if (seg_cp_idx) {
+                    seg_cp_idx[0] = n0;
+                    seg_cp_idx[1] = n1;
+                    m = 2;
+                }
+            }
+        }
+
+        if (!seg_cp_idx || m < 2) {
+            if (seg_cp_idx) free(seg_cp_idx);
+            continue;
+        }
+
+        int base_node_idx = path->node_count;
+        seg_n_start[s] = base_node_idx;
+        for (uint32_t i = 0; i < m; ++i) {
+            BezierNode nd;
+            memset(&nd, 0, sizeof(nd));
+            uint32_t k = seg_cp_idx[i];
+            nd.x = pt_x[k];
+            nd.y = pt_y[k];
+            if (s > 0 && i == 0) {
+                const BezierNode *prev_end = &path->nodes[seg_n_end[s - 1]];
+                if (hypot((double)(nd.x - prev_end->x), (double)(nd.y - prev_end->y)) < 0.5) {
+                    nd.x += 0.5f;
+                }
+            }
+            nd.type = (i == 0 || i == m - 1) ? NODE_CORNER : NODE_SMOOTH;
+            bezier_path_add_node(path, &nd);
+        }
+        seg_n_end[s] = path->node_count - 1;
+
+        /* Chord-weighted tangent initialization within segment */
+        for (uint32_t i = 0; i < m; ++i) {
+            BezierNode *cur = &path->nodes[base_node_idx + (int)i];
+            float p1x = cur->x, p1y = cur->y;
+            float p0x = (i > 0) ? path->nodes[base_node_idx + (int)i - 1].x : p1x;
+            float p0y = (i > 0) ? path->nodes[base_node_idx + (int)i - 1].y : p1y;
+            float p2x = (i + 1 < m) ? path->nodes[base_node_idx + (int)i + 1].x : p1x;
+            float p2y = (i + 1 < m) ? path->nodes[base_node_idx + (int)i + 1].y : p1y;
+            double d_prev = hypot((double)(p1x - p0x), (double)(p1y - p0y));
+            double d_next = hypot((double)(p2x - p1x), (double)(p2y - p1y));
+            double tx = 0.0, ty = 0.0;
+            if (i == 0 && d_next > 1e-4) {
+                tx = (p2x - p1x) / d_next;
+                ty = (p2y - p1y) / d_next;
+            } else if (i == m - 1 && d_prev > 1e-4) {
+                tx = (p1x - p0x) / d_prev;
+                ty = (p1y - p0y) / d_prev;
+            } else {
+                double v0x = (d_prev > 1e-4) ? (p1x - p0x) / d_prev : 0.0;
+                double v0y = (d_prev > 1e-4) ? (p1y - p0y) / d_prev : 0.0;
+                double v1x = (d_next > 1e-4) ? (p2x - p1x) / d_next : 0.0;
+                double v1y = (d_next > 1e-4) ? (p2y - p1y) / d_next : 0.0;
+                tx = v0x + v1x;
+                ty = v0y + v1y;
+                double tlen = hypot(tx, ty);
+                if (tlen > 1e-4) { tx /= tlen; ty /= tlen; }
+                else if (d_next > 1e-4) { tx = (p2x - p1x) / d_next; ty = (p2y - p1y) / d_next; }
+            }
+            if (i + 1 < m) { cur->hout_x = (float)(tx * (d_next / 3.0)); cur->hout_y = (float)(ty * (d_next / 3.0)); }
+            if (i > 0)     { cur->hin_x  = (float)(-tx * (d_prev / 3.0)); cur->hin_y = (float)(-ty * (d_prev / 3.0)); }
+        }
+
+        /* Least-squares Bezier handle refinement within segment */
+        for (uint32_t i = 0; i + 1 < m; ++i) {
+            uint32_t k0 = seg_cp_idx[i];
+            uint32_t k1 = seg_cp_idx[i + 1];
+            if (k1 > k0 + 2) {
+                float h1x = 0.0f, h1y = 0.0f, h2x = 0.0f, h2y = 0.0f;
+                fit_bezier_segment_points(pt_x, pt_y, local_s, k0, k1, &h1x, &h1y, &h2x, &h2y, NULL, NULL);
+                path->nodes[base_node_idx + (int)i].hout_x = h1x;
+                path->nodes[base_node_idx + (int)i].hout_y = h1y;
+                path->nodes[base_node_idx + (int)i + 1].hin_x = h2x;
+                path->nodes[base_node_idx + (int)i + 1].hin_y = h2y;
+            }
+        }
+
+        /* Set node constraint types and ensure zero handles across warp bridges */
+        for (uint32_t i = 1; i + 1 < m; ++i) {
+            BezierNode *nd = &path->nodes[base_node_idx + (int)i];
+            float len_in = hypotf(nd->hin_x, nd->hin_y);
+            float len_out = hypotf(nd->hout_x, nd->hout_y);
+            if (len_in > 0.1f && len_out > 0.1f) {
+                float dot = (-nd->hin_x * nd->hout_x + -nd->hin_y * nd->hout_y) / (len_in * len_out);
+                nd->type = (dot > 0.92f) ? NODE_SMOOTH : NODE_CORNER;
+            } else {
+                nd->type = NODE_CORNER;
+            }
+        }
+        if (s > 0) {
+            path->nodes[seg_n_start[s]].type = NODE_CUSP;
+            path->nodes[seg_n_start[s]].hin_x = 0.0f;
+            path->nodes[seg_n_start[s]].hin_y = 0.0f;
+        } else {
+            path->nodes[seg_n_start[s]].type = NODE_CORNER;
+        }
+        if (s + 1 < seg_count) {
+            path->nodes[seg_n_end[s]].type = NODE_CUSP;
+            path->nodes[seg_n_end[s]].hout_x = 0.0f;
+            path->nodes[seg_n_end[s]].hout_y = 0.0f;
+        } else {
+            path->nodes[seg_n_end[s]].type = NODE_CORNER;
+        }
+
+        free(seg_cp_idx);
+    }
+
+    path_cache_update(path);
+
+    if (path->cache.node_s && path->cache.count >= 2) {
+        double *bez_pt_s = (double*)calloc(pt_count, sizeof(double));
+        if (bez_pt_s) {
+            for (uint32_t s = 0; s < seg_count; ++s) {
+                uint32_t n0 = seg_s0[s];
+                uint32_t n1 = seg_s1[s];
+                if (n1 > n0) {
+                    double s_min = path->cache.node_s[seg_n_start[s]];
+                    double s_max = path->cache.node_s[seg_n_end[s]];
+                    project_points_to_cache_range(&path->cache, pt_x, pt_y, n0, n1, s_min, s_max, true, pt_tp, bez_pt_s);
+                    for (uint32_t k = n0 + 1; k <= n1; ++k) {
+                        if (bez_pt_s[k] < bez_pt_s[k - 1]) bez_pt_s[k] = bez_pt_s[k - 1];
+                    }
+                    extract_spans_from_trajectory_range(
+                        path, pt_x, pt_y, pt_tunnel, pt_priority, bez_pt_s,
+                        n0, n1, direct_step_clump, true, pt_tp
+                    );
+                }
+            }
+            free(bez_pt_s);
+        }
+    }
+
+    /* Emit node-anchored Teleport spans across every warp boundary */
+    for (uint32_t s = 0; s + 1 < seg_count; ++s) {
+        CurveSpan tp;
+        memset(&tp, 0, sizeof(tp));
+        tp.node_c_id = path->nodes[seg_n_end[s]].id;
+        tp.off_c = 0.0f;
+        tp.node_d_id = path->nodes[seg_n_start[s + 1]].id;
+        tp.off_d = 0.0f;
+        tp.has_clamp = true;
+        tp.clamp_val = 1.0f;
+        bezier_path_add_span(path, &tp);
+    }
+
+    free(local_s);
+    free(cp_slice_start);
+    free(cp_slice_end);
+    free(seg_s0);
+    free(seg_s1);
+    free(seg_n_start);
+    free(seg_n_end);
+    return true;
+}
+
+/* Reconstruct single continuous Bezier path (supports Zuma Deluxe v1/v2 + ZPV1, single-segment ZR v3-v15, and .txt) */
+static bool reconstruct_single_bezier_from_trajectory(
+    BezierPath *path,
+    const char *in_filepath,
+    float *pt_x, float *pt_y, uint8_t *pt_tunnel, uint8_t *pt_priority, double *pt_s, uint8_t *pt_tp, uint32_t pt_count,
+    float *v2_x, float *v2_y, uint8_t *v2_tunnel, uint8_t *v2_priority, double *v2_s, uint32_t v2_count,
+    bool has_popcap_cp, uint32_t cp_count, const int32_t *raw_x, const int32_t *raw_y,
+    bool zpv1_loaded, bool explicit_tp_flags, bool direct_step_clump
+) {
+    bool use_v2_geom = (zpv1_loaded && v2_x && v2_y && v2_s && v2_count > 1);
+    float *geom_x = use_v2_geom ? v2_x : pt_x;
+    float *geom_y = use_v2_geom ? v2_y : pt_y;
+    uint8_t *geom_tunnel = use_v2_geom ? v2_tunnel : pt_tunnel;
+    uint8_t *geom_priority = use_v2_geom ? v2_priority : pt_priority;
+    double *geom_s = use_v2_geom ? v2_s : pt_s;
+    uint32_t geom_count = use_v2_geom ? v2_count : pt_count;
+
+    uint32_t *geom_cp_idx = NULL;
+    bool *geom_cp_matched = NULL;
+    if (has_popcap_cp && cp_count >= 2 && raw_x && raw_y) {
+        geom_cp_idx = (uint32_t*)malloc(cp_count * sizeof(uint32_t));
+        geom_cp_matched = (bool*)calloc(cp_count, sizeof(bool));
+        if (geom_cp_idx && geom_cp_matched) {
+            geom_cp_idx[0] = 0;
+            geom_cp_matched[0] = true;
+            geom_cp_idx[cp_count - 1] = geom_count - 1;
+            geom_cp_matched[cp_count - 1] = true;
+            uint32_t cur_start = 0;
+            for (uint32_t i = 1; i + 1 < cp_count; ++i) {
+                float cx = (float)raw_x[i];
+                float cy = (float)raw_y[i];
+                uint32_t best_k = cur_start;
+                double best_d2 = 1e18;
+                for (uint32_t k = cur_start; k < geom_count; ++k) {
+                    double d2 = (double)(geom_x[k] - cx) * (double)(geom_x[k] - cx) +
+                                (double)(geom_y[k] - cy) * (double)(geom_y[k] - cy);
+                    if (d2 < best_d2) {
+                        best_d2 = d2;
+                        best_k = k;
+                    } else if (best_d2 <= 16.0 && d2 > best_d2 + 36.0) {
+                        break;
+                    }
+                }
+                if (best_d2 <= 25.0) {
+                    geom_cp_idx[i] = best_k;
+                    geom_cp_matched[i] = true;
+                    if (best_k + 1 < geom_count) cur_start = best_k;
+                } else {
+                    geom_cp_idx[i] = cur_start;
+                    geom_cp_matched[i] = false;
+                }
+            }
+        }
+    } else {
+        geom_cp_idx = extract_adaptive_control_points(geom_x, geom_y, geom_tunnel, geom_priority, geom_s, geom_count, &cp_count);
+        if (geom_cp_idx && cp_count >= 2) {
+            geom_cp_matched = (bool*)calloc(cp_count, sizeof(bool));
+            if (geom_cp_matched) {
+                for (uint32_t i = 0; i < cp_count; ++i) geom_cp_matched[i] = true;
+            }
+        }
+    }
+
+    if (geom_cp_idx && geom_cp_matched && cp_count >= 2) {
+        for (uint32_t i = 0; i < cp_count; ++i) {
+            BezierNode node;
+            memset(&node, 0, sizeof(BezierNode));
+            uint32_t k = geom_cp_idx[i];
+            if (geom_cp_matched[i] && k < geom_count) {
+                node.x = geom_x[k];
+                node.y = geom_y[k];
+            } else if (has_popcap_cp && raw_x && raw_y) {
+                node.x = (float)raw_x[i];
+                node.y = (float)raw_y[i];
+            } else if (k < geom_count) {
+                node.x = geom_x[k];
+                node.y = geom_y[k];
+            }
+            node.type = (i == 0 || i == cp_count - 1) ? NODE_CORNER : NODE_SMOOTH;
+            bezier_path_add_node(path, &node);
+        }
+
+        for (uint32_t i = 0; i < cp_count; ++i) {
+            float p1x = path->nodes[i].x, p1y = path->nodes[i].y;
+            float p0x = (i > 0) ? path->nodes[i - 1].x : p1x;
+            float p0y = (i > 0) ? path->nodes[i - 1].y : p1y;
+            float p2x = (i + 1 < cp_count) ? path->nodes[i + 1].x : p1x;
+            float p2y = (i + 1 < cp_count) ? path->nodes[i + 1].y : p1y;
+
+            double d_prev = hypot((double)(p1x - p0x), (double)(p1y - p0y));
+            double d_next = hypot((double)(p2x - p1x), (double)(p2y - p1y));
+            double tx = 0.0, ty = 0.0;
+            if (i == 0) {
+                if (d_next > 1e-4) { tx = (p2x - p1x) / d_next; ty = (p2y - p1y) / d_next; }
+            } else if (i == cp_count - 1) {
+                if (d_prev > 1e-4) { tx = (p1x - p0x) / d_prev; ty = (p1y - p0y) / d_prev; }
+            } else {
+                double v0x = (d_prev > 1e-4) ? (p1x - p0x) / d_prev : 0.0;
+                double v0y = (d_prev > 1e-4) ? (p1y - p0y) / d_prev : 0.0;
+                double v1x = (d_next > 1e-4) ? (p2x - p1x) / d_next : 0.0;
+                double v1y = (d_next > 1e-4) ? (p2y - p1y) / d_next : 0.0;
+                tx = v0x + v1x;
+                ty = v0y + v1y;
+                double tlen = hypot(tx, ty);
+                if (tlen > 1e-4) { tx /= tlen; ty /= tlen; }
+                else if (d_next > 1e-4) { tx = (p2x - p1x) / d_next; ty = (p2y - p1y) / d_next; }
+            }
+
+            if (i + 1 < cp_count) {
+                path->nodes[i].hout_x = (float)(tx * (d_next / 3.0));
+                path->nodes[i].hout_y = (float)(ty * (d_next / 3.0));
+            }
+            if (i > 0) {
+                path->nodes[i].hin_x = (float)(-tx * (d_prev / 3.0));
+                path->nodes[i].hin_y = (float)(-ty * (d_prev / 3.0));
+            }
+        }
+
+        for (uint32_t i = 0; i + 1 < cp_count; ++i) {
+            if (geom_cp_matched[i] && geom_cp_matched[i + 1]) {
+                uint32_t k0 = geom_cp_idx[i];
+                uint32_t k1 = geom_cp_idx[i + 1];
+                if (k1 > k0 + 2) {
+                    bool has_jump = false;
+                    if (!use_v2_geom) {
+                        for (uint32_t m = k0 + 1; m <= k1; ++m) {
+                            bool is_jump = explicit_tp_flags ? (pt_tp && pt_tp[m] != 0) : (hypot((double)(geom_x[m] - geom_x[m - 1]), (double)(geom_y[m] - geom_y[m - 1])) > 36.0);
+                            if (is_jump) { has_jump = true; break; }
+                        }
+                    }
+                    if (!has_jump) {
+                        float h1x = 0.0f, h1y = 0.0f, h2x = 0.0f, h2y = 0.0f;
+                        fit_bezier_segment_points(geom_x, geom_y, geom_s, k0, k1, &h1x, &h1y, &h2x, &h2y, NULL, NULL);
+                        path->nodes[i].hout_x = h1x;
+                        path->nodes[i].hout_y = h1y;
+                        path->nodes[i + 1].hin_x = h2x;
+                        path->nodes[i + 1].hin_y = h2y;
+                        continue;
+                    }
+                }
+            }
+
+            if (geom_cp_matched[i]) {
+                uint32_t k0 = geom_cp_idx[i];
+                uint32_t k_end = k0;
+                while (k_end + 1 < geom_count) {
+                    bool is_jump = use_v2_geom ? false : (explicit_tp_flags ? (pt_tp && pt_tp[k_end + 1] != 0) : (hypot((double)(geom_x[k_end + 1] - geom_x[k_end]), (double)(geom_y[k_end + 1] - geom_y[k_end])) > 36.0));
+                    if (is_jump) break;
+                    k_end++;
+                    if (geom_cp_matched[i + 1] && k_end >= geom_cp_idx[i + 1]) break;
+                }
+                if (k_end >= k0 + 4) {
+                    float h1x = 0.0f, h1y = 0.0f;
+                    fit_bezier_segment_points(geom_x, geom_y, geom_s, k0, k_end, &h1x, &h1y, NULL, NULL, NULL, NULL);
+                    path->nodes[i].hout_x = h1x;
+                    path->nodes[i].hout_y = h1y;
+                }
+            }
+            if (geom_cp_matched[i + 1]) {
+                uint32_t k1 = geom_cp_idx[i + 1];
+                uint32_t k_start = k1;
+                while (k_start > 0) {
+                    bool is_jump = use_v2_geom ? false : (explicit_tp_flags ? (pt_tp && pt_tp[k_start] != 0) : (hypot((double)(geom_x[k_start] - geom_x[k_start - 1]), (double)(geom_y[k_start] - geom_y[k_start - 1])) > 36.0));
+                    if (is_jump) break;
+                    k_start--;
+                    if (geom_cp_matched[i] && k_start <= geom_cp_idx[i]) break;
+                }
+                if (k1 >= k_start + 4) {
+                    float h2x = 0.0f, h2y = 0.0f;
+                    fit_bezier_segment_points(geom_x, geom_y, geom_s, k_start, k1, NULL, NULL, &h2x, &h2y, NULL, NULL);
+                    path->nodes[i + 1].hin_x = h2x;
+                    path->nodes[i + 1].hin_y = h2y;
+                }
+            }
+        }
+
+        /* Tier 1: Companion .zupath Ground-Truth Alignment */
+        bool adopted_zupath = false;
+        if (in_filepath && in_filepath[0]) {
+            char cand_zupath[1024];
+            cand_zupath[0] = '\0';
+            bool found_zp = false;
+
+            strncpy(cand_zupath, in_filepath, sizeof(cand_zupath) - 10);
+            cand_zupath[sizeof(cand_zupath) - 10] = '\0';
+            char *dot = strrchr(cand_zupath, '.');
+            if (dot) strcpy(dot, ".zupath");
+
+            FILE *tz = fopen(cand_zupath, "rb");
+            if (tz) {
+                fclose(tz);
+                found_zp = true;
+            } else {
+                const char *slash1 = strrchr(in_filepath, '/');
+                const char *slash2 = strrchr(in_filepath, '\\');
+                const char *slash = (slash1 > slash2) ? slash1 : slash2;
+                const char *base = slash ? (slash + 1) : in_filepath;
+                char bname[256];
+                strncpy(bname, base, sizeof(bname) - 1);
+                bname[sizeof(bname) - 1] = '\0';
+                char *bdot = strrchr(bname, '.');
+                if (bdot) *bdot = '\0';
+                char *bdot2 = strrchr(bname, '.');
+                if (bdot2 && (_stricmp(bdot2, ".dat") == 0)) *bdot2 = '\0';
+
+                snprintf(cand_zupath, sizeof(cand_zupath), "canvas/%s/%s.zupath", bname, bname);
+                tz = fopen(cand_zupath, "rb");
+                if (!tz) {
+                    snprintf(cand_zupath, sizeof(cand_zupath), "canvas/%s.zupath", bname);
+                    tz = fopen(cand_zupath, "rb");
+                }
+#ifdef _WIN32
+                if (!tz) {
+                    char exe_dir[1024];
+                    DWORD elen = GetModuleFileNameA(NULL, exe_dir, sizeof(exe_dir));
+                    if (elen > 0 && elen < sizeof(exe_dir)) {
+                        char *es1 = strrchr(exe_dir, '/');
+                        char *es2 = strrchr(exe_dir, '\\');
+                        char *es = (es1 > es2) ? es1 : es2;
+                        if (es) {
+                            *es = '\0';
+                            snprintf(cand_zupath, sizeof(cand_zupath), "%s/canvas/%s/%s.zupath", exe_dir, bname, bname);
+                            tz = fopen(cand_zupath, "rb");
+                            if (!tz) {
+                                snprintf(cand_zupath, sizeof(cand_zupath), "%s/canvas/%s.zupath", exe_dir, bname);
+                                tz = fopen(cand_zupath, "rb");
+                            }
+                        }
+                    }
+                }
+#endif
+                if (tz) {
+                    fclose(tz);
+                    found_zp = true;
+                }
+            }
+
+            if (found_zp) {
+                BezierPath *zp_arr = NULL;
+                int zp_cnt = 0;
+                if (bezier_path_load_zupath(&zp_arr, &zp_cnt, cand_zupath) && zp_cnt > 0) {
+                    for (int c_idx = 0; c_idx < zp_cnt; ++c_idx) {
+                        if (zp_arr[c_idx].node_count == (int)cp_count) {
+                            bool all_match = true;
+                            for (uint32_t i = 0; i < cp_count; ++i) {
+                                float dx = path->nodes[i].x - zp_arr[c_idx].nodes[i].x;
+                                float dy = path->nodes[i].y - zp_arr[c_idx].nodes[i].y;
+                                if (dx * dx + dy * dy > 9.0f) { all_match = false; break; }
+                            }
+                            if (all_match) {
+                                for (uint32_t i = 0; i < cp_count; ++i) {
+                                    path->nodes[i].x      = zp_arr[c_idx].nodes[i].x;
+                                    path->nodes[i].y      = zp_arr[c_idx].nodes[i].y;
+                                    path->nodes[i].hin_x  = zp_arr[c_idx].nodes[i].hin_x;
+                                    path->nodes[i].hin_y  = zp_arr[c_idx].nodes[i].hin_y;
+                                    path->nodes[i].hout_x = zp_arr[c_idx].nodes[i].hout_x;
+                                    path->nodes[i].hout_y = zp_arr[c_idx].nodes[i].hout_y;
+                                    path->nodes[i].type   = zp_arr[c_idx].nodes[i].type;
+                                }
+                                adopted_zupath = true;
+                                break;
+                            }
+                        }
+                    }
+                    for (int p = 0; p < zp_cnt; ++p) bezier_path_free(&zp_arr[p]);
+                    free(zp_arr);
+                }
+            }
+        }
+
+        if (!adopted_zupath) {
+            for (uint32_t i = 1; i + 1 < cp_count; ++i) {
+                if (!geom_cp_matched[i - 1] || !geom_cp_matched[i] || !geom_cp_matched[i + 1]) continue;
+                float len_in = hypotf(path->nodes[i].hin_x, path->nodes[i].hin_y);
+                float len_out = hypotf(path->nodes[i].hout_x, path->nodes[i].hout_y);
+                if (len_in > 0.1f && len_out > 0.1f) {
+                    float dot = (-path->nodes[i].hin_x * path->nodes[i].hout_x + -path->nodes[i].hin_y * path->nodes[i].hout_y) / (len_in * len_out);
+                    path->nodes[i].type = (dot > 0.92f) ? NODE_SMOOTH : NODE_CORNER;
+                } else {
+                    path->nodes[i].type = NODE_CORNER;
+                }
+            }
+            path->nodes[0].type = NODE_CORNER;
+            path->nodes[cp_count - 1].type = NODE_CORNER;
+        }
+    }
+
+    path_cache_update(path);
+
+    uint32_t *cp_idx = NULL;
+    bool *cp_matched = NULL;
+    if (!use_v2_geom) {
+        cp_idx = geom_cp_idx;
+        cp_matched = geom_cp_matched;
+        geom_cp_idx = NULL;
+        geom_cp_matched = NULL;
+    } else if (cp_count >= 2 && path->node_count >= (int)cp_count) {
+        cp_idx = (uint32_t*)malloc(cp_count * sizeof(uint32_t));
+        cp_matched = (bool*)calloc(cp_count, sizeof(bool));
+        if (cp_idx && cp_matched) {
+            cp_idx[0] = 0;
+            cp_matched[0] = true;
+            cp_idx[cp_count - 1] = pt_count - 1;
+            cp_matched[cp_count - 1] = true;
+            uint32_t cur_start = 0;
+            for (uint32_t i = 1; i + 1 < cp_count; ++i) {
+                float cx = path->nodes[i].x;
+                float cy = path->nodes[i].y;
+                uint32_t best_k = cur_start;
+                double best_d2 = 1e18;
+                for (uint32_t k = cur_start; k < pt_count; ++k) {
+                    double d2 = (double)(pt_x[k] - cx) * (double)(pt_x[k] - cx) +
+                                (double)(pt_y[k] - cy) * (double)(pt_y[k] - cy);
+                    if (d2 < best_d2) {
+                        best_d2 = d2;
+                        best_k = k;
+                    } else if (best_d2 <= 16.0 && d2 > best_d2 + 36.0) {
+                        break;
+                    }
+                }
+                if (best_d2 <= 25.0) {
+                    cp_idx[i] = best_k;
+                    cp_matched[i] = true;
+                    if (best_k + 1 < pt_count) cur_start = best_k;
+                } else {
+                    cp_idx[i] = cur_start;
+                    cp_matched[i] = false;
+                }
+            }
+        }
+    }
+    if (geom_cp_idx) free(geom_cp_idx);
+    if (geom_cp_matched) free(geom_cp_matched);
+
+    if (cp_idx && cp_matched && path->cache.node_s && path->cache.count >= 2 &&
+        path->cache.node_count >= (int)cp_count && path->cache.total_length > 1.0 && pt_s && pt_count > 1) {
+        double *bez_pt_s = (double*)calloc(pt_count, sizeof(double));
+        if (bez_pt_s) {
+            PathCache *c = &path->cache;
+            double *seg_s0 = c->node_s;
+
+            uint32_t n_start = 0;
+            while (n_start < cp_count && !cp_matched[n_start]) n_start++;
+            while (n_start < cp_count - 1) {
+                uint32_t n_end = n_start + 1;
+                while (n_end < cp_count && !cp_matched[n_end]) n_end++;
+                if (n_end >= cp_count) break;
+                project_points_to_cache_range(
+                    c, pt_x, pt_y, cp_idx[n_start], cp_idx[n_end],
+                    seg_s0[n_start], seg_s0[n_end], explicit_tp_flags, pt_tp, bez_pt_s
+                );
+                n_start = n_end;
+            }
+
+            if (cp_count > 0 && cp_matched[0] && cp_idx[0] > 0) {
+                for (uint32_t i = 0; i < cp_idx[0]; i++) bez_pt_s[i] = bez_pt_s[cp_idx[0]];
+            }
+            if (cp_count > 0 && cp_matched[cp_count - 1] && cp_idx[cp_count - 1] < pt_count) {
+                for (uint32_t i = cp_idx[cp_count - 1]; i < pt_count; i++) bez_pt_s[i] = seg_s0[cp_count - 1];
+            }
+
+            for (uint32_t i = 1; i < pt_count; i++) {
+                bool is_jump = explicit_tp_flags
+                    ? (pt_tp && pt_tp[i] != 0)
+                    : (hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
+                if (!is_jump && bez_pt_s[i] < bez_pt_s[i - 1]) {
+                    bez_pt_s[i] = bez_pt_s[i - 1];
+                }
+            }
+
+            extract_spans_from_trajectory_range(
+                path, pt_x, pt_y, pt_tunnel, pt_priority, bez_pt_s,
+                0, pt_count - 1, direct_step_clump, explicit_tp_flags, pt_tp
+            );
+            free(bez_pt_s);
+        }
+    }
+
+    if (cp_idx) free(cp_idx);
+    if (cp_matched) free(cp_matched);
+    return true;
+}
+
+/* Import official Zuma Deluxe (v1..v2) or Zuma's Revenge (v3..v15) CURV (.dat) binary file into BezierPath.
+ * Supports PopCap control points, ZPV1 trailers, Zuma's Revenge CurveDesc & warps, and ZumaCurveEditor .dat files. */
+bool bezier_path_import_dat_full(BezierPath *path, const char *in_filepath, float alpha, bool *out_is_zr, DatImportError *out_error) {
     float *v2_x = NULL;
     float *v2_y = NULL;
     uint8_t *v2_tunnel = NULL;
     uint8_t *v2_priority = NULL;
     double *v2_s = NULL;
     uint32_t v2_count = 0;
+    if (out_is_zr) *out_is_zr = false;
     if (out_error) *out_error = DAT_ERR_OK;
     if (!path || !in_filepath) {
         if (out_error) *out_error = DAT_ERR_INVALID_PARAM;
@@ -2518,6 +3749,18 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
         if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
         return false;
     }
+    if (version == 0 || version > 15) {
+        fclose(f);
+        if (out_error) *out_error = DAT_ERR_UNSUPPORTED_VERSION;
+        return false;
+    }
+
+    bool is_zr = (version >= 3);
+    if (out_is_zr) *out_is_zr = is_zr;
+
+    ZrCurveParams zr;
+    zr_curve_params_init_defaults(&zr);
+    bool has_zr = false;
 
     bool small_version = false;
     bool has_tunnels = true;
@@ -2525,6 +3768,126 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
         small_version = false;
         has_tunnels = true;
     } else {
+        if (version >= 8) {
+            uint8_t sv = 0;
+            if (fread(&sv, 1, 1, f) != 1) {
+                fclose(f);
+                if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                return false;
+            }
+            zr.small_ver = sv;
+        }
+        if (version >= 7) {
+            if (fread(&zr.start_distance, 4, 1, f) != 1 ||
+                fread(&zr.unk_54, 4, 1, f) != 1 ||
+                fread(&zr.ball_repeat, 4, 1, f) != 1 ||
+                fread(&zr.max_single, 4, 1, f) != 1 ||
+                fread(&zr.num_colors, 4, 1, f) != 1) {
+                fclose(f);
+                if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                return false;
+            }
+            if (version <= 10) {
+                uint8_t skip8[8];
+                if (fread(skip8, 1, 8, f) != 8) {
+                    fclose(f);
+                    if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                    return false;
+                }
+            }
+            if (fread(&zr.speed, 4, 1, f) != 1 ||
+                fread(&zr.danger_distance, 4, 1, f) != 1 ||
+                fread(&zr.accel_rate, 4, 1, f) != 1 ||
+                fread(&zr.max_speed, 4, 1, f) != 1 ||
+                fread(&zr.score_target, 4, 1, f) != 1 ||
+                fread(&zr.skull_rotation, 4, 1, f) != 1 ||
+                fread(&zr.zuma_back, 4, 1, f) != 1 ||
+                fread(&zr.zuma_slow, 4, 1, f) != 1) {
+                fclose(f);
+                if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                return false;
+            }
+            if (version >= 13) {
+                if (fread(&zr.slow_factor, 4, 1, f) != 1) {
+                    fclose(f);
+                    if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                    return false;
+                }
+            } else {
+                zr.slow_factor = 4.0f;
+            }
+            if (version >= 14) {
+                if (fread(&zr.max_clump_size, 4, 1, f) != 1) {
+                    fclose(f);
+                    if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                    return false;
+                }
+            } else {
+                zr.max_clump_size = 10;
+            }
+            int32_t npow = 0;
+            if (fread(&npow, 4, 1, f) != 1 || npow < 0 || npow > 256) {
+                fclose(f);
+                if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                return false;
+            }
+            for (int pi = 0; pi < 14; ++pi) {
+                zr.powerup_freq[pi] = 0;
+                zr.powerup_max_num[pi] = 100000000;
+            }
+            zr.num_powerups = (npow <= 14) ? npow : 14;
+            for (int32_t pi = 0; pi < npow; ++pi) {
+                int32_t pf = 0, pm = 100000000;
+                if (fread(&pf, 4, 1, f) != 1) {
+                    fclose(f);
+                    if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                    return false;
+                }
+                if (version >= 12) {
+                    if (fread(&pm, 4, 1, f) != 1) {
+                        fclose(f);
+                        if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                        return false;
+                    }
+                }
+                if (pi < 14) {
+                    zr.powerup_freq[pi] = pf;
+                    zr.powerup_max_num[pi] = pm;
+                }
+            }
+            if (version >= 12) {
+                if (fread(&zr.global_powerup_freq, 4, 1, f) != 1) {
+                    fclose(f);
+                    if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                    return false;
+                }
+            } else {
+                zr.global_powerup_freq = 0;
+            }
+            if (fread(&zr.draw_curve, 1, 1, f) != 1 ||
+                fread(&zr.draw_tunnels, 1, 1, f) != 1 ||
+                fread(&zr.destroy_all, 1, 1, f) != 1) {
+                fclose(f);
+                if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                return false;
+            }
+            if (version > 8) {
+                if (fread(&zr.draw_pit, 1, 1, f) != 1) {
+                    fclose(f);
+                    if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                    return false;
+                }
+            }
+            if (version > 9) {
+                if (fread(&zr.die_at_end, 1, 1, f) != 1) {
+                    fclose(f);
+                    if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+                    return false;
+                }
+            }
+            has_zr = true;
+        }
+
         uint8_t b_small = 0, b_tunnels = 0;
         if (fread(&b_small, 1, 1, f) != 1 || fread(&b_tunnels, 1, 1, f) != 1) {
             fclose(f);
@@ -2543,6 +3906,11 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
             if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
             return false;
         }
+        if (edit_size > 16u * 1024u * 1024u) {
+            fclose(f);
+            if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+            return false;
+        }
         if (edit_size > 0) {
             edit_buf = (uint8_t*)malloc(edit_size);
             if (edit_buf) {
@@ -2553,40 +3921,44 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                     return false;
                 }
             } else {
-                fseek(f, edit_size, SEEK_CUR);
+                fseek(f, (long)edit_size, SEEK_CUR);
             }
         }
     }
 
-    /* Check if edit_buf has valid PopCap control points format */
     bool has_popcap_cp = false;
     uint32_t cp_count = 0;
     int32_t *raw_x = NULL;
     int32_t *raw_y = NULL;
     uint8_t *raw_t = NULL;
     uint8_t *raw_p = NULL;
+    uint8_t *raw_flags = NULL;
 
     if (edit_type == 1 && edit_buf && edit_size >= 4) {
         memcpy(&cp_count, edit_buf, 4);
-        if (cp_count >= 2 && edit_size == 4 + (cp_count * 10)) {
+        if (cp_count >= 2 && cp_count <= 65536u && (uint64_t)edit_size == 4ULL + (uint64_t)cp_count * 10ULL) {
             raw_x = (int32_t*)malloc(cp_count * sizeof(int32_t));
             raw_y = (int32_t*)malloc(cp_count * sizeof(int32_t));
             raw_t = (uint8_t*)malloc(cp_count * sizeof(uint8_t));
             raw_p = (uint8_t*)malloc(cp_count * sizeof(uint8_t));
-            if (raw_x && raw_y && raw_t && raw_p) {
+            raw_flags = (uint8_t*)malloc(cp_count * sizeof(uint8_t));
+            if (raw_x && raw_y && raw_t && raw_p && raw_flags) {
                 const uint8_t *ptr = edit_buf + 4;
                 for (uint32_t i = 0; i < cp_count; ++i) {
                     memcpy(&raw_x[i], ptr, 4); ptr += 4;
                     memcpy(&raw_y[i], ptr, 4); ptr += 4;
-                    raw_t[i] = *ptr++;
+                    uint8_t f1 = *ptr++;
+                    raw_flags[i] = f1;
+                    raw_t[i] = (uint8_t)(f1 & 0x01u);
                     raw_p[i] = *ptr++;
                 }
                 has_popcap_cp = true;
             } else {
-                if (raw_x) { free(raw_x); raw_x = NULL; }
-                if (raw_y) { free(raw_y); raw_y = NULL; }
-                if (raw_t) { free(raw_t); raw_t = NULL; }
-                if (raw_p) { free(raw_p); raw_p = NULL; }
+                free(raw_x); raw_x = NULL;
+                free(raw_y); raw_y = NULL;
+                free(raw_t); raw_t = NULL;
+                free(raw_p); raw_p = NULL;
+                free(raw_flags); raw_flags = NULL;
             }
         }
     }
@@ -2595,9 +3967,8 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
         edit_buf = NULL;
     }
 
-    /* Read runtime trajectory points */
     uint32_t pt_count = 0;
-    bool has_points = (fread(&pt_count, 4, 1, f) == 1 && pt_count > 1);
+    bool has_points = (fread(&pt_count, 4, 1, f) == 1 && pt_count > 1 && pt_count <= 500000u);
     float *pt_x = NULL;
     float *pt_y = NULL;
     uint8_t *pt_tunnel = NULL;
@@ -2605,6 +3976,7 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
     double *pt_s = NULL;
     uint8_t *pt_tp = NULL;
     bool zpv1_loaded = false;
+    bool explicit_tp_flags = false;
 
     if (has_points) {
         pt_x = (float*)malloc(pt_count * sizeof(float));
@@ -2613,835 +3985,174 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
         pt_priority = (uint8_t*)malloc(pt_count * sizeof(uint8_t));
         pt_s = (double*)malloc(pt_count * sizeof(double));
         pt_tp = (uint8_t*)calloc(pt_count, sizeof(uint8_t));
-        zpv1_loaded = false;
 
         if (!pt_x || !pt_y || !pt_tunnel || !pt_priority || !pt_s || !pt_tp) {
             has_points = false;
-            if (pt_x) free(pt_x);
-            if (pt_y) free(pt_y);
-            if (pt_tunnel) free(pt_tunnel);
-            if (pt_priority) free(pt_priority);
-            if (pt_s) free(pt_s);
-            if (pt_tp) free(pt_tp);
+            free(pt_x); free(pt_y); free(pt_tunnel); free(pt_priority); free(pt_s); free(pt_tp);
             pt_x = NULL; pt_y = NULL; pt_tunnel = NULL; pt_priority = NULL; pt_s = NULL; pt_tp = NULL;
-        } else {
-            if (version == 1) {
-                bool ok = true;
-                for (uint32_t i = 0; i < pt_count; ++i) {
-                    float px, py;
-                    uint8_t pt_t = 0, pt_p = 0;
-                    if (fread(&px, 4, 1, f) != 1 || fread(&py, 4, 1, f) != 1) {
-                        ok = false;
-                        break;
-                    }
-                    if (has_tunnels) {
-                        if (fread(&pt_t, 1, 1, f) != 1 || fread(&pt_p, 1, 1, f) != 1) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    pt_x[i] = px;
-                    pt_y[i] = py;
-                    pt_tunnel[i] = pt_t;
-                    pt_priority[i] = pt_p;
-                    if (i == 0) {
-                        pt_s[0] = 0.0;
-                    } else {
-                        double d = hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1]));
-                        pt_s[i] = pt_s[i - 1] + d;
-                    }
+        } else if (version == 1) {
+            bool ok = true;
+            for (uint32_t i = 0; i < pt_count; ++i) {
+                float px, py;
+                uint8_t pt_t = 0, pt_p = 0;
+                if (fread(&px, 4, 1, f) != 1 || fread(&py, 4, 1, f) != 1) { ok = false; break; }
+                if (has_tunnels) {
+                    if (fread(&pt_t, 1, 1, f) != 1 || fread(&pt_p, 1, 1, f) != 1) { ok = false; break; }
                 }
-                if (!ok) has_points = false;
-            } else {
-                /* version >= 2 */
-                float first_x, first_y;
-                uint8_t first_t = 0, first_p = 0;
-                bool ok_first = (fread(&first_x, 4, 1, f) == 1 && fread(&first_y, 4, 1, f) == 1);
-                if (ok_first && has_tunnels) {
-                    if (fread(&first_t, 1, 1, f) != 1 || fread(&first_p, 1, 1, f) != 1) {
-                        ok_first = false;
-                    }
+                pt_x[i] = px; pt_y[i] = py; pt_tunnel[i] = pt_t; pt_priority[i] = pt_p;
+                pt_s[i] = (i == 0) ? 0.0 : (pt_s[i - 1] + hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])));
+            }
+            if (!ok) has_points = false;
+        } else if (version >= 4) {
+            explicit_tp_flags = true;
+            double cur_x = 0.0, cur_y = 0.0;
+            bool ok = true;
+            for (uint32_t i = 0; i < pt_count; ++i) {
+                uint8_t fl = 0, pr = 0;
+                if (fread(&fl, 1, 1, f) != 1) { ok = false; break; }
+                if (has_tunnels || version >= 15) {
+                    if (fread(&pr, 1, 1, f) != 1) { ok = false; break; }
                 }
-                if (ok_first) {
-                    pt_x[0] = first_x;
-                    pt_y[0] = first_y;
-                    pt_tunnel[0] = first_t;
-                    pt_priority[0] = first_p;
-                    pt_s[0] = 0.0;
-                    double cur_x = (double)first_x;
-                    double cur_y = (double)first_y;
-                    bool ok = true;
-                    for (uint32_t i = 1; i < pt_count; ++i) {
-                        int8_t dx, dy;
-                        uint8_t pt_t = 0, pt_p = 0;
-                        if (fread(&dx, 1, 1, f) != 1 || fread(&dy, 1, 1, f) != 1) {
-                            ok = false;
-                            break;
-                        }
-                        if (has_tunnels) {
-                            if (fread(&pt_t, 1, 1, f) != 1 || fread(&pt_p, 1, 1, f) != 1) {
-                                ok = false;
-                                break;
-                            }
-                        }
-                        cur_x += (double)dx * 0.01;
-                        cur_y += (double)dy * 0.01;
-                        pt_x[i] = (float)cur_x;
-                        pt_y[i] = (float)cur_y;
-                        pt_tunnel[i] = pt_t;
-                        pt_priority[i] = pt_p;
-                        double step = hypot((double)dx * 0.01, (double)dy * 0.01);
-                        pt_s[i] = pt_s[i - 1] + step;
-                    }
-                    if (!ok) {
-                        has_points = false;
-                    } else if (version == 2 && has_tunnels) {
-                        /* Check for optional 'ZPV1' unconstrained float32 trailer at EOF */
-                        char zpv1_magic[4];
-                        uint32_t zpv1_count = 0;
-                        if (fread(zpv1_magic, 1, 4, f) == 4 && memcmp(zpv1_magic, "ZPV1", 4) == 0 &&
-                            fread(&zpv1_count, 4, 1, f) == 1 && zpv1_count >= 2 && zpv1_count <= 500000) {
-                            float *zx = (float*)malloc((size_t)zpv1_count * sizeof(float));
-                            float *zy = (float*)malloc((size_t)zpv1_count * sizeof(float));
-                            uint8_t *zt = (uint8_t*)malloc((size_t)zpv1_count * sizeof(uint8_t));
-                            uint8_t *zp = (uint8_t*)malloc((size_t)zpv1_count * sizeof(uint8_t));
-                            double *zs = (double*)malloc((size_t)zpv1_count * sizeof(double));
-                            uint8_t *ztp = (uint8_t*)calloc((size_t)zpv1_count, sizeof(uint8_t));
-                            bool zok = (zx && zy && zt && zp && zs && ztp);
-                            if (zok) {
-                                for (uint32_t i = 0; i < zpv1_count; ++i) {
-                                    if (fread(&zx[i], 4, 1, f) != 1 || fread(&zy[i], 4, 1, f) != 1 ||
-                                        fread(&zt[i], 1, 1, f) != 1 || fread(&zp[i], 1, 1, f) != 1) {
-                                        zok = false;
-                                        break;
-                                    }
-                                    if ((zt[i] & ZPV1_FLAG_TELEPORT) != 0 && (i + 1 < zpv1_count)) {
-                                        ztp[i + 1] = 1; /* portal jump into i + 1 */
-                                    }
-                                    zt[i] = zt[i] & 0x7F;
-                                    if (i == 0) {
-                                        zs[0] = 0.0;
-                                    } else {
-                                        double d = hypot((double)(zx[i] - zx[i - 1]), (double)(zy[i] - zy[i - 1]));
-                                        zs[i] = zs[i - 1] + d;
-                                    }
-                                }
-                            }
-                            if (zok) {
-                                v2_x = pt_x;
-                                v2_y = pt_y;
-                                v2_tunnel = pt_tunnel;
-                                v2_priority = pt_priority;
-                                v2_s = pt_s;
-                                v2_count = pt_count;
-                                pt_x = zx; pt_y = zy; pt_tunnel = zt; pt_priority = zp; pt_s = zs;
-                                pt_count = zpv1_count;
-                                zpv1_loaded = true;
-                                if (pt_tp) free(pt_tp);
-                                pt_tp = ztp;
-                            } else {
-                                if (zx) free(zx);
-                                if (zy) free(zy);
-                                if (zt) free(zt);
-                                if (zp) free(zp);
-                                if (zs) free(zs);
-                                if (ztp) free(ztp);
-                            }
-                        }
-                    }
+                bool is_kf = ((fl & 0x02u) != 0);
+                if (is_kf) {
+                    float fx = 0.0f, fy = 0.0f;
+                    if (fread(&fx, 4, 1, f) != 1 || fread(&fy, 4, 1, f) != 1) { ok = false; break; }
+                    cur_x = (double)fx;
+                    cur_y = (double)fy;
+                    pt_tp[i] = (i > 0) ? 1 : 0;
                 } else {
-                    has_points = false;
+                    int8_t dx = 0, dy = 0;
+                    if (fread(&dx, 1, 1, f) != 1 || fread(&dy, 1, 1, f) != 1) { ok = false; break; }
+                    cur_x += (double)dx * 0.01;
+                    cur_y += (double)dy * 0.01;
+                    pt_tp[i] = 0;
+                }
+                pt_x[i] = (float)cur_x;
+                pt_y[i] = (float)cur_y;
+                pt_tunnel[i] = (uint8_t)(fl & 0x01u);
+                pt_priority[i] = pr;
+                if (i == 0) {
+                    pt_s[0] = 0.0;
+                } else if (pt_tp[i] != 0) {
+                    pt_s[i] = pt_s[i - 1];
+                } else {
+                    pt_s[i] = pt_s[i - 1] + hypot(cur_x - (double)pt_x[i - 1], cur_y - (double)pt_y[i - 1]);
                 }
             }
-
-            if (!has_points) {
-                free(pt_x); free(pt_y); free(pt_tunnel); free(pt_priority); free(pt_s);
-                if (pt_tp) free(pt_tp);
-                pt_x = NULL; pt_y = NULL; pt_tunnel = NULL; pt_priority = NULL; pt_s = NULL; pt_tp = NULL;
+            if (!ok) has_points = false;
+        } else {
+            /* version == 2 or 3 */
+            float first_x = 0.0f, first_y = 0.0f;
+            uint8_t first_t = 0, first_p = 0;
+            bool ok_first = (fread(&first_x, 4, 1, f) == 1 && fread(&first_y, 4, 1, f) == 1);
+            if (ok_first && has_tunnels) {
+                if (fread(&first_t, 1, 1, f) != 1 || fread(&first_p, 1, 1, f) != 1) ok_first = false;
             }
+            if (ok_first) {
+                pt_x[0] = first_x; pt_y[0] = first_y;
+                pt_tunnel[0] = first_t; pt_priority[0] = first_p;
+                pt_s[0] = 0.0;
+                double cur_x = (double)first_x, cur_y = (double)first_y;
+                bool ok = true;
+                for (uint32_t i = 1; i < pt_count; ++i) {
+                    int8_t dx = 0, dy = 0;
+                    uint8_t pt_t = 0, pt_p = 0;
+                    if (fread(&dx, 1, 1, f) != 1 || fread(&dy, 1, 1, f) != 1) { ok = false; break; }
+                    if (has_tunnels) {
+                        if (fread(&pt_t, 1, 1, f) != 1 || fread(&pt_p, 1, 1, f) != 1) { ok = false; break; }
+                    }
+                    cur_x += (double)dx * 0.01;
+                    cur_y += (double)dy * 0.01;
+                    pt_x[i] = (float)cur_x; pt_y[i] = (float)cur_y;
+                    pt_tunnel[i] = pt_t; pt_priority[i] = pt_p;
+                    pt_s[i] = pt_s[i - 1] + hypot((double)dx * 0.01, (double)dy * 0.01);
+                }
+                if (!ok) {
+                    has_points = false;
+                } else if (version == 2 && has_tunnels) {
+                    char zpv1_magic[4];
+                    uint32_t zpv1_count = 0;
+                    if (fread(zpv1_magic, 1, 4, f) == 4 && memcmp(zpv1_magic, "ZPV1", 4) == 0 &&
+                        fread(&zpv1_count, 4, 1, f) == 1 && zpv1_count >= 2 && zpv1_count <= 500000) {
+                        float *zx = (float*)malloc((size_t)zpv1_count * sizeof(float));
+                        float *zy = (float*)malloc((size_t)zpv1_count * sizeof(float));
+                        uint8_t *zt = (uint8_t*)malloc((size_t)zpv1_count * sizeof(uint8_t));
+                        uint8_t *zp = (uint8_t*)malloc((size_t)zpv1_count * sizeof(uint8_t));
+                        double *zs = (double*)malloc((size_t)zpv1_count * sizeof(double));
+                        uint8_t *ztp = (uint8_t*)calloc((size_t)zpv1_count, sizeof(uint8_t));
+                        bool zok = (zx && zy && zt && zp && zs && ztp);
+                        if (zok) {
+                            for (uint32_t i = 0; i < zpv1_count; ++i) {
+                                if (fread(&zx[i], 4, 1, f) != 1 || fread(&zy[i], 4, 1, f) != 1 ||
+                                    fread(&zt[i], 1, 1, f) != 1 || fread(&zp[i], 1, 1, f) != 1) {
+                                    zok = false; break;
+                                }
+                                if ((zt[i] & ZPV1_FLAG_TELEPORT) != 0 && (i + 1 < zpv1_count)) ztp[i + 1] = 1;
+                                zt[i] = zt[i] & 0x7F;
+                                zs[i] = (i == 0) ? 0.0 : (zs[i - 1] + hypot((double)(zx[i] - zx[i - 1]), (double)(zy[i] - zy[i - 1])));
+                            }
+                        }
+                        if (zok) {
+                            v2_x = pt_x; v2_y = pt_y; v2_tunnel = pt_tunnel; v2_priority = pt_priority; v2_s = pt_s; v2_count = pt_count;
+                            pt_x = zx; pt_y = zy; pt_tunnel = zt; pt_priority = zp; pt_s = zs; pt_count = zpv1_count;
+                            zpv1_loaded = true;
+                            explicit_tp_flags = true;
+                            free(pt_tp);
+                            pt_tp = ztp;
+                        } else {
+                            free(zx); free(zy); free(zt); free(zp); free(zs); free(ztp);
+                        }
+                    }
+                }
+            } else {
+                has_points = false;
+            }
+        }
+
+        if (!has_points) {
+            free(pt_x); free(pt_y); free(pt_tunnel); free(pt_priority); free(pt_s); free(pt_tp);
+            pt_x = NULL; pt_y = NULL; pt_tunnel = NULL; pt_priority = NULL; pt_s = NULL; pt_tp = NULL;
         }
     }
     fclose(f);
 
     if (!has_popcap_cp && !has_points) {
+        free(raw_x); free(raw_y); free(raw_t); free(raw_p); free(raw_flags);
         if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
         return false;
     }
 
     bezier_path_clear(path);
+    zr.last_skull_rotation = (zr.skull_rotation >= 0) ? (((zr.skull_rotation % 360) + 360) % 360) : 180;
+    path->has_zr_params = has_zr;
+    path->zr_params = zr;
+    if (has_zr) path->skullrot = (int)zr_skull_rot_to_zp(zr.skull_rotation);
 
     if (has_points) {
-        /* When a ZPV1 trailer is present, the primary CURV v2 stream (v2_x, v2_y, v2_s)
-         * preserves the complete, unbroken curved Bezier trajectory across teleport portals
-         * and bypassed interior control points. Reconstruct vector curve geometry from v2
-         * first, then map ZPV1 points (pt_x, pt_y, pt_tp) onto the reconstructed curve! */
-        bool use_v2_geom = (zpv1_loaded && v2_x && v2_y && v2_s && v2_count > 1);
-        float *geom_x = use_v2_geom ? v2_x : pt_x;
-        float *geom_y = use_v2_geom ? v2_y : pt_y;
-        uint8_t *geom_tunnel = use_v2_geom ? v2_tunnel : pt_tunnel;
-        uint8_t *geom_priority = use_v2_geom ? v2_priority : pt_priority;
-        double *geom_s = use_v2_geom ? v2_s : pt_s;
-        uint32_t geom_count = use_v2_geom ? v2_count : pt_count;
-
-        uint32_t *geom_cp_idx = NULL;
-        bool *geom_cp_matched = NULL;
-        if (has_popcap_cp) {
-            geom_cp_idx = (uint32_t*)malloc(cp_count * sizeof(uint32_t));
-            geom_cp_matched = (bool*)calloc(cp_count, sizeof(bool));
-            if (geom_cp_idx && geom_cp_matched) {
-                geom_cp_idx[0] = 0;
-                geom_cp_matched[0] = true;
-                geom_cp_idx[cp_count - 1] = geom_count - 1;
-                geom_cp_matched[cp_count - 1] = true;
-                uint32_t cur_start = 0;
-                for (uint32_t i = 1; i + 1 < cp_count; ++i) {
-                    float cx = (float)raw_x[i];
-                    float cy = (float)raw_y[i];
-                    uint32_t best_k = cur_start;
-                    double best_d2 = 1e18;
-                    for (uint32_t k = cur_start; k < geom_count; ++k) {
-                        double d2 = (double)(geom_x[k] - cx) * (double)(geom_x[k] - cx) +
-                                    (double)(geom_y[k] - cy) * (double)(geom_y[k] - cy);
-                        if (d2 < best_d2) {
-                            best_d2 = d2;
-                            best_k = k;
-                        } else if (best_d2 <= 16.0 && d2 > best_d2 + 36.0) {
-                            /* Found genuine local minimum on trajectory near this control point */
-                            break;
-                        }
-                    }
-                    /* Only accept match if the trajectory actually passes within 5 px of this control point.
-                     * Control points bypassed by a teleport portal will have best_d2 > 25.0 and must NOT advance cur_start! */
-                    if (best_d2 <= 25.0) {
-                        geom_cp_idx[i] = best_k;
-                        geom_cp_matched[i] = true;
-                        if (best_k + 1 < geom_count) {
-                            cur_start = best_k;
-                        }
-                    } else {
-                        geom_cp_idx[i] = cur_start;
-                        geom_cp_matched[i] = false;
-                    }
-                }
+        bool has_warps = false;
+        if (explicit_tp_flags && !zpv1_loaded && pt_tp) {
+            for (uint32_t i = 1; i < pt_count; ++i) {
+                if (pt_tp[i] != 0) { has_warps = true; break; }
             }
+        }
+        bool direct_clump = (version == 1 || zpv1_loaded);
+        if (has_warps) {
+            reconstruct_warp_segmented_bezier(
+                path, pt_x, pt_y, pt_tunnel, pt_priority, pt_tp, pt_count,
+                has_popcap_cp, cp_count, raw_x, raw_y, raw_flags, direct_clump
+            );
         } else {
-            /* Adaptive node reconstruction for mod / custom / stripped .dat files */
-            geom_cp_idx = extract_adaptive_control_points(geom_x, geom_y, geom_tunnel, geom_priority, geom_s, geom_count, &cp_count);
-            if (geom_cp_idx && cp_count >= 2) {
-                geom_cp_matched = (bool*)calloc(cp_count, sizeof(bool));
-                if (geom_cp_matched) {
-                    for (uint32_t i = 0; i < cp_count; ++i) geom_cp_matched[i] = true;
-                }
-            }
+            reconstruct_single_bezier_from_trajectory(
+                path, in_filepath,
+                pt_x, pt_y, pt_tunnel, pt_priority, pt_s, pt_tp, pt_count,
+                v2_x, v2_y, v2_tunnel, v2_priority, v2_s, v2_count,
+                has_popcap_cp, cp_count, raw_x, raw_y,
+                zpv1_loaded, explicit_tp_flags, direct_clump
+            );
         }
 
-        if (geom_cp_idx && geom_cp_matched && cp_count >= 2) {
-            /* Step 1: Add all nodes using sub-pixel trajectory coordinates when matched, or raw CP when bypassed */
-            for (uint32_t i = 0; i < cp_count; ++i) {
-                BezierNode node;
-                memset(&node, 0, sizeof(BezierNode));
-                uint32_t k = geom_cp_idx[i];
-                if (geom_cp_matched[i] && k < geom_count) {
-                    node.x = geom_x[k];
-                    node.y = geom_y[k];
-                } else if (has_popcap_cp) {
-                    node.x = (float)raw_x[i];
-                    node.y = (float)raw_y[i];
-                } else if (k < geom_count) {
-                    node.x = geom_x[k];
-                    node.y = geom_y[k];
-                }
-                node.type = (i == 0 || i == cp_count - 1) ? NODE_CORNER : NODE_SMOOTH;
-                bezier_path_add_node(path, &node);
-            }
-
-            /* Step 2A: Initialize handles with chord-weighted directional tangents (1/3 chord length scale).
-             * Prevents handle collapse on long spans and avoids symmetric Catmull-Rom tangent distortions. */
-            for (uint32_t i = 0; i < cp_count; ++i) {
-                float p1x = path->nodes[i].x;
-                float p1y = path->nodes[i].y;
-                float p0x = (i > 0) ? path->nodes[i - 1].x : p1x;
-                float p0y = (i > 0) ? path->nodes[i - 1].y : p1y;
-                float p2x = (i + 1 < cp_count) ? path->nodes[i + 1].x : p1x;
-                float p2y = (i + 1 < cp_count) ? path->nodes[i + 1].y : p1y;
-
-                double d_prev = hypot((double)(p1x - p0x), (double)(p1y - p0y));
-                double d_next = hypot((double)(p2x - p1x), (double)(p2y - p1y));
-
-                double tx = 0.0, ty = 0.0;
-                if (i == 0) {
-                    if (d_next > 1e-4) {
-                        tx = (p2x - p1x) / d_next;
-                        ty = (p2y - p1y) / d_next;
-                    }
-                } else if (i == cp_count - 1) {
-                    if (d_prev > 1e-4) {
-                        tx = (p1x - p0x) / d_prev;
-                        ty = (p1y - p0y) / d_prev;
-                    }
-                } else {
-                    double v0x = (d_prev > 1e-4) ? (p1x - p0x) / d_prev : 0.0;
-                    double v0y = (d_prev > 1e-4) ? (p1y - p0y) / d_prev : 0.0;
-                    double v1x = (d_next > 1e-4) ? (p2x - p1x) / d_next : 0.0;
-                    double v1y = (d_next > 1e-4) ? (p2y - p1y) / d_next : 0.0;
-                    tx = v0x + v1x;
-                    ty = v0y + v1y;
-                    double tlen = hypot(tx, ty);
-                    if (tlen > 1e-4) {
-                        tx /= tlen;
-                        ty /= tlen;
-                    } else if (d_next > 1e-4) {
-                        tx = (p2x - p1x) / d_next;
-                        ty = (p2y - p1y) / d_next;
-                    }
-                }
-
-                if (i + 1 < cp_count) {
-                    path->nodes[i].hout_x = (float)(tx * (d_next / 3.0));
-                    path->nodes[i].hout_y = (float)(ty * (d_next / 3.0));
-                }
-                if (i > 0) {
-                    path->nodes[i].hin_x = (float)(-tx * (d_prev / 3.0));
-                    path->nodes[i].hin_y = (float)(-ty * (d_prev / 3.0));
-                }
-            }
-
-            /* Step 2B: Refine handles via least-squares on segments that have continuous trajectory points */
-            for (uint32_t i = 0; i + 1 < cp_count; ++i) {
-                if (geom_cp_matched[i] && geom_cp_matched[i + 1]) {
-                    uint32_t k0 = geom_cp_idx[i];
-                    uint32_t k1 = geom_cp_idx[i + 1];
-                    if (k1 > k0 + 2) {
-                        bool has_jump = false;
-                        if (!use_v2_geom) {
-                            for (uint32_t m = k0 + 1; m <= k1; ++m) {
-                                bool is_jump = zpv1_loaded ? (pt_tp && pt_tp[m] != 0) : (hypot((double)(geom_x[m] - geom_x[m - 1]), (double)(geom_y[m] - geom_y[m - 1])) > 36.0);
-                                if (is_jump) {
-                                    has_jump = true;
-                                    break;
-                                }
-                            }
-                        }
-                        if (!has_jump) {
-                            float h1x = 0.0f, h1y = 0.0f, h2x = 0.0f, h2y = 0.0f;
-                            fit_bezier_segment_points(geom_x, geom_y, geom_s, k0, k1, &h1x, &h1y, &h2x, &h2y, NULL, NULL);
-                            path->nodes[i].hout_x = h1x;
-                            path->nodes[i].hout_y = h1y;
-                            path->nodes[i + 1].hin_x = h2x;
-                            path->nodes[i + 1].hin_y = h2y;
-                            continue;
-                        }
-                    }
-                }
-
-                /* Partial segment fitting at teleport jump boundaries (legacy CURV v1 without v2 curve) */
-                if (geom_cp_matched[i]) {
-                    uint32_t k0 = geom_cp_idx[i];
-                    uint32_t k_end = k0;
-                    while (k_end + 1 < geom_count) {
-                        bool is_jump = use_v2_geom ? false : (zpv1_loaded ? (pt_tp && pt_tp[k_end + 1] != 0) : (hypot((double)(geom_x[k_end + 1] - geom_x[k_end]), (double)(geom_y[k_end + 1] - geom_y[k_end])) > 36.0));
-                        if (is_jump) break;
-                        k_end++;
-                        if (geom_cp_matched[i + 1] && k_end >= geom_cp_idx[i + 1]) break;
-                    }
-                    if (k_end >= k0 + 4) {
-                        float h1x = 0.0f, h1y = 0.0f;
-                        fit_bezier_segment_points(geom_x, geom_y, geom_s, k0, k_end, &h1x, &h1y, NULL, NULL, NULL, NULL);
-                        path->nodes[i].hout_x = h1x;
-                        path->nodes[i].hout_y = h1y;
-                    }
-                }
-                if (geom_cp_matched[i + 1]) {
-                    uint32_t k1 = geom_cp_idx[i + 1];
-                    uint32_t k_start = k1;
-                    while (k_start > 0) {
-                        bool is_jump = use_v2_geom ? false : (zpv1_loaded ? (pt_tp && pt_tp[k_start] != 0) : (hypot((double)(geom_x[k_start] - geom_x[k_start - 1]), (double)(geom_y[k_start] - geom_y[k_start - 1])) > 36.0));
-                        if (is_jump) break;
-                        k_start--;
-                        if (geom_cp_matched[i] && k_start <= geom_cp_idx[i]) break;
-                    }
-                    if (k1 >= k_start + 4) {
-                        float h2x = 0.0f, h2y = 0.0f;
-                        fit_bezier_segment_points(geom_x, geom_y, geom_s, k_start, k1, NULL, NULL, &h2x, &h2y, NULL, NULL);
-                        path->nodes[i + 1].hin_x = h2x;
-                        path->nodes[i + 1].hin_y = h2y;
-                    }
-                }
-            }
-
-            /* Tier 1: Companion .zupath Ground-Truth Alignment
-             * If a matching .zupath project file exists for this track with matching node count,
-             * adopt exact vector handles & node types across the entire path. */
-            bool adopted_zupath = false;
-            if (in_filepath && in_filepath[0]) {
-                char cand_zupath[1024];
-                cand_zupath[0] = '\0';
-                bool found_zp = false;
-
-                /* A. Sibling .zupath in the same folder */
-                strncpy(cand_zupath, in_filepath, sizeof(cand_zupath) - 10);
-                cand_zupath[sizeof(cand_zupath) - 10] = '\0';
-                char *dot = strrchr(cand_zupath, '.');
-                if (dot) strcpy(dot, ".zupath");
-
-                FILE *tz = fopen(cand_zupath, "rb");
-                if (tz) {
-                    fclose(tz);
-                    found_zp = true;
-                } else {
-                    /* B. canvas/<basename>/<basename>.zupath or canvas/<basename>.zupath */
-                    const char *slash1 = strrchr(in_filepath, '/');
-                    const char *slash2 = strrchr(in_filepath, '\\');
-                    const char *slash = (slash1 > slash2) ? slash1 : slash2;
-                    const char *base = slash ? (slash + 1) : in_filepath;
-                    char bname[256];
-                    strncpy(bname, base, sizeof(bname) - 1);
-                    bname[sizeof(bname) - 1] = '\0';
-                    char *bdot = strrchr(bname, '.');
-                    if (bdot) *bdot = '\0';
-                    char *bdot2 = strrchr(bname, '.');
-                    if (bdot2 && (_stricmp(bdot2, ".dat") == 0)) *bdot2 = '\0';
-
-                    snprintf(cand_zupath, sizeof(cand_zupath), "canvas/%s/%s.zupath", bname, bname);
-                    tz = fopen(cand_zupath, "rb");
-                    if (!tz) {
-                        snprintf(cand_zupath, sizeof(cand_zupath), "canvas/%s.zupath", bname);
-                        tz = fopen(cand_zupath, "rb");
-                    }
-
-#ifdef _WIN32
-                    if (!tz) {
-                        char exe_dir[1024];
-                        DWORD elen = GetModuleFileNameA(NULL, exe_dir, sizeof(exe_dir));
-                        if (elen > 0 && elen < sizeof(exe_dir)) {
-                            char *es1 = strrchr(exe_dir, '/');
-                            char *es2 = strrchr(exe_dir, '\\');
-                            char *es = (es1 > es2) ? es1 : es2;
-                            if (es) {
-                                *es = '\0';
-                                snprintf(cand_zupath, sizeof(cand_zupath), "%s/canvas/%s/%s.zupath", exe_dir, bname, bname);
-                                tz = fopen(cand_zupath, "rb");
-                                if (!tz) {
-                                    snprintf(cand_zupath, sizeof(cand_zupath), "%s/canvas/%s.zupath", exe_dir, bname);
-                                    tz = fopen(cand_zupath, "rb");
-                                }
-                            }
-                        }
-                    }
-#endif
-                    if (tz) {
-                        fclose(tz);
-                        found_zp = true;
-                    }
-                }
-
-                if (found_zp) {
-                    BezierPath *zp_arr = NULL;
-                    int zp_cnt = 0;
-                    if (bezier_path_load_zupath(&zp_arr, &zp_cnt, cand_zupath) && zp_cnt > 0) {
-                        for (int c_idx = 0; c_idx < zp_cnt; ++c_idx) {
-                            if (zp_arr[c_idx].node_count == cp_count) {
-                                bool all_match = true;
-                                for (uint32_t i = 0; i < cp_count; ++i) {
-                                    float dx = path->nodes[i].x - zp_arr[c_idx].nodes[i].x;
-                                    float dy = path->nodes[i].y - zp_arr[c_idx].nodes[i].y;
-                                    if (dx * dx + dy * dy > 9.0f) {
-                                        all_match = false;
-                                        break;
-                                    }
-                                }
-                                if (all_match) {
-                                    for (uint32_t i = 0; i < cp_count; ++i) {
-                                        path->nodes[i].x      = zp_arr[c_idx].nodes[i].x;
-                                        path->nodes[i].y      = zp_arr[c_idx].nodes[i].y;
-                                        path->nodes[i].hin_x  = zp_arr[c_idx].nodes[i].hin_x;
-                                        path->nodes[i].hin_y  = zp_arr[c_idx].nodes[i].hin_y;
-                                        path->nodes[i].hout_x = zp_arr[c_idx].nodes[i].hout_x;
-                                        path->nodes[i].hout_y = zp_arr[c_idx].nodes[i].hout_y;
-                                        path->nodes[i].type   = zp_arr[c_idx].nodes[i].type;
-                                    }
-                                    adopted_zupath = true;
-                                    break;
-                                }
-                            }
-                        }
-                        for (int p = 0; p < zp_cnt; ++p) bezier_path_free(&zp_arr[p]);
-                        free(zp_arr);
-                    }
-                }
-            }
-
-            /* Determine smooth vs corner node types based on tangent alignment if not adopted from companion .zupath */
-            if (!adopted_zupath) {
-                for (uint32_t i = 1; i + 1 < cp_count; ++i) {
-                    if (!geom_cp_matched[i - 1] || !geom_cp_matched[i] || !geom_cp_matched[i + 1]) {
-                        continue;
-                    }
-                    float hix = path->nodes[i].hin_x;
-                    float hiy = path->nodes[i].hin_y;
-                    float hox = path->nodes[i].hout_x;
-                    float hoy = path->nodes[i].hout_y;
-                    float len_in = hypotf(hix, hiy);
-                    float len_out = hypotf(hox, hoy);
-                    if (len_in > 0.1f && len_out > 0.1f) {
-                        float dot = (-hix * hox + -hiy * hoy) / (len_in * len_out);
-                        path->nodes[i].type = (dot > 0.92f) ? NODE_SMOOTH : NODE_CORNER;
-                    } else {
-                        path->nodes[i].type = NODE_CORNER;
-                    }
-                }
-                path->nodes[0].type = NODE_CORNER;
-                path->nodes[cp_count - 1].type = NODE_CORNER;
-            }
-        }
-
-        path_cache_update(path);
-
-        /* Match reconstructed path nodes onto active runtime trajectory (pt_x, pt_y) for Step 3 span extraction */
-        uint32_t *cp_idx = NULL;
-        bool *cp_matched = NULL;
-        if (!use_v2_geom) {
-            cp_idx = geom_cp_idx;
-            cp_matched = geom_cp_matched;
-            geom_cp_idx = NULL;
-            geom_cp_matched = NULL;
-        } else if (cp_count >= 2 && path->node_count >= (int)cp_count) {
-            cp_idx = (uint32_t*)malloc(cp_count * sizeof(uint32_t));
-            cp_matched = (bool*)calloc(cp_count, sizeof(bool));
-            if (cp_idx && cp_matched) {
-                cp_idx[0] = 0;
-                cp_matched[0] = true;
-                cp_idx[cp_count - 1] = pt_count - 1;
-                cp_matched[cp_count - 1] = true;
-                uint32_t cur_start = 0;
-                for (uint32_t i = 1; i + 1 < cp_count; ++i) {
-                    float cx = path->nodes[i].x;
-                    float cy = path->nodes[i].y;
-                    uint32_t best_k = cur_start;
-                    double best_d2 = 1e18;
-                    for (uint32_t k = cur_start; k < pt_count; ++k) {
-                        double d2 = (double)(pt_x[k] - cx) * (double)(pt_x[k] - cx) +
-                                    (double)(pt_y[k] - cy) * (double)(pt_y[k] - cy);
-                        if (d2 < best_d2) {
-                            best_d2 = d2;
-                            best_k = k;
-                        } else if (best_d2 <= 16.0 && d2 > best_d2 + 36.0) {
-                            break;
-                        }
-                    }
-                    if (best_d2 <= 25.0) {
-                        cp_idx[i] = best_k;
-                        cp_matched[i] = true;
-                        if (best_k + 1 < pt_count) {
-                            cur_start = best_k;
-                        }
-                    } else {
-                        cp_idx[i] = cur_start;
-                        cp_matched[i] = false;
-                    }
-                }
-            }
-        }
-        if (geom_cp_idx) free(geom_cp_idx);
-        if (geom_cp_matched) free(geom_cp_matched);
-
-        /* Step 3: Map each trajectory point to its true sub-pixel arc-length along the reconstructed Bezier path cache */
-        if (cp_idx && cp_matched && path->cache.node_s && path->cache.count >= 2 &&
-            path->cache.node_count >= (int)cp_count && path->cache.total_length > 1.0 && pt_s && pt_count > 1) {
-            double* bez_pt_s = (double*)calloc(pt_count, sizeof(double));
-            if (bez_pt_s) {
-                PathCache *c = &path->cache;
-                double *seg_s0 = c->node_s;
-
-                /* Segment-bounded mapping: project continuously onto high-res cache chords between matched CPs */
-                uint32_t n_start = 0;
-                while (n_start < cp_count && !cp_matched[n_start]) n_start++;
-
-                while (n_start < cp_count - 1) {
-                    uint32_t n_end = n_start + 1;
-                    while (n_end < cp_count && !cp_matched[n_end]) n_end++;
-                    if (n_end >= cp_count) break;
-
-                    uint32_t k_start = cp_idx[n_start];
-                    uint32_t k_end   = cp_idx[n_end];
-                    double s_min = seg_s0[n_start];
-                    double s_max = seg_s0[n_end];
-
-                    /* Locate polyline vertex interval [m_start .. m_end] covering [s_min, s_max] */
-                    int lo = 0, hi = c->count - 2;
-                    while (lo < hi) {
-                        int mid = lo + (hi - lo + 1) / 2;
-                        if (c->S[mid] <= s_min + 1e-6) lo = mid;
-                        else hi = mid - 1;
-                    }
-                    int m_start = lo;
-
-                    lo = m_start; hi = c->count - 2;
-                    while (lo < hi) {
-                        int mid = lo + (hi - lo) / 2;
-                        if (c->S[mid + 1] >= s_max - 1e-6) hi = mid;
-                        else lo = mid + 1;
-                    }
-                    int m_end = lo;
-
-                    if (k_end > k_start) {
-                        int cur_hint_m = m_start;
-                        for (uint32_t i = k_start; i <= k_end && i < pt_count; i++) {
-                            double ptx = (double)pt_x[i], pty = (double)pt_y[i];
-                            bool is_jump = (i > 0) && (zpv1_loaded ? (pt_tp && pt_tp[i] != 0) : (hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0));
-                            double best_d2 = 1e30;
-                            double best_s = s_min;
-                            int best_m = cur_hint_m;
-
-                            /* Fast local forward scan for continuous steps (avoids self-intersection branch flips) */
-                            if (i > k_start && !is_jump) {
-                                double step_d = hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1]));
-                                double win_hi = bez_pt_s[i - 1] + step_d * 2.0 + 10.0;
-                                int w0 = (cur_hint_m > m_start) ? (cur_hint_m - 1) : m_start;
-                                for (int m = w0; m <= m_end; ++m) {
-                                    if (m > w0 && c->S[m] > win_hi) break;
-                                    double x0 = c->x[m], y0 = c->y[m];
-                                    double x1 = c->x[m + 1], y1 = c->y[m + 1];
-                                    double vx = x1 - x0, vy = y1 - y0;
-                                    double seg_len_sq = vx * vx + vy * vy;
-                                    double t = (seg_len_sq > 1e-12) ? (((ptx - x0) * vx + (pty - y0) * vy) / seg_len_sq) : 0.0;
-                                    if (t < 0.0) t = 0.0;
-                                    if (t > 1.0) t = 1.0;
-                                    double px = x0 + t * vx, py = y0 + t * vy;
-                                    double d2 = (ptx - px) * (ptx - px) + (pty - py) * (pty - py);
-                                    if (d2 < best_d2) {
-                                        best_d2 = d2;
-                                        best_s = c->S[m] + t * (c->S[m + 1] - c->S[m]);
-                                        best_m = m;
-                                    }
-                                }
-                            }
-
-                            /* Full bounded scan on jump exits, start points, or if local window diverged > 2 px */
-                            if (best_d2 > 4.0) {
-                                best_d2 = 1e30;
-                                for (int m = m_start; m <= m_end; ++m) {
-                                    double x0 = c->x[m], y0 = c->y[m];
-                                    double x1 = c->x[m + 1], y1 = c->y[m + 1];
-                                    double vx = x1 - x0, vy = y1 - y0;
-                                    double seg_len_sq = vx * vx + vy * vy;
-                                    double t = (seg_len_sq > 1e-12) ? (((ptx - x0) * vx + (pty - y0) * vy) / seg_len_sq) : 0.0;
-                                    if (t < 0.0) t = 0.0;
-                                    if (t > 1.0) t = 1.0;
-                                    double px = x0 + t * vx, py = y0 + t * vy;
-                                    double d2 = (ptx - px) * (ptx - px) + (pty - py) * (pty - py);
-                                    if (d2 < best_d2) {
-                                        best_d2 = d2;
-                                        best_s = c->S[m] + t * (c->S[m + 1] - c->S[m]);
-                                        best_m = m;
-                                    }
-                                }
-                            }
-
-                            if (best_s < s_min) best_s = s_min;
-                            if (best_s > s_max) best_s = s_max;
-                            bez_pt_s[i] = best_s;
-                            cur_hint_m = best_m;
-                        }
-                    }
-                    n_start = n_end;
-                }
-
-                /* Fallback for points before first matched node or after last matched node */
-                if (cp_count > 0 && cp_matched[0] && cp_idx[0] > 0) {
-                    for (uint32_t i = 0; i < cp_idx[0]; i++) {
-                        bez_pt_s[i] = bez_pt_s[cp_idx[0]];
-                    }
-                }
-                if (cp_count > 0 && cp_matched[cp_count - 1] && cp_idx[cp_count - 1] < pt_count) {
-                    for (uint32_t i = cp_idx[cp_count - 1]; i < pt_count; i++) {
-                        bez_pt_s[i] = seg_s0[cp_count - 1];
-                    }
-                }
-
-                /* Ensure monotonicity between points that are not teleport jumps */
-                for (uint32_t i = 1; i < pt_count; i++) {
-                    bool is_jump = zpv1_loaded ? (pt_tp && pt_tp[i] != 0) : (hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
-                    if (!is_jump && bez_pt_s[i] < bez_pt_s[i - 1]) {
-                        bez_pt_s[i] = bez_pt_s[i - 1];
-                    }
-                }
-
-                /* Extract contiguous Tunnel runs (splitting at teleport jumps so bypassed track isn't forced into tunnel) */
-                uint32_t t_start = 0;
-                bool in_t = false;
-                for (uint32_t i = 0; i < pt_count; ++i) {
-                    bool jumped = zpv1_loaded ? (i > 0 && pt_tp && pt_tp[i] != 0) : (i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
-                    if (jumped && in_t) {
-                        double s_start = bez_pt_s[t_start];
-                        double s_end   = bez_pt_s[i - 1];
-                        if (s_end > s_start + 0.5) {
-                            bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
-                        }
-                        in_t = false;
-                    }
-                    if (pt_tunnel[i] != 0 && !in_t) {
-                        in_t = true;
-                        t_start = i;
-                    } else if (pt_tunnel[i] == 0 && in_t) {
-                        in_t = false;
-                        double s_start = bez_pt_s[t_start];
-                        double s_end   = bez_pt_s[i];
-                        if (s_end > s_start + 0.5) {
-                            bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
-                        }
-                    }
-                }
-                if (in_t) {
-                    double s_start = bez_pt_s[t_start];
-                    double s_end   = path->cache.total_length;
-                    if (s_end > s_start + 0.5) {
-                        bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
-                    }
-                }
-
-                /* Extract contiguous Priority runs (splitting at teleport jumps) */
-                uint32_t p_start = 0;
-                uint8_t cur_prio = 0;
-                bool in_p = false;
-                for (uint32_t i = 0; i < pt_count; ++i) {
-                    bool jumped = zpv1_loaded ? (i > 0 && pt_tp && pt_tp[i] != 0) : (i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
-                    if (jumped && in_p) {
-                        double s_start = bez_pt_s[p_start];
-                        double s_end   = bez_pt_s[i - 1];
-                        if (s_end > s_start + 0.5) {
-                            bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
-                        }
-                        in_p = false;
-                    }
-                    uint8_t p = pt_priority[i];
-                    if (p != 0 && (!in_p || p != cur_prio)) {
-                        if (in_p) {
-                            double s_start = bez_pt_s[p_start];
-                            double s_end   = bez_pt_s[i];
-                            if (s_end > s_start + 0.5) {
-                                bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
-                            }
-                        }
-                        in_p = true;
-                        p_start = i;
-                        cur_prio = p;
-                    } else if (p == 0 && in_p) {
-                        in_p = false;
-                        double s_start = bez_pt_s[p_start];
-                        double s_end   = bez_pt_s[i];
-                        if (s_end > s_start + 0.5) {
-                            bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
-                        }
-                    }
-                }
-                if (in_p) {
-                    double s_start = bez_pt_s[p_start];
-                    double s_end   = path->cache.total_length;
-                    if (s_end > s_start + 0.5) {
-                        bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
-                    }
-                }
-
-                /* Extract Teleport jumps and contiguous Clump / Loose runs */
-                float* pt_cl = (float*)calloc(pt_count, sizeof(float));
-                if (pt_cl) {
-                    for (uint32_t i = 1; i < pt_count; ++i) {
-                        bool is_jump = zpv1_loaded ? (pt_tp && pt_tp[i] != 0) : (hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
-                        double step = hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1]));
-                        if (is_jump) {
-                            /* Direct Teleport Portal between i-1 and i */
-                            double s_start = bez_pt_s[i - 1];
-                            double s_end   = bez_pt_s[i];
-                            if (s_end > s_start + 1.0) {
-                                bezier_path_add_span_from_s_ex(path, s_start, s_end, false, 0, false, 0, true, 1.0f);
-                            }
-                            pt_cl[i] = 0.0f;
-                        } else if (step <= 0.02) {
-                            /* Stationary Ball Trap (0.0 px spacing) */
-                            pt_cl[i] = -1.0f;
-                        } else if (version == 1 || zpv1_loaded) {
-                            if (step > 1.005 || step < 0.995) {
-                                float cl = pixel_spacing_to_clamp((float)(step * 32.0));
-                                pt_cl[i] = roundf(cl * 1000.0f) / 1000.0f;
-                            }
-                        } else {
-                            uint32_t w0 = (i >= 3) ? (i - 2) : 1;
-                            uint32_t w1 = (i + 2 < pt_count) ? (i + 2) : (pt_count - 1);
-                            double sum_s = 0.0;
-                            uint32_t cnt_s = 0;
-                            for (uint32_t w = w0; w <= w1; ++w) {
-                                bool w_jump = zpv1_loaded ? (pt_tp && pt_tp[w] != 0) : (hypot((double)(pt_x[w] - pt_x[w - 1]), (double)(pt_y[w] - pt_y[w - 1])) > 36.0);
-                                if (!w_jump) {
-                                    sum_s += hypot((double)(pt_x[w] - pt_x[w - 1]), (double)(pt_y[w] - pt_y[w - 1]));
-                                    cnt_s++;
-                                }
-                            }
-                            double avg_step = (cnt_s > 0) ? (sum_s / (double)cnt_s) : step;
-                            if (avg_step > 1.01 || avg_step < 0.99) {
-                                float cl = pixel_spacing_to_clamp((float)(avg_step * 32.0));
-                                pt_cl[i] = roundf(cl * 1000.0f) / 1000.0f;
-                            }
-                        }
-                    }
-
-                    uint32_t c_start = 0;
-                    float cur_cl = 0.0f;
-                    double accum_cl = 0.0;
-                    uint32_t accum_cnt = 0;
-                    for (uint32_t i = 1; i <= pt_count; ++i) {
-                        bool jumped = zpv1_loaded ? (i < pt_count && i > 0 && pt_tp && pt_tp[i] != 0) : (i < pt_count && i > 0 && hypot((double)(pt_x[i] - pt_x[i - 1]), (double)(pt_y[i] - pt_y[i - 1])) > 36.0);
-                        float cl = (i < pt_count && !jumped) ? pt_cl[i] : 0.0f;
-                        bool same_run = false;
-                        if (!jumped) {
-                            if (fabsf(cur_cl) <= 0.0005f && fabsf(cl) <= 0.0005f) {
-                                same_run = true;
-                            } else if (fabsf(cur_cl) > 0.0005f && fabsf(cl) > 0.0005f &&
-                                       (cur_cl * cl > 0.0f) && fabsf(cl - cur_cl) <= 0.01f) {
-                                same_run = true;
-                            }
-                        }
-
-                        if (!same_run) {
-                            if (fabsf(cur_cl) > 0.0005f && accum_cnt >= 3) {
-                                float final_cl = roundf((float)(accum_cl / (double)accum_cnt) * 1000.0f) / 1000.0f;
-                                uint32_t end_idx = i - 1;
-                                double s_start = bez_pt_s[c_start];
-                                double s_end   = bez_pt_s[end_idx];
-                                if (s_end > s_start + 0.5 && fabsf(final_cl) >= 0.005f) {
-                                    bezier_path_add_span_from_s_ex(path, s_start, s_end, false, 0, false, 0, true, final_cl);
-                                }
-                            }
-                            c_start = jumped ? i : ((i > 0) ? (i - 1) : 0);
-                            cur_cl = (i < pt_count) ? pt_cl[i] : 0.0f;
-                            accum_cl = (double)cur_cl;
-                            accum_cnt = 1;
-                        } else if (i < pt_count && fabsf(cl) > 0.001f) {
-                            accum_cl += (double)cl;
-                            accum_cnt++;
-                            cur_cl = (float)(accum_cl / (double)accum_cnt);
-                        }
-                    }
-                    free(pt_cl);
-                }
-                free(bez_pt_s);
-            }
-        }
-
-        if (cp_idx) free(cp_idx);
-        if (cp_matched) free(cp_matched);
-
-        free(pt_x);
-        free(pt_y);
-        free(pt_tunnel);
-        free(pt_priority);
-        free(pt_s);
-        if (pt_tp) free(pt_tp);
-        if (v2_x) free(v2_x);
-        if (v2_y) free(v2_y);
-        if (v2_tunnel) free(v2_tunnel);
-        if (v2_priority) free(v2_priority);
-        if (v2_s) free(v2_s);
+        free(pt_x); free(pt_y); free(pt_tunnel); free(pt_priority); free(pt_s); free(pt_tp);
+        free(v2_x); free(v2_y); free(v2_tunnel); free(v2_priority); free(v2_s);
     } else {
         /* Fallback when no discrete trajectory points are present: Catmull-Rom from control points */
         for (uint32_t i = 0; i < cp_count; ++i) {
@@ -3464,22 +4175,18 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
 
             float b1x, b1y, b2x, b2y;
             catmull_rom_to_bezier(p0x, p0y, p1x, p1y, p2x, p2y, p3x, p3y, alpha, &b1x, &b1y, &b2x, &b2y);
-
             path->nodes[i].hout_x = b1x - p1x;
             path->nodes[i].hout_y = b1y - p1y;
             path->nodes[i + 1].hin_x = b2x - p2x;
             path->nodes[i + 1].hin_y = b2y - p2y;
         }
-
         path_cache_update(path);
 
-        /* Extract attribute spans from control points flags */
         uint32_t t_start = 0;
         bool in_t_run = false;
         for (uint32_t i = 0; i < cp_count; ++i) {
             if (raw_t[i] != 0 && !in_t_run) {
-                in_t_run = true;
-                t_start = i;
+                in_t_run = true; t_start = i;
             } else if (raw_t[i] == 0 && in_t_run) {
                 in_t_run = false;
                 double s_start = path->cache.node_s ? path->cache.node_s[t_start] : 0.0;
@@ -3489,8 +4196,7 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
         }
         if (in_t_run) {
             double s_start = path->cache.node_s ? path->cache.node_s[t_start] : 0.0;
-            double s_end   = path->cache.total_length;
-            bezier_path_add_span_from_s(path, s_start, s_end, true, 1, false, 0);
+            bezier_path_add_span_from_s(path, s_start, path->cache.total_length, true, 1, false, 0);
         }
 
         uint32_t p_start = 0;
@@ -3504,9 +4210,7 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
                     double s_end   = path->cache.node_s ? path->cache.node_s[i] : 0.0;
                     bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
                 }
-                in_p_run = true;
-                p_start = i;
-                cur_prio = p;
+                in_p_run = true; p_start = i; cur_prio = p;
             } else if (p == 0 && in_p_run) {
                 in_p_run = false;
                 double s_start = path->cache.node_s ? path->cache.node_s[p_start] : 0.0;
@@ -3516,25 +4220,586 @@ bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float 
         }
         if (in_p_run) {
             double s_start = path->cache.node_s ? path->cache.node_s[p_start] : 0.0;
-            double s_end   = path->cache.total_length;
-            bezier_path_add_span_from_s(path, s_start, s_end, false, 0, true, cur_prio);
+            bezier_path_add_span_from_s(path, s_start, path->cache.total_length, false, 0, true, cur_prio);
         }
     }
 
-    if (raw_x) free(raw_x);
-    if (raw_y) free(raw_y);
-    if (raw_t) free(raw_t);
-    if (raw_p) free(raw_p);
+    free(raw_x); free(raw_y); free(raw_t); free(raw_p); free(raw_flags);
 
     path_cache_invalidate(path);
     path_cache_update(path);
-
     return true;
+}
+
+bool bezier_path_import_dat_ex(BezierPath *path, const char *in_filepath, float alpha, DatImportError *out_error) {
+    return bezier_path_import_dat_full(path, in_filepath, alpha, NULL, out_error);
 }
 
 /* Backward compatible wrapper */
 bool bezier_path_import_dat(BezierPath *path, const char *in_filepath, float alpha) {
-    return bezier_path_import_dat_ex(path, in_filepath, alpha, NULL);
+    return bezier_path_import_dat_full(path, in_filepath, alpha, NULL, NULL);
+}
+
+/* ============================================================================
+ * Zuma's Revenge CURV v15 (.dat) & ZumaCurveEditor (.txt) Export / Import
+ * ============================================================================ */
+
+typedef struct {
+    bool    is_keyframe;
+    float   x, y;
+    int8_t  dx, dy;
+    uint8_t in_tunnel;
+    uint8_t priority;
+} ZpEncodedWaypoint;
+
+typedef struct {
+    ZpEncodedWaypoint *items;
+    int count;
+    int cap;
+} ZpEncodedWaypointVec;
+
+static bool zp_wp_vec_push(ZpEncodedWaypointVec *v, const ZpEncodedWaypoint *w) {
+    if (v->count >= v->cap) {
+        int ncap = (v->cap == 0) ? 1024 : v->cap * 2;
+        ZpEncodedWaypoint *na = (ZpEncodedWaypoint*)realloc(v->items, (size_t)ncap * sizeof(ZpEncodedWaypoint));
+        if (!na) return false;
+        v->items = na;
+        v->cap = ncap;
+    }
+    v->items[v->count++] = *w;
+    return true;
+}
+
+/* Encode one or more BezierPath tracks into a unified Zuma's Revenge / ZCE waypoint stream
+ * (where both internal Teleport spans and multi-track boundaries emit native keyframe jumps). */
+static bool zp_encode_paths_for_zr(BezierPath *paths, int path_count, ZpEncodedWaypointVec *out_vec) {
+    if (!paths || path_count <= 0 || !out_vec) return false;
+    memset(out_vec, 0, sizeof(*out_vec));
+
+    int total_traps = 0;
+    for (int p = 0; p < path_count; ++p) {
+        if (paths[p].node_count < 2) continue;
+        bezier_path_prune_collapsed_spans(&paths[p]);
+        int rc = 0;
+        ResampledPathPoint *pts = bezier_path_resample(&paths[p], 1.0, 0.05, &rc);
+        if (pts && rc >= 2) {
+            if (pts[0].clamp_val <= -0.995f) total_traps++;
+            for (int i = 1; i < rc; ++i) {
+                if (pts[i].clamp_val <= -0.995f && pts[i - 1].clamp_val > -0.995f) total_traps++;
+            }
+        }
+        free(pts);
+    }
+    int trap_budget_per_span = (total_traps > 0) ? (16384 / total_traps) : 0;
+
+    for (int p = 0; p < path_count; ++p) {
+        if (paths[p].node_count < 2) continue;
+        int res_count = 0;
+        ResampledPathPoint *pts = bezier_path_resample(&paths[p], 1.0, 0.05, &res_count);
+        if (!pts || res_count < 2) {
+            free(pts);
+            free(out_vec->items);
+            memset(out_vec, 0, sizeof(*out_vec));
+            return false;
+        }
+
+        /* Start of path p (and chained warp target if p > 0) is an absolute keyframe */
+        ZpEncodedWaypoint kf0 = { true, pts[0].x, pts[0].y, 0, 0, pts[0].in_tunnel ? 1 : 0, pts[0].priority };
+        if (!zp_wp_vec_push(out_vec, &kf0)) {
+            free(pts); free(out_vec->items); memset(out_vec, 0, sizeof(*out_vec)); return false;
+        }
+        double dec_x = (double)pts[0].x;
+        double dec_y = (double)pts[0].y;
+
+        for (int i = 1; i < res_count; ++i) {
+            bool entering_trap = (i == 1 && pts[0].clamp_val <= -0.995f) ||
+                                 (pts[i].clamp_val <= -0.995f && pts[i - 1].clamp_val > -0.995f);
+            if (entering_trap && trap_budget_per_span > 0) {
+                double tx = 1.0, ty = 0.0;
+                polyline_tangent_at_s(&paths[p].cache, (double)pts[i - 1].arc_s, &tx, &ty);
+                for (int k = 0; k < trap_budget_per_span; ++k) {
+                    int idx = 0, idy = 0;
+                    if (k > 0 && (k % 512 == 0)) {
+                        idx = (int)round(tx * 1.0); idy = (int)round(ty * 1.0);
+                        if (idx == 0 && idy == 0) idx = 1;
+                    } else if (k > 0 && (k % 512 == 1)) {
+                        idx = -(int)round(tx * 1.0); idy = -(int)round(ty * 1.0);
+                        if (idx == 0 && idy == 0) idx = -1;
+                    }
+                    ZpEncodedWaypoint tw = { false, 0, 0, (int8_t)idx, (int8_t)idy, pts[i - 1].in_tunnel ? 1 : 0, pts[i - 1].priority };
+                    if (!zp_wp_vec_push(out_vec, &tw)) {
+                        free(pts); free(out_vec->items); memset(out_vec, 0, sizeof(*out_vec)); return false;
+                    }
+                    dec_x += (double)idx * 0.01;
+                    dec_y += (double)idy * 0.01;
+                }
+            }
+
+            if (pts[i].is_teleport_bridge) {
+                ZpEncodedWaypoint kf = { true, pts[i].x, pts[i].y, 0, 0, pts[i].in_tunnel ? 1 : 0, pts[i].priority };
+                if (!zp_wp_vec_push(out_vec, &kf)) {
+                    free(pts); free(out_vec->items); memset(out_vec, 0, sizeof(*out_vec)); return false;
+                }
+                dec_x = (double)pts[i].x;
+                dec_y = (double)pts[i].y;
+                continue;
+            }
+
+            double ideal_x = (double)pts[i].x;
+            double ideal_y = (double)pts[i].y;
+            uint8_t target_tunnel = pts[i].in_tunnel ? 1 : 0;
+            uint8_t target_prio = pts[i].priority;
+
+            bool entered_catchup = false;
+            while (fabs(ideal_x - dec_x) > 1.27 || fabs(ideal_y - dec_y) > 1.27) {
+                entered_catchup = true;
+                double rem_x = ideal_x - dec_x;
+                double rem_y = ideal_y - dec_y;
+                double max_rem = fmax(fabs(rem_x), fabs(rem_y));
+                double scale = 1.27 / max_rem;
+                int idx = (int)round((rem_x * scale) * 100.0);
+                int idy = (int)round((rem_y * scale) * 100.0);
+                if (idx < -127) idx = -127;
+                if (idx > 127)  idx = 127;
+                if (idy < -127) idy = -127;
+                if (idy > 127)  idy = 127;
+                if (idx == 0 && idy == 0) break;
+
+                ZpEncodedWaypoint dw = { false, 0, 0, (int8_t)idx, (int8_t)idy, target_tunnel, target_prio };
+                if (!zp_wp_vec_push(out_vec, &dw)) {
+                    free(pts); free(out_vec->items); memset(out_vec, 0, sizeof(*out_vec)); return false;
+                }
+                dec_x += (double)idx * 0.01;
+                dec_y += (double)idy * 0.01;
+            }
+
+            if (entered_catchup && pts[i].clamp_val > 0.0f &&
+                (i + 1 < res_count) && !pts[i + 1].is_teleport_bridge && pts[i + 1].clamp_val > 0.0f) {
+                continue;
+            }
+
+            int idx = (int)round((ideal_x - dec_x) * 100.0);
+            int idy = (int)round((ideal_y - dec_y) * 100.0);
+            if (idx < -127) idx = -127;
+            if (idx > 127)  idx = 127;
+            if (idy < -127) idy = -127;
+            if (idy > 127)  idy = 127;
+
+            ZpEncodedWaypoint dw = { false, 0, 0, (int8_t)idx, (int8_t)idy, target_tunnel, target_prio };
+            if (!zp_wp_vec_push(out_vec, &dw)) {
+                free(pts); free(out_vec->items); memset(out_vec, 0, sizeof(*out_vec)); return false;
+            }
+            dec_x += (double)idx * 0.01;
+            dec_y += (double)idy * 0.01;
+        }
+        free(pts);
+    }
+    return (out_vec->count >= 2);
+}
+
+bool bezier_paths_export_zr_dat_chained(BezierPath *paths, int path_count, const char *out_filepath) {
+    if (!paths || path_count <= 0 || !out_filepath) return false;
+
+    ZpEncodedWaypointVec vec;
+    if (!zp_encode_paths_for_zr(paths, path_count, &vec)) return false;
+
+    char tmp_filepath[1024];
+    snprintf(tmp_filepath, sizeof(tmp_filepath), "%s.tmp", out_filepath);
+    FILE *f = fopen(tmp_filepath, "wb");
+    if (!f) {
+        free(vec.items);
+        return false;
+    }
+
+    ZrCurveParams zr = paths[0].zr_params;
+    if (!paths[0].has_zr_params) {
+        zr_curve_params_init_defaults(&zr);
+        if (paths[0].zr_params.speed > 0.0f) zr.speed = paths[0].zr_params.speed;
+    }
+    const BezierPath *end_bp = &paths[path_count - 1];
+    if (end_bp->has_zr_params) {
+        zr.skull_rotation = (end_bp->zr_params.skull_rotation >= 0)
+            ? (((end_bp->zr_params.skull_rotation % 360) + 360) % 360)
+            : -1;
+    } else if (end_bp->skullrot >= 0) {
+        zr.skull_rotation = zp_skull_rot_to_zr((int32_t)end_bp->skullrot);
+    } else {
+        zr.skull_rotation = -1;
+    }
+    if (zr.num_powerups <= 0 || zr.num_powerups > 14) zr.num_powerups = 14;
+
+    /* 1. CURV v15 Header + CurveDesc */
+    fwrite("CURV", 1, 4, f);
+    uint32_t version = 15;
+    fwrite(&version, 4, 1, f);
+    fwrite(&zr.small_ver, 1, 1, f);
+
+    fwrite(&zr.start_distance, 4, 1, f);
+    fwrite(&zr.unk_54, 4, 1, f);
+    fwrite(&zr.ball_repeat, 4, 1, f);
+    fwrite(&zr.max_single, 4, 1, f);
+    fwrite(&zr.num_colors, 4, 1, f);
+    fwrite(&zr.speed, 4, 1, f);
+    fwrite(&zr.danger_distance, 4, 1, f);
+    fwrite(&zr.accel_rate, 4, 1, f);
+    fwrite(&zr.max_speed, 4, 1, f);
+    fwrite(&zr.score_target, 4, 1, f);
+    fwrite(&zr.skull_rotation, 4, 1, f);
+    fwrite(&zr.zuma_back, 4, 1, f);
+    fwrite(&zr.zuma_slow, 4, 1, f);
+    fwrite(&zr.slow_factor, 4, 1, f);
+    fwrite(&zr.max_clump_size, 4, 1, f);
+    int32_t npow = 14;
+    fwrite(&npow, 4, 1, f);
+    for (int i = 0; i < 14; ++i) {
+        int32_t pf = zr.powerup_freq[i];
+        int32_t pm = zr.powerup_max_num[i];
+        if (i == 4 || i == 5 || i == 6 || i == 10 || i == 11 || i == 12) pf = 0;
+        fwrite(&pf, 4, 1, f);
+        fwrite(&pm, 4, 1, f);
+    }
+    fwrite(&zr.global_powerup_freq, 4, 1, f);
+    fwrite(&zr.draw_curve, 1, 1, f);
+    fwrite(&zr.draw_tunnels, 1, 1, f);
+    fwrite(&zr.destroy_all, 1, 1, f);
+    fwrite(&zr.draw_pit, 1, 1, f);
+    fwrite(&zr.die_at_end, 1, 1, f);
+
+    uint8_t no_edit = 0;
+    uint8_t has_tunnels = 1; /* Required by ZumaCurveEditor & valid in ZumasRevenge.exe */
+    fwrite(&no_edit, 1, 1, f);
+    fwrite(&has_tunnels, 1, 1, f);
+
+    /* 2. PopCap Control Points Payload (edit_ver=1, edit_size = 4 + total_cp*10) */
+    uint32_t total_cp = 0;
+    for (int p = 0; p < path_count; ++p) {
+        if (paths[p].node_count >= 2) total_cp += (uint32_t)paths[p].node_count;
+    }
+    uint32_t edit_ver = 1;
+    uint32_t edit_size = 4 + total_cp * 10u;
+    fwrite(&edit_ver, 4, 1, f);
+    fwrite(&edit_size, 4, 1, f);
+    fwrite(&total_cp, 4, 1, f);
+
+    for (int p = 0; p < path_count; ++p) {
+        if (paths[p].node_count < 2) continue;
+        for (int i = 0; i < paths[p].node_count; ++i) {
+            int32_t cx = (int32_t)roundf(paths[p].nodes[i].x);
+            int32_t cy = (int32_t)roundf(paths[p].nodes[i].y);
+            uint8_t c_tun = 0, c_prio = 0;
+            float c_clamp = 0.0f;
+            if (paths[p].cache.node_s) {
+                double s_probe = (i == paths[p].node_count - 1 && paths[p].cache.node_s[i] > 1e-4)
+                               ? (paths[p].cache.node_s[i] - 1e-6)
+                               : (paths[p].cache.node_s[i] + 1e-6);
+                attrs_at(paths[p].cache.baked_spans, paths[p].cache.baked_span_count, s_probe, &c_tun, &c_prio, &c_clamp);
+            }
+            uint8_t f1 = 0x04u | (c_tun ? 0x01u : 0x00u);
+            if ((p + 1 < path_count && i == paths[p].node_count - 1) ||
+                (i + 1 < paths[p].node_count && c_clamp >= 0.995f)) {
+                f1 |= 0x02u;
+            }
+            fwrite(&cx, 4, 1, f);
+            fwrite(&cy, 4, 1, f);
+            fwrite(&f1, 1, 1, f);
+            fwrite(&c_prio, 1, 1, f);
+        }
+    }
+
+    /* 3. Zuma's Revenge CURV v15 Waypoint Stream (NO trailing bytes after wp_count) */
+    uint32_t wp_count = (uint32_t)vec.count;
+    fwrite(&wp_count, 4, 1, f);
+    for (int i = 0; i < vec.count; ++i) {
+        const ZpEncodedWaypoint *w = &vec.items[i];
+        uint8_t fl = (w->in_tunnel ? 0x01u : 0x00u) | (w->is_keyframe ? 0x02u : 0x00u);
+        fwrite(&fl, 1, 1, f);
+        fwrite(&w->priority, 1, 1, f);
+        if (w->is_keyframe) {
+            fwrite(&w->x, 4, 1, f);
+            fwrite(&w->y, 4, 1, f);
+        } else {
+            fwrite(&w->dx, 1, 1, f);
+            fwrite(&w->dy, 1, 1, f);
+        }
+    }
+
+    free(vec.items);
+    if (ferror(f) || fclose(f) != 0) {
+        remove(tmp_filepath);
+        return false;
+    }
+    return zp_atomic_replace_file(tmp_filepath, out_filepath);
+}
+
+bool bezier_path_export_zr_dat(BezierPath *path, const char *out_filepath) {
+    return bezier_paths_export_zr_dat_chained(path, 1, out_filepath);
+}
+
+bool bezier_paths_export_zce_txt(BezierPath *paths, int path_count, const char *out_filepath, bool as_zr) {
+    if (!paths || path_count <= 0 || !out_filepath) return false;
+
+    for (int p = 0; p < path_count; ++p) {
+        if (paths[p].has_zr_params || bezier_path_has_teleport(&paths[p])) {
+            as_zr = true;
+            break;
+        }
+    }
+    if (path_count > 1) as_zr = true;
+
+    ZpEncodedWaypointVec vec;
+    if (!zp_encode_paths_for_zr(paths, path_count, &vec)) return false;
+
+    char tmp_filepath[1024];
+    snprintf(tmp_filepath, sizeof(tmp_filepath), "%s.tmp", out_filepath);
+    FILE *f = fopen(tmp_filepath, "w");
+    if (!f) {
+        free(vec.items);
+        return false;
+    }
+
+    fprintf(f, "#Zuma Curve Editor\n");
+    fprintf(f, "#Generated by ZuPather\n");
+
+    if (as_zr) {
+        ZrCurveParams zr = paths[0].zr_params;
+        if (!paths[0].has_zr_params) {
+            zr_curve_params_init_defaults(&zr);
+            if (paths[0].zr_params.speed > 0.0f) zr.speed = paths[0].zr_params.speed;
+        }
+        const BezierPath *end_bp = &paths[path_count - 1];
+        if (end_bp->has_zr_params) {
+            zr.skull_rotation = (end_bp->zr_params.skull_rotation >= 0)
+                ? (((end_bp->zr_params.skull_rotation % 360) + 360) % 360)
+                : -1;
+        } else if (end_bp->skullrot >= 0) {
+            zr.skull_rotation = zp_skull_rot_to_zr((int32_t)end_bp->skullrot);
+        } else {
+            zr.skull_rotation = -1;
+        }
+        char buf_spd[64], buf_sf[64];
+        zp_fmt_c_float(buf_spd, sizeof(buf_spd), (double)zr.speed, 4);
+        zp_fmt_c_float(buf_sf, sizeof(buf_sf), (double)zr.slow_factor, 4);
+
+        fprintf(f, "zr\n");
+        fprintf(f, "z%d\n", (int)zr.start_distance);
+        fprintf(f, "z%d\n", (int)zr.ball_repeat);
+        fprintf(f, "z%d\n", (int)zr.max_single);
+        fprintf(f, "z%d\n", (int)zr.num_colors);
+        fprintf(f, "z%s\n", buf_spd);
+        fprintf(f, "z%d\n", (int)zr.danger_distance);
+        fprintf(f, "z%d\n", (int)zr.score_target);
+        fprintf(f, "z%d\n", (int)zr.skull_rotation);
+        fprintf(f, "z%d\n", (int)zr.zuma_back);
+        fprintf(f, "z%d\n", (int)zr.zuma_slow);
+        fprintf(f, "z%s\n", buf_sf);
+        fprintf(f, "z%d\n", (int)zr.max_clump_size);
+        fprintf(f, "z%s\n", (zr.destroy_all == 0) ? "True" : "False");
+        fprintf(f, "z%s\n", (zr.draw_pit == 0) ? "True" : "False");
+        fprintf(f, "z%s\n", (zr.die_at_end == 0) ? "True" : "False");
+    } else {
+        fprintf(f, "zd\n");
+    }
+
+    for (int i = 0; i < vec.count; ++i) {
+        const ZpEncodedWaypoint *w = &vec.items[i];
+        if (w->is_keyframe) {
+            if (i > 0) fprintf(f, "=======\n");
+            char bx[64], by[64];
+            zp_fmt_c_float(bx, sizeof(bx), (double)w->x, 4);
+            zp_fmt_c_float(by, sizeof(by), (double)w->y, 4);
+            fprintf(f, "%s %s %d %d\n", bx, by, (int)w->in_tunnel, (int)w->priority);
+        } else {
+            fprintf(f, "%d %d %d %d\n", (int)w->dx, (int)w->dy, (int)w->in_tunnel, (int)w->priority);
+        }
+    }
+
+    free(vec.items);
+    if (ferror(f) || fclose(f) != 0) {
+        remove(tmp_filepath);
+        return false;
+    }
+    return zp_atomic_replace_file(tmp_filepath, out_filepath);
+}
+
+bool bezier_path_import_zce_txt(BezierPath *path, const char *in_filepath, float alpha, bool *out_is_zr, DatImportError *out_error) {
+    (void)alpha;
+    if (out_is_zr) *out_is_zr = false;
+    if (out_error) *out_error = DAT_ERR_OK;
+    if (!path || !in_filepath) {
+        if (out_error) *out_error = DAT_ERR_INVALID_PARAM;
+        return false;
+    }
+    FILE *f = fopen(in_filepath, "r");
+    if (!f) {
+        if (out_error) *out_error = DAT_ERR_FILE_NOT_FOUND;
+        return false;
+    }
+
+    ZrCurveParams zr;
+    zr_curve_params_init_defaults(&zr);
+    bool is_zr = false;
+    int zr_meta_idx = -1;
+
+    int cap = 1024;
+    uint32_t pt_count = 0;
+    float *pt_x = (float*)malloc((size_t)cap * sizeof(float));
+    float *pt_y = (float*)malloc((size_t)cap * sizeof(float));
+    uint8_t *pt_tunnel = (uint8_t*)malloc((size_t)cap * sizeof(uint8_t));
+    uint8_t *pt_priority = (uint8_t*)malloc((size_t)cap * sizeof(uint8_t));
+    double *pt_s = (double*)malloc((size_t)cap * sizeof(double));
+    uint8_t *pt_tp = (uint8_t*)calloc((size_t)cap, sizeof(uint8_t));
+    if (!pt_x || !pt_y || !pt_tunnel || !pt_priority || !pt_s || !pt_tp) {
+        fclose(f);
+        free(pt_x); free(pt_y); free(pt_tunnel); free(pt_priority); free(pt_s); free(pt_tp);
+        if (out_error) *out_error = DAT_ERR_ALLOC_FAILED;
+        return false;
+    }
+
+    char line[512];
+    bool next_is_warp = true;
+    double cur_x = 0.0, cur_y = 0.0;
+
+    while (fgets(line, sizeof(line), f)) {
+        size_t len = strlen(line);
+        while (len > 0 && (line[len - 1] == '\r' || line[len - 1] == '\n' || isspace((unsigned char)line[len - 1]))) {
+            line[--len] = '\0';
+        }
+        char *p = line;
+        while (*p && isspace((unsigned char)*p)) p++;
+        if (*p == '\0' || *p == '#') continue;
+
+        if (zr_meta_idx >= 0 && zr_meta_idx < 15 && (*p == 'z' || *p == 'Z')) {
+            const char *v = p + 1;
+            double dv = 0.0;
+            switch (zr_meta_idx) {
+                case 0:  zr.start_distance  = atoi(v); break;
+                case 1:  zr.ball_repeat     = atoi(v); break;
+                case 2:  zr.max_single      = atoi(v); break;
+                case 3:  zr.num_colors      = atoi(v); break;
+                case 4:  if (zp_parse_c_double(v, &dv)) zr.speed = (float)dv; break;
+                case 5:  zr.danger_distance = atoi(v); break;
+                case 6:  zr.score_target    = atoi(v); break;
+                case 7:  zr.skull_rotation  = atoi(v); break;
+                case 8:  zr.zuma_back       = atoi(v); break;
+                case 9:  zr.zuma_slow       = atoi(v); break;
+                case 10: if (zp_parse_c_double(v, &dv)) zr.slow_factor = (float)dv; break;
+                case 11: zr.max_clump_size  = atoi(v); break;
+                case 12: zr.destroy_all     = (_stricmp(v, "true") == 0) ? 0 : 1; break;
+                case 13: zr.draw_pit        = (_stricmp(v, "true") == 0) ? 0 : 1; break;
+                case 14: zr.die_at_end      = (_stricmp(v, "true") == 0) ? 0 : 1; break;
+            }
+            zr_meta_idx++;
+            continue;
+        }
+        zr_meta_idx = -1;
+
+        if (_stricmp(p, "zr") == 0) {
+            is_zr = true;
+            zr_meta_idx = 0;
+            continue;
+        }
+        if (_stricmp(p, "zd") == 0) {
+            is_zr = false;
+            continue;
+        }
+        if (strncmp(p, "=======", 7) == 0) {
+            next_is_warp = true;
+            is_zr = true;
+            continue;
+        }
+
+        char t0[64], t1[64], t2[32], t3[32], extra[16];
+        int nt = sscanf(p, "%63s %63s %31s %31s %15s", t0, t1, t2, t3, extra);
+        if (nt != 4) continue;
+
+        double v0 = 0.0, v1 = 0.0;
+        if (!zp_parse_c_double(t0, &v0) || !zp_parse_c_double(t1, &v1)) {
+            fclose(f);
+            free(pt_x); free(pt_y); free(pt_tunnel); free(pt_priority); free(pt_s); free(pt_tp);
+            if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+            return false;
+        }
+        int tun = atoi(t2) > 0 ? 1 : 0;
+        int prio = atoi(t3);
+        if (prio < 0) prio = 0;
+        if (prio > 255) prio = 255;
+
+        if ((int)pt_count >= cap) {
+            cap *= 2;
+            float *nx = (float*)realloc(pt_x, (size_t)cap * sizeof(float));
+            float *ny = (float*)realloc(pt_y, (size_t)cap * sizeof(float));
+            uint8_t *ntn = (uint8_t*)realloc(pt_tunnel, (size_t)cap * sizeof(uint8_t));
+            uint8_t *npr = (uint8_t*)realloc(pt_priority, (size_t)cap * sizeof(uint8_t));
+            double *ns = (double*)realloc(pt_s, (size_t)cap * sizeof(double));
+            uint8_t *ntp = (uint8_t*)realloc(pt_tp, (size_t)cap * sizeof(uint8_t));
+            if (!nx || !ny || !ntn || !npr || !ns || !ntp) {
+                fclose(f);
+                free(nx ? nx : pt_x); free(ny ? ny : pt_y); free(ntn ? ntn : pt_tunnel);
+                free(npr ? npr : pt_priority); free(ns ? ns : pt_s); free(ntp ? ntp : pt_tp);
+                if (out_error) *out_error = DAT_ERR_ALLOC_FAILED;
+                return false;
+            }
+            pt_x = nx; pt_y = ny; pt_tunnel = ntn; pt_priority = npr; pt_s = ns; pt_tp = ntp;
+        }
+
+        if (pt_count == 0 || next_is_warp) {
+            cur_x = v0;
+            cur_y = v1;
+            pt_tp[pt_count] = (pt_count > 0 && next_is_warp) ? 1 : 0;
+            next_is_warp = false;
+        } else {
+            cur_x += v0 * 0.01;
+            cur_y += v1 * 0.01;
+            pt_tp[pt_count] = 0;
+        }
+
+        pt_x[pt_count] = (float)cur_x;
+        pt_y[pt_count] = (float)cur_y;
+        pt_tunnel[pt_count] = (uint8_t)tun;
+        pt_priority[pt_count] = (uint8_t)prio;
+        pt_s[pt_count] = (pt_count == 0) ? 0.0 : ((pt_tp[pt_count] != 0)
+            ? pt_s[pt_count - 1]
+            : (pt_s[pt_count - 1] + hypot(cur_x - (double)pt_x[pt_count - 1], cur_y - (double)pt_y[pt_count - 1])));
+        pt_count++;
+    }
+    fclose(f);
+
+    if (pt_count < 2) {
+        free(pt_x); free(pt_y); free(pt_tunnel); free(pt_priority); free(pt_s); free(pt_tp);
+        if (out_error) *out_error = DAT_ERR_READ_CP_FAILED;
+        return false;
+    }
+
+    if (out_is_zr) *out_is_zr = is_zr;
+    bezier_path_clear(path);
+    zr.last_skull_rotation = (zr.skull_rotation >= 0) ? (((zr.skull_rotation % 360) + 360) % 360) : 180;
+    path->has_zr_params = is_zr;
+    path->zr_params = zr;
+    if (is_zr) path->skullrot = (int)zr_skull_rot_to_zp(zr.skull_rotation);
+
+    bool has_warps = false;
+    for (uint32_t i = 1; i < pt_count; ++i) {
+        if (pt_tp[i] != 0) { has_warps = true; break; }
+    }
+    if (has_warps) {
+        reconstruct_warp_segmented_bezier(
+            path, pt_x, pt_y, pt_tunnel, pt_priority, pt_tp, pt_count,
+            false, 0, NULL, NULL, NULL, false
+        );
+    } else {
+        reconstruct_single_bezier_from_trajectory(
+            path, NULL,
+            pt_x, pt_y, pt_tunnel, pt_priority, pt_s, pt_tp, pt_count,
+            NULL, NULL, NULL, NULL, NULL, 0,
+            false, 0, NULL, NULL,
+            false, true, false
+        );
+    }
+
+    free(pt_x); free(pt_y); free(pt_tunnel); free(pt_priority); free(pt_s); free(pt_tp);
+    path_cache_invalidate(path);
+    path_cache_update(path);
+    return (path->node_count >= 2);
 }
 
 /* Save ZuPather sidecar format (.zupath) atomically via temp file */
@@ -3570,6 +4835,34 @@ bool bezier_path_save_zupath(const BezierPath *paths, int path_count, const char
         fprintf(f, "PATH %s CLOSED %d NODE_COUNT %d SPAN_COUNT %d\n",
                 safe_name, bp->is_closed ? 1 : 0, bp->node_count, bp->span_count);
 
+        if (bp->skullrot != -1) {
+            fprintf(f, "SKULLROT %d\n", bp->skullrot);
+        }
+
+        if (bp->has_zr_params) {
+            const ZrCurveParams *zp = &bp->zr_params;
+            char f_spd[32], f_acc[32], f_maxs[32], f_slow[32];
+            zp_fmt_c_float(f_spd, sizeof(f_spd), zp->speed, 6);
+            zp_fmt_c_float(f_acc, sizeof(f_acc), zp->accel_rate, 6);
+            zp_fmt_c_float(f_maxs, sizeof(f_maxs), zp->max_speed, 6);
+            zp_fmt_c_float(f_slow, sizeof(f_slow), zp->slow_factor, 6);
+            fprintf(f, "ZR_META %d %d %d %d %d %s %d %s %s %d %d %d %d %s %d %d %d %u %u %u %u %u %u\n",
+                    (int)zp->start_distance, (int)zp->unk_54, (int)zp->ball_repeat,
+                    (int)zp->max_single, (int)zp->num_colors, f_spd,
+                    (int)zp->danger_distance, f_acc, f_maxs,
+                    (int)zp->score_target, (int)zp->skull_rotation, (int)zp->zuma_back,
+                    (int)zp->zuma_slow, f_slow, (int)zp->max_clump_size,
+                    (int)zp->num_powerups, (int)zp->global_powerup_freq,
+                    (unsigned)zp->draw_curve, (unsigned)zp->draw_tunnels,
+                    (unsigned)zp->destroy_all, (unsigned)zp->draw_pit,
+                    (unsigned)zp->die_at_end, (unsigned)zp->small_ver);
+            fprintf(f, "ZR_POW");
+            for (int pi = 0; pi < 14; ++pi) {
+                fprintf(f, " %d %d", (int)zp->powerup_freq[pi], (int)zp->powerup_max_num[pi]);
+            }
+            fprintf(f, "\n");
+        }
+
         for (int i = 0; i < bp->node_count; ++i) {
             const BezierNode *n = &bp->nodes[i];
             const char *type_str = "corner";
@@ -3601,17 +4894,7 @@ bool bezier_path_save_zupath(const BezierPath *paths, int path_count, const char
         return false;
     }
 
-#ifdef _WIN32
-    if (!MoveFileExA(tmp_filepath, out_filepath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED)) {
-        remove(tmp_filepath);
-        return false;
-    }
-#else
-    remove(out_filepath);
-    rename(tmp_filepath, out_filepath);
-#endif
-
-    return true;
+    return zp_atomic_replace_file(tmp_filepath, out_filepath);
 }
 
 /* Load ZuPather sidecar format (.zupath) */
@@ -3623,7 +4906,7 @@ bool bezier_path_load_zupath(BezierPath **out_paths, int *out_path_count, const 
     FILE *f = fopen(in_filepath, "r");
     if (!f) return false;
 
-    char line[512];
+    char line[1024];
     int capacity = 4;
     int count = 0;
     BezierPath *paths = (BezierPath*)malloc(capacity * sizeof(BezierPath));
@@ -3672,6 +4955,70 @@ bool bezier_path_load_zupath(BezierPath **out_paths, int *out_path_count, const 
             cur_path = &paths[count++];
             bezier_path_init(cur_path, name);
             cur_path->is_closed = (is_closed != 0);
+        } else if (strncmp(p, "SKULLROT ", 9) == 0 && cur_path) {
+            int sr = -1;
+            if (sscanf(p + 9, "%d", &sr) == 1) {
+                cur_path->skullrot = sr;
+            }
+        } else if (strncmp(p, "ZR_META ", 8) == 0 && cur_path) {
+            int sd = 0, u54 = 0, br = 0, ms = 0, nc = 0, dd = 0, st = 0, sr = 0;
+            int zb = 0, zs = 0, mcs = 0, np = 0, gpf = 0;
+            unsigned dp = 1, dc = 1, da = 0, de = 0, f10 = 0, sv_u = 0;
+            char s_spd[64] = "0.5", s_acc[64] = "0", s_maxs[64] = "100", s_slow[64] = "4";
+            int n_meta = sscanf(p + 8,
+                "%d %d %d %d %d %63s %d %63s %63s %d %d %d %d %63s %d %d %d %u %u %u %u %u %u",
+                &sd, &u54, &br, &ms, &nc, s_spd, &dd, s_acc, s_maxs,
+                &st, &sr, &zb, &zs, s_slow, &mcs, &np, &gpf,
+                &dp, &dc, &da, &de, &f10, &sv_u);
+            if (n_meta >= 22) {
+                double dv = 0.0;
+                if (!cur_path->has_zr_params) {
+                    zr_curve_params_init_defaults(&cur_path->zr_params);
+                    cur_path->has_zr_params = true;
+                }
+                ZrCurveParams *zp = &cur_path->zr_params;
+                zp->start_distance = (int32_t)sd;
+                zp->unk_54 = (int32_t)u54;
+                zp->ball_repeat = (int32_t)br;
+                zp->max_single = (int32_t)ms;
+                zp->num_colors = (int32_t)nc;
+                if (zp_parse_c_double(s_spd, &dv)) zp->speed = (float)dv;
+                zp->danger_distance = (int32_t)dd;
+                if (zp_parse_c_double(s_acc, &dv)) zp->accel_rate = (float)dv;
+                if (zp_parse_c_double(s_maxs, &dv)) zp->max_speed = (float)dv;
+                zp->score_target = (int32_t)st;
+                zp->skull_rotation = (int32_t)sr;
+                zp->last_skull_rotation = (zp->skull_rotation >= 0) ? (((zp->skull_rotation % 360) + 360) % 360) : 180;
+                cur_path->skullrot = (int)zr_skull_rot_to_zp(zp->skull_rotation);
+                zp->zuma_back = (int32_t)zb;
+                zp->zuma_slow = (int32_t)zs;
+                if (zp_parse_c_double(s_slow, &dv)) zp->slow_factor = (float)dv;
+                zp->max_clump_size = (int32_t)mcs;
+                zp->num_powerups = (int32_t)np;
+                zp->global_powerup_freq = (int32_t)gpf;
+                zp->draw_curve = (uint8_t)dp;
+                zp->draw_tunnels = (uint8_t)dc;
+                zp->destroy_all = (uint8_t)da;
+                zp->draw_pit = (uint8_t)de;
+                zp->die_at_end = (uint8_t)f10;
+                zp->small_ver = (n_meta >= 23) ? (uint8_t)sv_u : 0;
+            }
+        } else if (strncmp(p, "ZR_POW ", 7) == 0 && cur_path) {
+            if (!cur_path->has_zr_params) {
+                zr_curve_params_init_defaults(&cur_path->zr_params);
+                cur_path->has_zr_params = true;
+            }
+            const char *q = p + 7;
+            for (int pi = 0; pi < 14; ++pi) {
+                char *end1 = NULL, *end2 = NULL;
+                long v1 = strtol(q, &end1, 10);
+                if (end1 == q) break;
+                long v2 = strtol(end1, &end2, 10);
+                if (end2 == end1) break;
+                cur_path->zr_params.powerup_freq[pi] = (int32_t)v1;
+                cur_path->zr_params.powerup_max_num[pi] = (int32_t)v2;
+                q = end2;
+            }
         } else if (strncmp(p, "NODE ", 5) == 0 && cur_path) {
             float x, y, hin_x, hin_y, hout_x, hout_y;
             char type_str[32] = "corner";

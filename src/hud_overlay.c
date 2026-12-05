@@ -1,6 +1,7 @@
 #include "ui/zupather_clay.h"
 #include "hud_overlay.h"
 #include "undo_redo.h"
+#include "dialog_modals.h"
 
 /* High-Performance HUD Rendering Helpers */
 static void blit_hud_surface(HDC dst_dc, int x, int y, int w, int h, HDC src_dc, BYTE alpha) {
@@ -184,9 +185,9 @@ typedef struct {
 
 static const GuideRow s_draw_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
-    { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
-    { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump/Diff)", true },
+    { "Ctrl+Shift+I",    "Import curve path (.dat, .txt, .svg, .af)", true },
+    { "Ctrl+Shift+E",    "Export curve paths (.dat, .txt, .svg, .ai)", true },
     { "F1",              "Toggle Guide panel",            true },
     { "F2",              "Toggle Curve Tools panel",      true },
 
@@ -226,9 +227,9 @@ static const GuideRow s_draw_guide[] = {
 
 static const GuideRow s_prio_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
-    { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
-    { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump/Diff)", true },
+    { "Ctrl+Shift+I",    "Import curve path (.dat, .txt, .svg, .af)", true },
+    { "Ctrl+Shift+E",    "Export curve paths (.dat, .txt, .svg, .ai)", true },
     { "F1",              "Toggle Guide panel",            true },
     { "F2",              "Toggle Curve Tools panel",      true },
 
@@ -246,9 +247,9 @@ static const GuideRow s_prio_guide[] = {
 
 static const GuideRow s_tunnel_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
-    { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
-    { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump/Diff)", true },
+    { "Ctrl+Shift+I",    "Import curve path (.dat, .txt, .svg, .af)", true },
+    { "Ctrl+Shift+E",    "Export curve paths (.dat, .txt, .svg, .ai)", true },
     { "F1",              "Toggle Guide panel",            true },
     { "F2",              "Toggle Curve Tools panel",      true },
 
@@ -263,9 +264,9 @@ static const GuideRow s_tunnel_guide[] = {
 
 static const GuideRow s_clamp_guide[] = {
     /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
-    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump)", true },
-    { "Ctrl+Shift+I",    "Import curve path (.dat, .svg)", true },
-    { "Ctrl+Shift+E",    "Export curve paths (.dat, .svg)", true },
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump/Diff)", true },
+    { "Ctrl+Shift+I",    "Import curve path (.dat, .txt, .svg, .af)", true },
+    { "Ctrl+Shift+E",    "Export curve paths (.dat, .txt, .svg, .ai)", true },
     { "F1",              "Toggle Guide panel",            true },
     { "F2",              "Toggle Curve Tools panel",      true },
 
@@ -275,14 +276,33 @@ static const GuideRow s_clamp_guide[] = {
     { "Dist Box",        "Type exact ball spacing (0.0 px .. Inf)", false },
     { "[-1] Button",     "Instant Trap: -1.00 (0.0 px trap [Testing])", false },
     { "[0] Button",      "Instant Normal: 0.00 (32.0 px gap)", false },
-    { "[1] Button",      "Instant Teleport: +1.00 (ZuCompleluxe v0.6.2+)", false },
-    { "Engine Support",  "Teleport requires ZuCompleluxe v0.6.2+ (Vanilla falls back to max loose)", false },
+    { "[1] Button",      "Instant Teleport: +1.00 (ZuCompleluxe v0.6.2+ & ZR)", false },
+    { "Engine Support",  "ZD/ZR Clump native <=~40.6px; >=40.7px needs ZuCompleluxe", false },
     { "Mouse Wheel",     "Scroll canvas: Clump +/- 0.05", false },
     { "+ / - Keys",      "Step clump value up / down",    false },
     { "RMB Click",       "Quick reset Clump to Normal (0.00)", false },
     { "Shift + RMB",     "Remove Clump attribute at cursor", false },
     { "Ctrl + LMB",      "Switch active path under cursor", false },
     { "Hover Track",     "Inspect Clump & Spacing badge", false }
+};
+
+static const GuideRow s_diff_guide[] = {
+    /* Primary Navigation & Control Shortcuts (Highlighted at Top) */
+    { "Tab",             "Cycle Submode (Draw/Prio/Tunnel/Clump/Diff)", true },
+    { "Ctrl+Shift+I",    "Import curve path (.dat, .txt, .svg, .af)", true },
+    { "Ctrl+Shift+E",    "Export curve paths (.dat, .txt, .svg, .ai)", true },
+    { "F1",              "Toggle Guide panel",            true },
+    { "F2",              "Toggle Curve Tools panel",      true },
+
+    /* Zuma's Revenge Path Difficulty Controls */
+    { "Scope",           "ZR only; Clump <=~40.6px & Teleport (+1) native", false },
+    { "* ZR Difficulty", "Toggle custom CurveDesc (shows Safeguard prompt)", false },
+    { "Presets",         "Easy (Z1) / Normal (Adv) / Hard (Heroic) / Iron", false },
+    { "Direct Edit",     "Type in field (or [ ] Skull Angle Auto/Fixed)", false },
+    { "Mouse Wheel",     "Scroll over box to adjust (Shift=5x, Ctrl=10x)", false },
+    { "ZR Flags",        "Pit, Die End, Destroy All, Curve, Tunnels (default OFF)", false },
+    { "LMB on Curve",    "Click any curve track to inspect/edit its Diff", false },
+    { "Sync All",        "Copy active curve's ZR difficulty to all paths", false }
 };
 
 static const GuideRow* get_active_curve_guide(int *out_count) {
@@ -295,6 +315,9 @@ static const GuideRow* get_active_curve_guide(int *out_count) {
     } else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) {
         if (out_count) *out_count = (int)(sizeof(s_tunnel_guide) / sizeof(s_tunnel_guide[0]));
         return s_tunnel_guide;
+    } else if (g_curve_submode == CURVE_SUBMODE_DIFF) {
+        if (out_count) *out_count = (int)(sizeof(s_diff_guide) / sizeof(s_diff_guide[0]));
+        return s_diff_guide;
     } else {
         if (out_count) *out_count = (int)(sizeof(s_clamp_guide) / sizeof(s_clamp_guide[0]));
         return s_clamp_guide;
@@ -397,10 +420,10 @@ static const char *g_preview_guide_lines[] = {
     "     - Alt + LMB on Curve: Insert new anchor node between existing points.",
     "     - Keys: C:Corner, S:Smooth, R:Reverse, X:Split, J:Join, Insert:Subdivide before node, N:New.",
     "     - Endpoints automatically spawn Zuma skull targets (merged if < 20px).",
-    "   * Attribute Submode (Tab Toggle):",
-    "     - Press Tab to switch between Draw and Attribute submodes.",
-    "     - Adjust track priority depth with [+] and [-] keys.",
-    "     - Toggle tunnel status along track segments with [U] key.",
+    "   * Curve Submodes (Tab Toggle):",
+    "     - Press Tab to cycle Draw -> Priority -> Tunnel -> Clump -> Diff (ZR).",
+    "     - Adjust Priority/Clump with [+] and [-] keys; toggle Tunnel with [U].",
+    "     - Diff edits optional Zuma's Revenge CurveDesc difficulty presets & stats.",
     "",
     "4. Element Mode (Ctrl+E)",
     " - Position interactive level gameplay elements:",
@@ -701,10 +724,54 @@ bool get_guide_scroll_geometry(int work_h, int *out_track_y, int *out_track_h, i
     return true;
 }
 
+static void draw_hud_checkbox(HDC hdc, int x, int y, bool checked, bool dark_mode, COLORREF accent_col);
+static void draw_hud_views_header(HDC hdc, int tr_w, int y, const ThemeColors *th);
+static void draw_hud_view_checkbox_row(HDC hdc, int tr_w, int y, bool checked, const char *label, const char *shortcut, bool is_dark, const ThemeColors *th);
+static void draw_hud_section_sep(HDC hdc, int tr_w, int y, bool is_dark);
+
+static const char * const k_zr_diff_sub_note = "Optional (.dat/.txt) - Ignored in Zuma Deluxe";
+
+bool get_curve_diff_clay_layout(ZupatherClayCurveDiffLayout *out_layout) {
+    if (!out_layout) return false;
+    int text_w = HUD_RIGHT_PANEL_W - 16;
+    HFONT fnt = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    static HFONT s_cached_fnt = NULL;
+    static int   s_cached_w   = 0;
+    static int   s_cached_h   = 28;
+    static bool  s_has_cache  = false;
+    if (!s_has_cache || s_cached_fnt != fnt || s_cached_w != text_w) {
+        int h = 18;
+        HDC hdc_scr = GetDC(NULL);
+        if (hdc_scr) {
+            HFONT old_f = (HFONT)SelectObject(hdc_scr, fnt);
+            RECT rc_calc = { 0, 0, text_w, 0 };
+            DrawTextA(hdc_scr, k_zr_diff_sub_note, -1, &rc_calc, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            h = (rc_calc.bottom - rc_calc.top) + 2;
+            if (h < 18) h = 18;
+            SelectObject(hdc_scr, old_f);
+            ReleaseDC(NULL, hdc_scr);
+        }
+        s_cached_fnt = fnt;
+        s_cached_w   = text_w;
+        s_cached_h   = h;
+        s_has_cache  = true;
+    }
+    return zupather_clay_layout_curve_diff(
+        HUD_RIGHT_PANEL_W, CURVE_DIFF_TOP_Y, s_cached_h, (g_path_count > 1), out_layout
+    );
+}
+
 int get_attr_content_height(void) {
     if (g_hud_mode_collapsed) return 26;
-    if (g_curve_submode == CURVE_SUBMODE_CLAMP) return 152;
-    return 104;
+    if (g_curve_submode == CURVE_SUBMODE_CLAMP) return CURVE_HUD_TOOLS_TOP_Y + 130;
+    if (g_curve_submode == CURVE_SUBMODE_DIFF) {
+        ZupatherClayCurveDiffLayout clay;
+        if (get_curve_diff_clay_layout(&clay)) {
+            return clay.content_height;
+        }
+        return CURVE_DIFF_TOP_Y + 560;
+    }
+    return CURVE_HUD_TOOLS_TOP_Y + 82;
 }
 
 int get_attr_hud_max_scroll(int work_h) {
@@ -748,7 +815,7 @@ bool get_attr_scroll_geometry(int work_h, int *out_track_y, int *out_track_h, in
 
 /* Calculate Top-Right HUD bounding rect (Curve Attribute & Mode Switcher) */
 void get_top_right_hud_rect(int client_w, int work_h, RECT *rc) {
-    int tr_w = g_hud_mode_collapsed ? 180 : 236;
+    int tr_w = g_hud_mode_collapsed ? HUD_RIGHT_COLLAPSED_W : HUD_RIGHT_PANEL_W;
     int full_h = get_attr_content_height();
     int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
     if (max_avail_h < 26) max_avail_h = 26;
@@ -956,12 +1023,13 @@ int parse_zuma_blend_mode(const char *str) {
     return 0;
 }
 
-/* Blend Mode Owner-Drawn Menu Visuals Pool (Atkinson Hyperlegible & Dark Theme) */
+/* Blend & Variant Owner-Drawn Menu Visuals Pool (Atkinson Hyperlegible & Dark Theme) */
+#define MAX_OVERLAY_POPUP_VISUALS 128
 static int s_blend_visual_count = 0;
-static MenuItemVisual s_blend_menu_visuals[64];
+static MenuItemVisual s_blend_menu_visuals[MAX_OVERLAY_POPUP_VISUALS];
 
 static MenuItemVisual* alloc_blend_menu_visual(const char *name, UINT id, HMENU hsub, bool is_sep, bool is_bold) {
-    if (s_blend_visual_count >= 64) return NULL;
+    if (s_blend_visual_count >= MAX_OVERLAY_POPUP_VISUALS) return NULL;
     MenuItemVisual *v = &s_blend_menu_visuals[s_blend_visual_count++];
     memset(v, 0, sizeof(*v));
     v->id = id;
@@ -1062,15 +1130,166 @@ void show_blend_mode_popup_menu(HWND hwnd, int screen_x, int screen_y, bool is_c
     }
 }
 
-int get_overlay_tools_content_height(void) {
-    if (g_hud_overlay_collapsed) return 26;
+static bool zp_when_contains_variant(const char *when_expr, const char *var_id) {
+    if (!when_expr || !when_expr[0] || !var_id || !var_id[0]) return false;
+    const char *p = when_expr;
+    while (*p) {
+        while (*p && (*p == ',' || *p == '|' || *p == ' ' || *p == '\t')) p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && *p != ',' && *p != '|') p++;
+        const char *end = p;
+        while (end > start && (end[-1] == ' ' || end[-1] == '\t')) end--;
+        size_t len = (size_t)(end - start);
+        if (len > 0 && len < 64) {
+            char tok[64];
+            memcpy(tok, start, len);
+            tok[len] = '\0';
+            if (_stricmp(tok, var_id) == 0) return true;
+        }
+        if (*p) p++;
+    }
+    return false;
+}
+
+void show_element_variant_popup_menu(HWND hwnd, int screen_x, int screen_y) {
+    if (!g_mode_overlay) return;
+    int sel_ba = get_active_selected_bgalpha_idx();
     int sel_co = get_active_selected_cutout_idx();
     int sel_sp = get_active_selected_sprite_idx();
-    bool has_co = (g_mode_overlay && ((sel_co >= 0 && sel_co < g_cutout_count) || g_placing_cutout));
-    bool has_sp = (g_mode_overlay && ((sel_sp >= 0 && sel_sp < g_sprite_count) || g_placing_sprite));
-    if (has_co) return 152;
-    if (has_sp) return 132;
-    return 104;
+    bool has_sp = ((sel_sp >= 0 && sel_sp < g_sprite_count) || g_placing_sprite);
+    bool has_co = ((sel_co >= 0 && sel_co < g_cutout_count) || g_placing_cutout);
+    bool has_ba = ((sel_ba >= 0 && sel_ba < g_bg_alpha_count) || g_placing_bgalpha);
+    if (!has_sp && !has_co && !has_ba) return;
+
+    const char *cur_when = "";
+    const char *elem_label = "Overlay";
+    if (g_placing_sprite)       { cur_when = g_pending_sprite_when;  elem_label = "Sprite"; }
+    else if (g_placing_cutout)  { cur_when = g_pending_cutout_when;  elem_label = "Cutout"; }
+    else if (g_placing_bgalpha) { cur_when = g_pending_bgalpha_when; elem_label = "BackgroundAlpha"; }
+    else if (has_sp && (g_overlay_active_tab == 1 || (!has_co && !has_ba))) {
+        cur_when = g_sprites[sel_sp].when_expr;
+        elem_label = "Sprite";
+    } else if (has_co && (g_overlay_active_tab == 0 || !has_ba)) {
+        cur_when = g_cutouts[sel_co].when_expr;
+        elem_label = "Cutout";
+    } else if (has_ba) {
+        cur_when = g_bg_alphas[sel_ba].when_expr;
+        elem_label = "BackgroundAlpha";
+    }
+
+    HMENU hMenu = CreatePopupMenu();
+    if (!hMenu) return;
+
+    s_blend_visual_count = 0;
+
+    int max_items = g_level_variant_count;
+    if (max_items > 48) max_items = 48;
+    bool is_always = (!cur_when || !cur_when[0]);
+
+    if (max_items > 0) {
+        for (int i = 0; i < max_items; ++i) {
+            const char *vid = g_level_variants[i].id;
+            const char *vdisp = g_level_variants[i].dispname;
+            bool is_sel = zp_when_contains_variant(cur_when, vid);
+            char label[144];
+            if (vdisp[0] && _stricmp(vdisp, vid) != 0) {
+                snprintf(label, sizeof(label), "%s (%s)", vdisp, vid);
+            } else {
+                snprintf(label, sizeof(label), "%s", vid);
+            }
+            UINT flags = is_sel ? MF_CHECKED : 0;
+            add_blend_custom_menu_item(hMenu, flags, ID_ELEM_VAR_BASE + 1 + i, label, is_sel);
+            if (is_sel) {
+                CheckMenuItem(hMenu, ID_ELEM_VAR_BASE + 1 + i, MF_BYCOMMAND | MF_CHECKED);
+            }
+        }
+        add_blend_custom_menu_item(hMenu, MF_SEPARATOR, 0, NULL, false);
+        add_blend_custom_menu_item(hMenu, is_always ? MF_CHECKED : 0, ID_ELEM_VAR_BASE, "Always (No Condition)", is_always);
+        if (is_always) {
+            CheckMenuItem(hMenu, ID_ELEM_VAR_BASE, MF_BYCOMMAND | MF_CHECKED);
+        }
+    } else {
+        add_blend_custom_menu_item(hMenu, MF_GRAYED, 0, "(No Variants Defined)", false);
+        if (!is_always) {
+            add_blend_custom_menu_item(hMenu, 0, ID_ELEM_VAR_BASE, "Always (No Condition)", false);
+        }
+    }
+
+    add_blend_custom_menu_item(hMenu, MF_SEPARATOR, 0, NULL, false);
+    add_blend_custom_menu_item(hMenu, 0, ID_MENU_CANVAS_MANAGE_VARIANTS, "Manage Level Variants...", false);
+
+    SetForegroundWindow(hwnd);
+    int cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_LEFTBUTTON | TPM_RIGHTBUTTON,
+                             screen_x, screen_y, 0, hwnd, NULL);
+    DestroyMenu(hMenu);
+
+    const char *new_when = NULL;
+    if (cmd == ID_ELEM_VAR_BASE) {
+        new_when = "";
+    } else if (cmd >= ID_ELEM_VAR_BASE + 1 && cmd < ID_ELEM_VAR_BASE + 1 + max_items) {
+        new_when = g_level_variants[cmd - (ID_ELEM_VAR_BASE + 1)].id;
+    } else if (cmd == ID_MENU_CANVAS_MANAGE_VARIANTS) {
+        show_manage_variants_dialog(hwnd);
+        create_main_menu(hwnd);
+        InvalidateRect(hwnd, NULL, FALSE);
+        update_status_bar();
+        return;
+    }
+
+    if (new_when != NULL) {
+        undo_ensure_baseline();
+        if (g_placing_sprite) {
+            snprintf(g_pending_sprite_when, sizeof(g_pending_sprite_when), "%s", new_when);
+        } else if (g_placing_cutout) {
+            snprintf(g_pending_cutout_when, sizeof(g_pending_cutout_when), "%s", new_when);
+        } else if (g_placing_bgalpha) {
+            snprintf(g_pending_bgalpha_when, sizeof(g_pending_bgalpha_when), "%s", new_when);
+        } else if (strcmp(elem_label, "Sprite") == 0 && sel_sp >= 0) {
+            snprintf(g_sprites[sel_sp].when_expr, sizeof(g_sprites[sel_sp].when_expr), "%s", new_when);
+            undo_snapshot_capture("Change Sprite Variant");
+        } else if (strcmp(elem_label, "Cutout") == 0 && sel_co >= 0) {
+            snprintf(g_cutouts[sel_co].when_expr, sizeof(g_cutouts[sel_co].when_expr), "%s", new_when);
+            undo_snapshot_capture("Change Cutout Variant");
+        } else if (sel_ba >= 0) {
+            snprintf(g_bg_alphas[sel_ba].when_expr, sizeof(g_bg_alphas[sel_ba].when_expr), "%s", new_when);
+            undo_snapshot_capture("Change BackgroundAlpha Variant");
+        }
+        InvalidateRect(hwnd, NULL, FALSE);
+        update_status_bar();
+    }
+}
+
+bool get_overlay_tools_clay_layout(int work_h, ZupatherClayOverlayToolsLayout *out_layout) {
+    if (!out_layout) return false;
+    int sel_ba = get_active_selected_bgalpha_idx();
+    int sel_co = get_active_selected_cutout_idx();
+    int sel_sp = get_active_selected_sprite_idx();
+    bool has_ba_sel = (g_mode_overlay && sel_ba >= 0 && sel_ba < g_bg_alpha_count);
+    bool has_co_sel = (g_mode_overlay && ((sel_co >= 0 && sel_co < g_cutout_count) || g_placing_cutout));
+    bool has_sp_sel = (g_mode_overlay && ((sel_sp >= 0 && sel_sp < g_sprite_count) || g_placing_sprite));
+    bool has_replace_ctrl = (g_mode_overlay && ((sel_co >= 0 && sel_co < g_cutout_count) ||
+                                              (sel_sp >= 0 && sel_sp < g_sprite_count) ||
+                                              (sel_ba >= 0 && sel_ba < g_bg_alpha_count)));
+    bool has_prio_ctrl = (has_co_sel || has_sp_sel);
+    bool has_ba_ctrl = (!has_prio_ctrl && has_ba_sel);
+    bool has_blend_ctrl = has_sp_sel;
+    bool has_var_ctrl = (has_sp_sel || has_co_sel || has_ba_sel || (g_mode_overlay && g_placing_bgalpha));
+    char var_ids[CLAY_OV_MAX_VAR_ROWS][64];
+    int n_vars = zupather_collect_variant_ids(var_ids, CLAY_OV_MAX_VAR_ROWS);
+    return zupather_clay_layout_overlay_tools(
+        HUD_RIGHT_PANEL_W, work_h, g_hud_overlay_collapsed,
+        n_vars, has_replace_ctrl, has_ba_ctrl, has_prio_ctrl, has_blend_ctrl, has_var_ctrl,
+        out_layout
+    );
+}
+
+int get_overlay_tools_content_height(void) {
+    ZupatherClayOverlayToolsLayout clay;
+    if (!get_overlay_tools_clay_layout(9999, &clay)) {
+        return g_hud_overlay_collapsed ? 26 : 180;
+    }
+    return clay.content_height;
 }
 
 int get_overlay_tools_hud_max_scroll(int work_h) {
@@ -1114,7 +1333,7 @@ bool get_overlay_tools_scroll_geometry(int work_h, int *out_track_y, int *out_tr
 
 /* Calculate Top-Right Overlay Tools HUD bounding rect */
 void get_top_right_overlay_hud_rect(int client_w, int work_h, RECT *rc) {
-    int tr_w = g_hud_overlay_collapsed ? 180 : 236;
+    int tr_w = g_hud_overlay_collapsed ? HUD_RIGHT_COLLAPSED_W : HUD_RIGHT_PANEL_W;
     int full_h = get_overlay_tools_content_height();
     int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
     if (max_avail_h < 26) max_avail_h = 26;
@@ -1131,6 +1350,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
     if (!g_mode_curve || !g_has_canvas) {
         if (!g_mode_overlay && g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
         if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
+        hide_all_zr_diff_edits();
         return;
     }
 
@@ -1174,6 +1394,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
     if (g_hud_mode_collapsed) {
         if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
         if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
+        hide_all_zr_diff_edits();
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
         RECT rc_t = { 8, 0, tr_w - 52, tr_h };
@@ -1210,36 +1431,49 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
 
         int sy = -g_hud_attr_scroll_y;
 
+        /* Dedicated Top Views Category */
+        draw_hud_views_header(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + sy, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + 18 + sy, g_show_curve, "Show Curve", "Ctrl+Alt+U", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + 38 + sy, g_show_skull, "Show Skull", "Ctrl+Alt+K", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, CURVE_HUD_VIEWS_HDR_Y + 58 + sy, g_show_rolling_balls, "Show Rolling Balls", "Ctrl+L", is_dark, th);
+        draw_hud_section_sep(dc_tr, tr_w, CURVE_HUD_VIEWS_SEP_Y + sy, is_dark);
+
+        int top_y = CURVE_HUD_TOOLS_TOP_Y;
+
         /* Row 1: Import Path & Export Path buttons */
-        RECT rc_btn_imp = { 8, 24 + sy, 114, 46 + sy };
+        int mid_l = tr_w / 2 - 3;
+        int mid_r = tr_w / 2 + 3;
+        RECT rc_btn_imp = { 8, top_y + sy, mid_l, top_y + 22 + sy };
         HBRUSH br_imp = CreateSolidBrush(is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236));
         FillRect(dc_tr, &rc_btn_imp, br_imp);
         DeleteObject(br_imp);
         FrameRect(dc_tr, &rc_btn_imp, (HBRUSH)GetStockObject(BLACK_BRUSH));
-        SelectObject(dc_tr, g_font_mono_bold);
+        SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
         DrawTextA(dc_tr, "Import Path", -1, &rc_btn_imp, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
-        RECT rc_btn_exp = { 120, 24 + sy, 228, 46 + sy };
+        RECT rc_btn_exp = { mid_r, top_y + sy, tr_w - 8, top_y + 22 + sy };
         HBRUSH br_exp = CreateSolidBrush(is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236));
         FillRect(dc_tr, &rc_btn_exp, br_exp);
         DeleteObject(br_exp);
         FrameRect(dc_tr, &rc_btn_exp, (HBRUSH)GetStockObject(BLACK_BRUSH));
-        SelectObject(dc_tr, g_font_mono_bold);
+        SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
         DrawTextA(dc_tr, "Export Path", -1, &rc_btn_exp, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
-        /* Row 2: Segmented Switch Pill (Draw vs Priority vs Tunnel vs Clamp) */
-        RECT rc_switch_box = { 8, 50 + sy, 228, 72 + sy };
-        RECT rc_sw[4] = {
-            { 8,   50 + sy, 63,  72 + sy },
-            { 63,  50 + sy, 118, 72 + sy },
-            { 118, 50 + sy, 173, 72 + sy },
-            { 173, 50 + sy, 228, 72 + sy }
-        };
-        const char *sw_labels[4] = { "Draw", "Prio", "Tunnel", "Clump" };
+        /* Row 2: Segmented Switch Pill (Draw | Prio | Tunnel | Clump | Diff) */
+        RECT rc_switch_box = { 8, top_y + 26 + sy, tr_w - 8, top_y + 48 + sy };
+        int sw_w = (tr_w - 16) / CURVE_SUBMODE_COUNT;
+        RECT rc_sw[CURVE_SUBMODE_COUNT];
+        for (int m = 0; m < CURVE_SUBMODE_COUNT; ++m) {
+            rc_sw[m].left   = 8 + sw_w * m;
+            rc_sw[m].top    = top_y + 26 + sy;
+            rc_sw[m].right  = (m == CURVE_SUBMODE_COUNT - 1) ? (tr_w - 8) : (8 + sw_w * (m + 1));
+            rc_sw[m].bottom = top_y + 48 + sy;
+        }
+        const char *sw_labels[CURVE_SUBMODE_COUNT] = { "Draw", "Prio", "Tunnel", "Clump", "Diff" };
 
-        for (int m = 0; m < 4; ++m) {
+        for (int m = 0; m < CURVE_SUBMODE_COUNT; ++m) {
             bool is_active = ((int)g_curve_submode == m);
             HBRUSH br_sw = CreateSolidBrush(is_active ? th->text_accent_blue : (is_dark ? RGB(30, 35, 46) : RGB(230, 234, 242)));
             FillRect(dc_tr, &rc_sw[m], br_sw);
@@ -1251,30 +1485,33 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
         }
         FrameRect(dc_tr, &rc_switch_box, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
+        if (g_curve_submode != CURVE_SUBMODE_DIFF) {
+            hide_all_zr_diff_edits();
+        }
         if (g_curve_submode == CURVE_SUBMODE_DRAW) {
             if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
             if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
             SelectObject(dc_tr, g_font_mono_regular);
             SetTextColor(dc_tr, is_dark ? RGB(160, 180, 210) : RGB(70, 90, 120));
-            RECT rc_sub = { 8, 76 + sy, tr_w - 8, 98 + sy };
+            RECT rc_sub = { 8, top_y + 52 + sy, tr_w - 8, top_y + 74 + sy };
             DrawTextA(dc_tr, "Pen Tool: Geometry Active", -1, &rc_sub, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         } else if (g_curve_submode == CURVE_SUBMODE_PRIORITY) {
             /* Interactive Priority Controls */
             if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
-            RECT rc_prio_lbl = { 10, 76 + sy, 75, 98 + sy };
+            RECT rc_prio_lbl = { 10, top_y + 52 + sy, 76, top_y + 74 + sy };
             SelectObject(dc_tr, g_font_primary_bold);
             SetTextColor(dc_tr, th->text_primary);
             DrawTextA(dc_tr, "Priority:", -1, &rc_prio_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
-            RECT rc_prio_frame = { 80, 76 + sy, 136, 98 + sy };
+            RECT rc_prio_frame = { 82, top_y + 52 + sy, 138, top_y + 74 + sy };
             HBRUSH br_prio_bg = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
             FillRect(dc_tr, &rc_prio_frame, br_prio_bg);
             DeleteObject(br_prio_bg);
             FrameRect(dc_tr, &rc_prio_frame, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
             if (g_edit_prio) {
-                int prio_x = rc_tr.left + 80;
-                int prio_y = rc_tr.top + 76 + sy;
+                int prio_x = rc_tr.left + 82;
+                int prio_y = rc_tr.top + top_y + 52 + sy;
                 int prio_w = 56;
                 int prio_h = 22;
                 position_hud_edit_control(g_edit_prio, true, prio_x, prio_y, prio_w, prio_h, rc_tr.top + 23, rc_tr.bottom);
@@ -1294,8 +1531,10 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
             }
 
             /* Quick [-] and [+] Buttons */
-            RECT rc_btn_minus = { 142, 76 + sy, 180, 98 + sy };
-            RECT rc_btn_plus  = { 186, 76 + sy, 224, 98 + sy };
+            int pm_x0 = 144;
+            int pm_w = (tr_w - 8 - pm_x0 - 6) / 2;
+            RECT rc_btn_minus = { pm_x0, top_y + 52 + sy, pm_x0 + pm_w, top_y + 74 + sy };
+            RECT rc_btn_plus  = { pm_x0 + pm_w + 6, top_y + 52 + sy, tr_w - 8, top_y + 74 + sy };
             HBRUSH br_pm = CreateSolidBrush(is_dark ? RGB(45, 52, 68) : RGB(220, 226, 235));
             FillRect(dc_tr, &rc_btn_minus, br_pm);
             FillRect(dc_tr, &rc_btn_plus, br_pm);
@@ -1312,7 +1551,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
             if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
             if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
             bool is_unhittable = (g_var_tunnel_val == 1);
-            RECT rc_box = { 10, 80 + sy, 24, 94 + sy };
+            RECT rc_box = { 10, top_y + 56 + sy, 24, top_y + 70 + sy };
             COLORREF box_bg = is_unhittable ? RGB(220, 90, 40) : (is_dark ? RGB(30, 35, 46) : RGB(255, 255, 255));
             HBRUSH br_box = CreateSolidBrush(box_bg);
             FillRect(dc_tr, &rc_box, br_box);
@@ -1338,7 +1577,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
                 DeleteObject(chk_pen);
             }
 
-            RECT rc_chk_lbl = { 28, 76 + sy, tr_w - 8, 98 + sy };
+            RECT rc_chk_lbl = { 28, top_y + 52 + sy, tr_w - 8, top_y + 74 + sy };
             SelectObject(dc_tr, is_unhittable ? g_font_primary_bold : g_font_primary_regular);
             SetTextColor(dc_tr, is_unhittable ? RGB(255, 140, 50) : th->text_primary);
             DrawTextA(dc_tr, "Unhittable Track (Tunnel)", -1, &rc_chk_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
@@ -1347,8 +1586,8 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
             if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
 
             /* Row 3: Horizontal Slider Track */
-            int trk_x0 = 16, trk_x1 = 220;
-            int trk_y = 84 + sy;
+            int trk_x0 = CURVE_CLAMP_SLIDER_X0, trk_x1 = CURVE_CLAMP_SLIDER_X1;
+            int trk_y = top_y + 60 + sy;
 
             HPEN trk_pen = CreatePen(PS_SOLID, 3, is_dark ? RGB(50, 58, 75) : RGB(200, 208, 220));
             HPEN old_p = (HPEN)SelectObject(dc_tr, trk_pen);
@@ -1389,12 +1628,12 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
             DeleteObject(th_pen);
 
             /* Row 4: Two-Way Synchronized Dist Edit Box & Status Tag */
-            RECT rc_dist_lbl = { 10, 98 + sy, 76, 118 + sy };
+            RECT rc_dist_lbl = { 10, top_y + 74 + sy, 76, top_y + 94 + sy };
             SelectObject(dc_tr, g_font_primary_bold);
             SetTextColor(dc_tr, th->text_primary);
             DrawTextA(dc_tr, "Dist (px):", -1, &rc_dist_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
-            RECT rc_dist_frame = { 78, 98 + sy, 142, 118 + sy };
+            RECT rc_dist_frame = { 78, top_y + 74 + sy, 142, top_y + 94 + sy };
             HBRUSH br_dist_bg = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
             FillRect(dc_tr, &rc_dist_frame, br_dist_bg);
             DeleteObject(br_dist_bg);
@@ -1402,7 +1641,7 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
 
             if (g_edit_clamp_dist) {
                 int dist_x = rc_tr.left + 78;
-                int dist_y = rc_tr.top + 98 + sy;
+                int dist_y = rc_tr.top + top_y + 74 + sy;
                 int dist_w = 64;
                 int dist_h = 20;
                 position_hud_edit_control(g_edit_clamp_dist, true, dist_x, dist_y, dist_w, dist_h, rc_tr.top + 23, rc_tr.bottom);
@@ -1432,16 +1671,17 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
                 tag_col = RGB(255, 255, 255);
             }
 
-            RECT rc_tag = { 146, 98 + sy, 228, 118 + sy };
+            RECT rc_tag = { 148, top_y + 74 + sy, tr_w - 8, top_y + 94 + sy };
             SelectObject(dc_tr, g_font_primary_bold);
             SetTextColor(dc_tr, tag_col);
             DrawTextA(dc_tr, status_tag, -1, &rc_tag, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
             /* Row 5: Preset Shortcut Buttons [-1] [0] [+1] */
+            int pre_w = (tr_w - 16 - 12) / 3;
             RECT rc_presets[3] = {
-                { 10,  124 + sy, 78,  144 + sy },
-                { 85,  124 + sy, 153, 144 + sy },
-                { 160, 124 + sy, 228, 144 + sy }
+                { 8,                   top_y + 100 + sy, 8 + pre_w,           top_y + 120 + sy },
+                { 8 + pre_w + 6,       top_y + 100 + sy, 8 + pre_w * 2 + 6,   top_y + 120 + sy },
+                { 8 + pre_w * 2 + 12,  top_y + 100 + sy, tr_w - 8,            top_y + 120 + sy }
             };
             const char *preset_labels[3] = { "[-1]", "[0]", "[+1]" };
 
@@ -1454,6 +1694,222 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
                 SelectObject(dc_tr, g_font_mono_bold);
                 SetTextColor(dc_tr, th->text_primary);
                 DrawTextA(dc_tr, preset_labels[k], -1, &rc_presets[k], DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+            }
+        } else if (g_curve_submode == CURVE_SUBMODE_DIFF) {
+            if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+            if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
+
+            ZupatherClayCurveDiffLayout clay;
+            if (!get_curve_diff_clay_layout(&clay)) {
+                SelectClipRgn(dc_tr, NULL);
+                DeleteObject(clip_tr);
+                return;
+            }
+
+            bool *zr_en_ptr = NULL;
+            int active_pidx = -1;
+            const ZrCurveParams *zr = get_active_zr_params(&zr_en_ptr, &active_pidx);
+            bool zr_enabled = (zr_en_ptr && *zr_en_ptr);
+
+            /* Unified ZR Path Difficulty Toggle Pill (Matches Scrolling Nebula styling) */
+            COLORREF zr_accent = is_dark ? RGB(240, 185, 70) : RGB(205, 130, 15);
+            draw_hud_checkbox(dc_tr, clay.rc_enable_chk.left, clay.rc_enable_chk.top + 4 + sy, zr_enabled, is_dark, zr_accent);
+
+            RECT rc_badge = clay.rc_enable_badge;
+            OffsetRect(&rc_badge, 0, sy);
+            COLORREF bg_badge = is_dark ? (zr_enabled ? RGB(68, 52, 24) : RGB(38, 34, 28))
+                                        : (zr_enabled ? RGB(255, 236, 175) : RGB(248, 242, 226));
+            COLORREF bdr_badge = is_dark ? (zr_enabled ? RGB(240, 185, 70) : RGB(115, 92, 52))
+                                         : (zr_enabled ? RGB(205, 145, 25) : RGB(185, 165, 120));
+            HBRUSH br_bdg = CreateSolidBrush(bg_badge);
+            HPEN pen_bdg = CreatePen(PS_SOLID, 1, bdr_badge);
+            HBRUSH old_bb = (HBRUSH)SelectObject(dc_tr, br_bdg);
+            HPEN old_bp = (HPEN)SelectObject(dc_tr, pen_bdg);
+            RoundRect(dc_tr, rc_badge.left, rc_badge.top, rc_badge.right, rc_badge.bottom, 4, 4);
+            SelectObject(dc_tr, old_bb);
+            SelectObject(dc_tr, old_bp);
+            DeleteObject(br_bdg);
+            DeleteObject(pen_bdg);
+
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, is_dark ? (zr_enabled ? RGB(255, 225, 130) : RGB(195, 165, 105))
+                                        : (zr_enabled ? RGB(130, 75, 0) : RGB(145, 100, 35)));
+            DrawTextA(dc_tr, " * ZR Path Difficulty", -1, &rc_badge, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+
+            /* Word-wrapped optional note (dynamically sized by Clay so it never clips) */
+            RECT rc_sub_note = clay.rc_sub_note;
+            OffsetRect(&rc_sub_note, 0, sy);
+            SelectObject(dc_tr, g_font_primary_regular);
+            SetTextColor(dc_tr, th->text_secondary);
+            DrawTextA(dc_tr, k_zr_diff_sub_note, -1, &rc_sub_note, DT_WORDBREAK | DT_LEFT | DT_TOP | DT_NOPREFIX);
+
+            /* Active Curve indicator row */
+            RECT rc_tlbl = clay.rc_track_lbl; OffsetRect(&rc_tlbl, 0, sy);
+            RECT rc_tval = clay.rc_track_val; OffsetRect(&rc_tval, 0, sy);
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_accent_blue);
+            DrawTextA(dc_tr, "Active Curve:", -1, &rc_tlbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+            char curve_tag[48];
+            if (active_pidx >= 0 && active_pidx < MAX_PATHS) {
+                snprintf(curve_tag, sizeof(curve_tag), "#%d: %.24s", active_pidx + 1, g_paths[active_pidx].name);
+            } else {
+                snprintf(curve_tag, sizeof(curve_tag), "Staging (0 paths)");
+            }
+            SelectObject(dc_tr, g_font_mono_bold);
+            SetTextColor(dc_tr, zr_enabled ? th->text_primary : th->text_secondary);
+            DrawTextA(dc_tr, curve_tag, -1, &rc_tval, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
+
+            /* Difficulty Presets Row */
+            RECT rc_pre_hdr = clay.rc_preset_hdr; OffsetRect(&rc_pre_hdr, 0, sy);
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_accent_blue);
+            DrawTextA(dc_tr, "Presets (ZR Reference):", -1, &rc_pre_hdr, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+            ZrDiffPreset det_preset = zr_enabled ? zr_curve_params_detect_preset(zr) : ZR_DIFF_PRESET_CUSTOM;
+            const char *p_names[4] = { "Easy", "Normal", "Hard", "Iron" };
+            for (int k = 0; k < 4; ++k) {
+                RECT rc_p = clay.rc_presets[k];
+                OffsetRect(&rc_p, 0, sy);
+                bool is_act = (zr_enabled && (int)det_preset == k);
+                HBRUSH br_p = CreateSolidBrush(is_act ? th->text_accent_blue : (is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236)));
+                FillRect(dc_tr, &rc_p, br_p);
+                DeleteObject(br_p);
+                FrameRect(dc_tr, &rc_p, (HBRUSH)GetStockObject(BLACK_BRUSH));
+                SelectObject(dc_tr, is_act ? g_font_primary_bold : g_font_primary_regular);
+                SetTextColor(dc_tr, is_act ? RGB(255, 255, 255) : th->text_primary);
+                DrawTextA(dc_tr, p_names[k], -1, &rc_p, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+            }
+
+            draw_hud_section_sep(dc_tr, tr_w, (clay.rc_sep_attr.top + clay.rc_sep_attr.bottom) / 2 + sy, is_dark);
+
+            RECT rc_attr_hdr = clay.rc_attr_hdr; OffsetRect(&rc_attr_hdr, 0, sy);
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_accent_blue);
+            DrawTextA(dc_tr, "CurveDesc Attributes:", -1, &rc_attr_hdr, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+            const char *row_labels[CLAY_CURVE_DIFF_ROW_COUNT] = {
+                "Ball Speed:", "Ball Colors:", "Zuma Score:", "Color Repeat (%):",
+                "Max Single:", "Max Clump:", "Start Fill (%):", "Danger Dist:",
+                "Zuma Back:", "Zuma Slow:", "Slow Factor (x):", "Powerup Freq:",
+                "Powerup Set:", "Skull Angle:"
+            };
+            char row_vals[CLAY_CURVE_DIFF_ROW_COUNT][32];
+            for (int i = 0; i < CLAY_CURVE_DIFF_ROW_COUNT; ++i) {
+                format_zr_diff_field_value(zr, i, row_vals[i], sizeof(row_vals[i]));
+            }
+
+            HBRUSH br_input  = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
+            HBRUSH br_border = CreateSolidBrush(is_dark ? RGB(65, 75, 90) : RGB(180, 188, 200));
+            for (int i = 0; i < CLAY_CURVE_DIFF_ROW_COUNT; ++i) {
+                RECT rc_rlbl = clay.rc_row_lbl[i]; OffsetRect(&rc_rlbl, 0, sy);
+                RECT rc_rv   = clay.rc_row_val[i]; OffsetRect(&rc_rv,   0, sy);
+
+                if (i == 13) {
+                    bool skull_fixed = (zr->skull_rotation >= 0);
+                    draw_hud_checkbox(dc_tr, rc_rlbl.left, rc_rlbl.top + 4, skull_fixed, is_dark, th->text_accent_blue);
+                    RECT rc_skl = { rc_rlbl.left + 18, rc_rlbl.top, rc_rlbl.right, rc_rlbl.bottom };
+                    SelectObject(dc_tr, g_font_primary_bold);
+                    SetTextColor(dc_tr, (zr_enabled && skull_fixed) ? th->text_primary : th->text_secondary);
+                    DrawTextA(dc_tr, row_labels[i], -1, &rc_skl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+                    FillRect(dc_tr, &rc_rv, br_input);
+                    FrameRect(dc_tr, &rc_rv, br_border);
+
+                    bool show_edit = (zr_enabled && skull_fixed);
+                    if (show_edit && g_edit_zr_diff[13]) {
+                        if (!g_in_zr_diff_edit_update && GetFocus() != g_edit_zr_diff[13]) {
+                            char cur_txt[32] = {0};
+                            GetWindowTextA(g_edit_zr_diff[13], cur_txt, sizeof(cur_txt));
+                            if (strcmp(cur_txt, row_vals[13]) != 0) {
+                                g_in_zr_diff_edit_update = true;
+                                SetWindowTextA(g_edit_zr_diff[13], row_vals[13]);
+                                g_in_zr_diff_edit_update = false;
+                            }
+                        }
+                        position_hud_edit_control(g_edit_zr_diff[13], true,
+                            rc_tr.left + rc_rv.left + 1, rc_tr.top + rc_rv.top + 1,
+                            (rc_rv.right - rc_rv.left) - 2, (rc_rv.bottom - rc_rv.top) - 2,
+                            rc_tr.top + 23, rc_tr.bottom);
+                    } else {
+                        if (g_edit_zr_diff[13]) position_hud_edit_control(g_edit_zr_diff[13], false, 0, 0, 0, 0, 0, 0);
+                        SelectObject(dc_tr, g_font_mono_regular);
+                        SetTextColor(dc_tr, th->text_secondary);
+                        DrawTextA(dc_tr, row_vals[13], -1, &rc_rv, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+                    }
+                } else {
+                    SelectObject(dc_tr, g_font_primary_bold);
+                    SetTextColor(dc_tr, zr_enabled ? th->text_primary : th->text_secondary);
+                    DrawTextA(dc_tr, row_labels[i], -1, &rc_rlbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+                    FillRect(dc_tr, &rc_rv, br_input);
+                    FrameRect(dc_tr, &rc_rv, br_border);
+
+                    if (i != 12 && zr_enabled && g_edit_zr_diff[i]) {
+                        if (!g_in_zr_diff_edit_update && GetFocus() != g_edit_zr_diff[i]) {
+                            char cur_txt[32] = {0};
+                            GetWindowTextA(g_edit_zr_diff[i], cur_txt, sizeof(cur_txt));
+                            if (strcmp(cur_txt, row_vals[i]) != 0) {
+                                g_in_zr_diff_edit_update = true;
+                                SetWindowTextA(g_edit_zr_diff[i], row_vals[i]);
+                                g_in_zr_diff_edit_update = false;
+                            }
+                        }
+                        position_hud_edit_control(g_edit_zr_diff[i], true,
+                            rc_tr.left + rc_rv.left + 1, rc_tr.top + rc_rv.top + 1,
+                            (rc_rv.right - rc_rv.left) - 2, (rc_rv.bottom - rc_rv.top) - 2,
+                            rc_tr.top + 23, rc_tr.bottom);
+                    } else {
+                        if (i != 12 && g_edit_zr_diff[i]) {
+                            position_hud_edit_control(g_edit_zr_diff[i], false, 0, 0, 0, 0, 0, 0);
+                        }
+                        SelectObject(dc_tr, g_font_mono_bold);
+                        SetTextColor(dc_tr, (i == 12 && zr_enabled) ? th->text_accent_blue : th->text_secondary);
+                        DrawTextA(dc_tr, row_vals[i], -1, &rc_rv, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+                    }
+                }
+            }
+            DeleteObject(br_input);
+            DeleteObject(br_border);
+
+            draw_hud_section_sep(dc_tr, tr_w, (clay.rc_sep_flags.top + clay.rc_sep_flags.bottom) / 2 + sy, is_dark);
+
+            RECT rc_flg_hdr = clay.rc_flags_hdr; OffsetRect(&rc_flg_hdr, 0, sy);
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_accent_blue);
+            DrawTextA(dc_tr, "ZR Engine Flags:", -1, &rc_flg_hdr, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+            /* Official PopCap ZumasRevenge.exe CurveData modifiers (default OFF = standard ZR behavior) */
+            struct { const char *name; const char *hint; bool val; } flgs[CLAY_CURVE_DIFF_FLAG_COUNT] = {
+                { "Auto-Destroy",   "(explode on ZUMA)",  zr->destroy_all == 0 },
+                { "Hide Skull Pit", "(no skull pit)",     zr->draw_pit == 0 },
+                { "Invincible",     "(no death at pit)",  zr->die_at_end == 0 }
+            };
+            for (int f = 0; f < CLAY_CURVE_DIFF_FLAG_COUNT; ++f) {
+                RECT rc_f = clay.rc_flags[f];
+                OffsetRect(&rc_f, 0, sy);
+                draw_hud_checkbox(dc_tr, rc_f.left, rc_f.top + 3, flgs[f].val, is_dark, th->text_accent_blue);
+                RECT rc_fl = { rc_f.left + 18, rc_f.top, rc_f.right - 92, rc_f.bottom };
+                SelectObject(dc_tr, g_font_primary_bold);
+                SetTextColor(dc_tr, (zr_enabled && flgs[f].val) ? th->text_primary : th->text_secondary);
+                DrawTextA(dc_tr, flgs[f].name, -1, &rc_fl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+                RECT rc_fh = { rc_f.left + 104, rc_f.top, rc_f.right, rc_f.bottom };
+                SelectObject(dc_tr, g_font_primary_regular);
+                SetTextColor(dc_tr, th->text_secondary);
+                DrawTextA(dc_tr, flgs[f].hint, -1, &rc_fh, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            }
+
+            if (g_path_count > 1 && clay.rc_btn_sync.right > clay.rc_btn_sync.left) {
+                RECT rc_sync = clay.rc_btn_sync;
+                OffsetRect(&rc_sync, 0, sy);
+                HBRUSH br_sync = CreateSolidBrush(is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236));
+                FillRect(dc_tr, &rc_sync, br_sync);
+                DeleteObject(br_sync);
+                FrameRect(dc_tr, &rc_sync, (HBRUSH)GetStockObject(BLACK_BRUSH));
+                SelectObject(dc_tr, g_font_primary_bold);
+                SetTextColor(dc_tr, th->text_accent_blue);
+                DrawTextA(dc_tr, "Sync Difficulty to All Curves", -1, &rc_sync, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
             }
         }
 
@@ -1542,17 +1998,18 @@ void render_curve_submode_huds(HDC mem_dc, int client_w, int work_h, const Theme
     } else {
         SelectObject(dc_tl, g_font_primary_bold);
         SetTextColor(dc_tl, th->text_primary);
-        RECT rc_title = { 8, 4, 160, 22 };
-        const char *hdr = "Guide: Draw Mode";
-        if (g_curve_submode == CURVE_SUBMODE_PRIORITY) hdr = "Guide: Priority Mode";
-        else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) hdr = "Guide: Tunnel Mode";
-        else if (g_curve_submode == CURVE_SUBMODE_CLAMP) hdr = "Guide: Clump Mode";
+        RECT rc_title = { 8, 4, tl_w - 106, 22 };
+        const char *hdr = "Guide: Draw Submode";
+        if (g_curve_submode == CURVE_SUBMODE_PRIORITY) hdr = "Guide: Priority Submode";
+        else if (g_curve_submode == CURVE_SUBMODE_TUNNEL) hdr = "Guide: Tunnel Submode";
+        else if (g_curve_submode == CURVE_SUBMODE_CLAMP) hdr = "Guide: Clump Submode";
+        else if (g_curve_submode == CURVE_SUBMODE_DIFF) hdr = "Guide: ZR Difficulty Submode";
         DrawTextA(dc_tl, hdr, -1, &rc_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         /* Clear small keyboard shortcut hint */
         SelectObject(dc_tl, g_font_mono_regular);
         SetTextColor(dc_tl, th->text_secondary);
-        RECT rc_hint = { tl_w - 120, 4, tl_w - 24, 22 };
+        RECT rc_hint = { tl_w - 104, 4, tl_w - 24, 22 };
         DrawTextA(dc_tl, "[F1 to hide]", -1, &rc_hint, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
 
         SelectObject(dc_tl, g_font_primary_regular);
@@ -1767,61 +2224,99 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
     if (g_hud_overlay_tools_scroll_y > max_ov_tools_s) g_hud_overlay_tools_scroll_y = max_ov_tools_s;
     if (g_hud_overlay_tools_scroll_y < 0) g_hud_overlay_tools_scroll_y = 0;
 
+    ZupatherClayOverlayToolsLayout clay;
+    get_overlay_tools_clay_layout(work_h, &clay);
+
     if (g_hud_overlay_collapsed) {
         if (g_edit_prio) ShowWindow(g_edit_prio, SW_HIDE);
+        if (g_edit_overlay_opacity) ShowWindow(g_edit_overlay_opacity, SW_HIDE);
         if (g_edit_clamp_dist) ShowWindow(g_edit_clamp_dist, SW_HIDE);
+        hide_all_zr_diff_edits();
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
-        RECT rc_t = { 8, 0, tr_w - 52, tr_h };
-        DrawTextA(dc_tr, "[+] Overlay Tools", -1, &rc_t, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        DrawTextA(dc_tr, "[+] Overlay Tools", -1, &clay.rc_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         SelectObject(dc_tr, g_font_mono_regular);
         SetTextColor(dc_tr, th->text_secondary);
-        RECT rc_hint = { tr_w - 52, 0, tr_w - 22, tr_h };
-        DrawTextA(dc_tr, "[F2]", -1, &rc_hint, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+        DrawTextA(dc_tr, "[F2]", -1, &clay.rc_hint, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
 
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_primary);
-        RECT rc_chev = { tr_w - 20, 0, tr_w - 4, tr_h };
-        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_DOWN, th->text_primary);
+        draw_ui_chevron_triangle(dc_tr, clay.rc_chev, CHEVRON_DOWN, th->text_primary);
     } else {
         /* Header */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_primary);
-        RECT rc_title = { 8, 4, 126, 20 };
-        DrawTextA(dc_tr, "Overlay Tools", -1, &rc_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        DrawTextA(dc_tr, "Overlay Tools", -1, &clay.rc_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         SelectObject(dc_tr, g_font_mono_regular);
         SetTextColor(dc_tr, th->text_secondary);
-        RECT rc_hint = { tr_w - 110, 4, tr_w - 22, 20 };
-        DrawTextA(dc_tr, "[F2 to hide]", -1, &rc_hint, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+        DrawTextA(dc_tr, "[F2 to hide]", -1, &clay.rc_hint, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
 
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_secondary);
-        RECT rc_chev = { tr_w - 20, 4, tr_w - 4, 20 };
-        draw_ui_chevron_triangle(dc_tr, rc_chev, CHEVRON_UP, th->text_secondary);
+        draw_ui_chevron_triangle(dc_tr, clay.rc_chev, CHEVRON_UP, th->text_secondary);
 
         /* Clip content area below header */
-        HRGN clip_tr = CreateRectRgn(1, 23, tr_w - 1, tr_h - 1);
+        int clip_top = (clay.rc_header.bottom > 0) ? (clay.rc_header.bottom - 1) : 23;
+        HRGN clip_tr = CreateRectRgn(1, clip_top, tr_w - 1, tr_h - 1);
         SelectClipRgn(dc_tr, clip_tr);
 
         int sy = -g_hud_overlay_tools_scroll_y;
 
-        /* Row 1 (atas, full width): [+ Background Alpha] */
-        RECT rc_btn_bg = { 8, 24 + sy, 228, 46 + sy };
+        /* Dedicated Top Views Category (+ Variant Toggles) */
+        draw_hud_views_header(dc_tr, tr_w, clay.rc_views_hdr.top + sy, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_cutout.top + sy, g_show_cutout, "Show Cutout", "Ctrl+Alt+X", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_sprite.top + sy, g_show_sprite, "Show Sprite", "Ctrl+Alt+S", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_bgalpha.top + sy, g_show_bgalpha, "Show BgAlpha", "Ctrl+Alt+G", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_view_animate_media.top + sy, g_animate_media, "Animate WebP/Sheet", "Ctrl+Alt+A", is_dark, th);
+
+        if (clay.variant_row_count > 0) {
+            char var_ids[CLAY_OV_MAX_VAR_ROWS][64];
+            int n_vars = zupather_collect_variant_ids(var_ids, CLAY_OV_MAX_VAR_ROWS);
+
+            bool should_show = zupather_variants_toggle_should_show();
+            RECT rc_vt = clay.rc_var_toggle_btn;
+            OffsetRect(&rc_vt, 0, sy);
+            HBRUSH br_vt = CreateSolidBrush(is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236));
+            FillRect(dc_tr, &rc_vt, br_vt);
+            DeleteObject(br_vt);
+            FrameRect(dc_tr, &rc_vt, (HBRUSH)GetStockObject(BLACK_BRUSH));
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, should_show ? th->text_accent_blue : th->text_secondary);
+            DrawTextA(dc_tr, should_show ? "Show All Variants" : "Hide All Variants", -1, &rc_vt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+
+            for (int vi = 0; vi < clay.variant_row_count && vi < n_vars; ++vi) {
+                bool vis = zupather_is_variant_visible(var_ids[vi]);
+                char v_lbl[80];
+                snprintf(v_lbl, sizeof(v_lbl), "%d: %s", vi + 1, var_ids[vi]);
+                char v_key[16];
+                if (vi < 9) snprintf(v_key, sizeof(v_key), "Alt+%d", vi + 1);
+                else v_key[0] = '\0';
+                draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_var_rows[vi].top + sy, vis, v_lbl, v_key, is_dark, th);
+            }
+        }
+
+        draw_hud_section_sep(dc_tr, tr_w, clay.rc_views_sep.top + 2 + sy, is_dark);
+
+        /* Row 1: [+ Background Alpha] */
+        RECT rc_btn_bg = clay.rc_btn_bgalpha;
+        OffsetRect(&rc_btn_bg, 0, sy);
         COLORREF bg_col_bg = g_placing_bgalpha ? th->text_accent_blue : (is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236));
         HBRUSH br_btn_bg = CreateSolidBrush(bg_col_bg);
         FillRect(dc_tr, &rc_btn_bg, br_btn_bg);
         DeleteObject(br_btn_bg);
         FrameRect(dc_tr, &rc_btn_bg, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
-        SelectObject(dc_tr, g_font_mono_bold);
+        SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, g_placing_bgalpha ? RGB(255, 255, 255) : th->text_accent_blue);
         DrawTextA(dc_tr, "+ Background Alpha", -1, &rc_btn_bg, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
-        /* Row 2: Bawah kiri: [+ Sprite], Bawah kanan: [+ Cutout] */
-        RECT rc_btn_sp = { 8, 50 + sy, 114, 72 + sy };
-        RECT rc_btn_co = { 120, 50 + sy, 228, 72 + sy };
+        /* Row 2: [+ Sprite] [+ Cutout] */
+        RECT rc_btn_sp = clay.rc_btn_sprite;
+        RECT rc_btn_co = clay.rc_btn_cutout;
+        OffsetRect(&rc_btn_sp, 0, sy);
+        OffsetRect(&rc_btn_co, 0, sy);
 
         COLORREF bg_col_sp = g_placing_sprite ? th->text_accent_blue : (is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236));
         HBRUSH br_btn_sp = CreateSolidBrush(bg_col_sp);
@@ -1839,21 +2334,35 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         SetTextColor(dc_tr, g_placing_cutout ? RGB(255, 255, 255) : th->text_accent_blue);
         DrawTextA(dc_tr, "+ Cutout", -1, &rc_btn_co, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
-        /* Row 3: Dynamic Context Button [Set Variable / Set Motion / Set Priority] (kiri) dan Priority Edit (kanan) */
-        RECT rc_btn_motion = { 8, 76 + sy, 104, 98 + sy };
+        /* Optional Replace Image... button for Selected Cutout / Sprite / BgAlpha */
+        if (clay.rc_btn_replace_img.right > clay.rc_btn_replace_img.left) {
+            RECT rc_rep = clay.rc_btn_replace_img;
+            OffsetRect(&rc_rep, 0, sy);
+            HBRUSH br_rep = CreateSolidBrush(is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236));
+            FillRect(dc_tr, &rc_rep, br_rep);
+            DeleteObject(br_rep);
+            FrameRect(dc_tr, &rc_rep, (HBRUSH)GetStockObject(BLACK_BRUSH));
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_accent_blue);
+            DrawTextA(dc_tr, "Replace Image...", -1, &rc_rep, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        }
+
+        /* Row 3: Dynamic Context Button + Priority / Vx Vy */
+        RECT rc_btn_motion = clay.rc_btn_variable;
+        OffsetRect(&rc_btn_motion, 0, sy);
         int sel_ba_idx = get_active_selected_bgalpha_idx();
         int sel_co_idx = get_active_selected_cutout_idx();
         int sel_sp_idx = get_active_selected_sprite_idx();
         bool has_sel_ba = (g_mode_overlay && sel_ba_idx >= 0 && sel_ba_idx < g_bg_alpha_count);
         bool has_sel_co = (g_mode_overlay && ((sel_co_idx >= 0 && sel_co_idx < g_cutout_count) || g_placing_cutout));
         bool has_sel_sp = (g_mode_overlay && ((sel_sp_idx >= 0 && sel_sp_idx < g_sprite_count) || g_placing_sprite));
-        bool has_target = has_sel_ba || has_sel_co || has_sel_sp;
+        bool has_target = has_sel_ba || has_sel_co || has_sel_sp || g_placing_bgalpha;
 
         bool is_active_mode = (has_sel_ba && g_placing_bgalpha_vector) ||
                               ((has_sel_co || has_sel_sp) && g_adjusting_overlay_priority);
 
         const char *btn_text = "Set Variable";
-        if (has_sel_ba) {
+        if (has_sel_ba || g_placing_bgalpha) {
             btn_text = "Set Motion";
         } else if (has_sel_co || has_sel_sp) {
             btn_text = "Set Priority";
@@ -1868,7 +2377,6 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
             bg_col_motion = is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236);
             text_col_motion = th->text_accent_blue;
         } else {
-            /* Disabled / 50% opacity */
             bg_col_motion = is_dark ? RGB(26, 30, 40) : RGB(236, 239, 244);
             text_col_motion = is_dark ? RGB(90, 98, 112) : RGB(165, 172, 182);
         }
@@ -1877,33 +2385,36 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         FillRect(dc_tr, &rc_btn_motion, br_btn_motion);
         DeleteObject(br_btn_motion);
 
-        HBRUSH br_border_motion = CreateSolidBrush(has_target ? (is_dark ? RGB(60, 70, 90) : RGB(170, 180, 200)) : (is_dark ? RGB(40, 45, 55) : RGB(210, 215, 222)));
-        FrameRect(dc_tr, &rc_btn_motion, br_border_motion);
-        DeleteObject(br_border_motion);
+        HBRUSH br_border_disabled = CreateSolidBrush(is_dark ? RGB(45, 52, 66) : RGB(195, 202, 212));
+        FrameRect(dc_tr, &rc_btn_motion, has_target ? (HBRUSH)GetStockObject(BLACK_BRUSH) : br_border_disabled);
+        DeleteObject(br_border_disabled);
 
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, text_col_motion);
         DrawTextA(dc_tr, btn_text, -1, &rc_btn_motion, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
         if (has_sel_co || has_sel_sp) {
-            RECT rc_prio_lbl = { 108, 76 + sy, 168, 98 + sy };
-            SelectObject(dc_tr, g_font_primary_regular);
-            SetTextColor(dc_tr, th->text_secondary);
-            DrawTextA(dc_tr, "Priority:", -1, &rc_prio_lbl, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+            RECT rc_prio_lbl = clay.rc_prio_lbl;
+            RECT rc_prio_frame = clay.rc_prio_edit;
+            OffsetRect(&rc_prio_lbl, 0, sy);
+            OffsetRect(&rc_prio_frame, 0, sy);
 
-            RECT rc_prio_frame = { 172, 76 + sy, 228, 98 + sy };
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_primary);
+            DrawTextA(dc_tr, "Priority:", -1, &rc_prio_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
             HBRUSH br_prio_bg = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
             FillRect(dc_tr, &rc_prio_frame, br_prio_bg);
             DeleteObject(br_prio_bg);
             FrameRect(dc_tr, &rc_prio_frame, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
             if (g_edit_prio) {
-                int prio_x = rc_tr.left + 172;
-                int prio_y = rc_tr.top + 76 + sy;
-                int prio_w = 56;
-                int prio_h = 22;
-                position_hud_edit_control(g_edit_prio, true, prio_x, prio_y, prio_w, prio_h, rc_tr.top + 23, rc_tr.bottom);
-                if (prio_y >= rc_tr.top + 23 && prio_y + prio_h <= rc_tr.bottom) {
+                int prio_x = rc_tr.left + rc_prio_frame.left;
+                int prio_y = rc_tr.top + rc_prio_frame.top;
+                int prio_w = rc_prio_frame.right - rc_prio_frame.left;
+                int prio_h = rc_prio_frame.bottom - rc_prio_frame.top;
+                position_hud_edit_control(g_edit_prio, true, prio_x, prio_y, prio_w, prio_h, rc_tr.top + clip_top, rc_tr.bottom);
+                if (prio_y >= rc_tr.top + clip_top && prio_y + prio_h <= rc_tr.bottom) {
                     if (!g_in_prio_update && GetFocus() != g_edit_prio) {
                         char buf[16];
                         snprintf(buf, sizeof(buf), "%d", g_overlay_current_prio);
@@ -1918,27 +2429,26 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
                 }
             }
 
-            /* Row 4: Blend Mode Label & Dropdown Button (Exclusive to <Sprite> in ZuCompleluxe) */
-            if (has_sel_sp || g_placing_sprite) {
+            /* Row 4: Blend Mode Label & Dropdown Button (Exclusive to <Sprite>) */
+            if (has_sel_sp) {
                 int cur_blend = g_placing_sprite ? g_pending_sprite_blend_mode : g_sprites[sel_sp_idx].blend_mode;
                 if (cur_blend < 0 || cur_blend >= BLEND_MODE_COUNT) cur_blend = 0;
                 const char *b_name = get_zuma_blend_mode_name(cur_blend);
 
-                RECT rc_blend_lbl = { 8, 102 + sy, 54, 124 + sy };
-                SelectObject(dc_tr, g_font_primary_regular);
-                SetTextColor(dc_tr, th->text_secondary);
+                RECT rc_blend_lbl = clay.rc_blend_lbl;
+                RECT rc_blend_btn = clay.rc_blend_btn;
+                OffsetRect(&rc_blend_lbl, 0, sy);
+                OffsetRect(&rc_blend_btn, 0, sy);
+
+                SelectObject(dc_tr, g_font_primary_bold);
+                SetTextColor(dc_tr, th->text_primary);
                 DrawTextA(dc_tr, "Blend:", -1, &rc_blend_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
-                RECT rc_blend_btn = { 58, 102 + sy, 228, 124 + sy };
                 COLORREF bg_btn_blend = is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236);
                 HBRUSH br_btn_blend = CreateSolidBrush(bg_btn_blend);
                 FillRect(dc_tr, &rc_blend_btn, br_btn_blend);
                 DeleteObject(br_btn_blend);
-
-                COLORREF border_btn_blend = is_dark ? RGB(60, 70, 90) : RGB(170, 180, 200);
-                HBRUSH br_bdr_blend = CreateSolidBrush(border_btn_blend);
-                FrameRect(dc_tr, &rc_blend_btn, br_bdr_blend);
-                DeleteObject(br_bdr_blend);
+                FrameRect(dc_tr, &rc_blend_btn, (HBRUSH)GetStockObject(BLACK_BRUSH));
 
                 RECT rc_b_txt = { rc_blend_btn.left + 6, rc_blend_btn.top, rc_blend_btn.right - 18, rc_blend_btn.bottom };
                 SelectObject(dc_tr, g_font_primary_bold);
@@ -1949,22 +2459,111 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
                 RECT rc_b_arr = { rc_blend_btn.right - 18, rc_blend_btn.top, rc_blend_btn.right - 4, rc_blend_btn.bottom };
                 draw_ui_chevron_triangle(dc_tr, rc_b_arr, CHEVRON_DOWN, th->text_secondary);
+
+                /* Row 5: Interactive Opacity Slider (0%..100%) (Exclusive to <Sprite>) */
+                if (clay.rc_opacity_slider.right > clay.rc_opacity_slider.left) {
+                    RECT rc_op_lbl    = clay.rc_opacity_lbl;
+                    RECT rc_op_slider = clay.rc_opacity_slider;
+                    RECT rc_op_val    = clay.rc_opacity_val;
+                    OffsetRect(&rc_op_lbl, 0, sy);
+                    OffsetRect(&rc_op_slider, 0, sy);
+                    OffsetRect(&rc_op_val, 0, sy);
+
+                    SelectObject(dc_tr, g_font_primary_bold);
+                    SetTextColor(dc_tr, th->text_primary);
+                    DrawTextA(dc_tr, "Opacity:", -1, &rc_op_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+                    float cur_op = g_placing_sprite ? g_pending_sprite_opacity : g_sprites[sel_sp_idx].opacity;
+                    if (cur_op < 0.0f) cur_op = 0.0f;
+                    if (cur_op > 1.0f) cur_op = 1.0f;
+
+                    int sx0 = rc_op_slider.left + 6;
+                    int sx1 = rc_op_slider.right - 6;
+                    if (sx1 < sx0 + 4) sx1 = sx0 + 4;
+                    int scy = (rc_op_slider.top + rc_op_slider.bottom) / 2;
+                    int thumb_x = sx0 + (int)roundf(cur_op * (float)(sx1 - sx0));
+
+                    HPEN trk_bg = CreatePen(PS_SOLID, 3, is_dark ? RGB(50, 58, 75) : RGB(200, 208, 220));
+                    HPEN old_sp = (HPEN)SelectObject(dc_tr, trk_bg);
+                    MoveToEx(dc_tr, sx0, scy, NULL);
+                    LineTo(dc_tr, sx1, scy);
+                    SelectObject(dc_tr, old_sp);
+                    DeleteObject(trk_bg);
+
+                    if (thumb_x > sx0) {
+                        HPEN trk_act = CreatePen(PS_SOLID, 3, th->text_accent_blue);
+                        old_sp = (HPEN)SelectObject(dc_tr, trk_act);
+                        MoveToEx(dc_tr, sx0, scy, NULL);
+                        LineTo(dc_tr, thumb_x, scy);
+                        SelectObject(dc_tr, old_sp);
+                        DeleteObject(trk_act);
+                    }
+
+                    HBRUSH th_br = CreateSolidBrush(is_dark ? RGB(230, 238, 255) : th->text_accent_blue);
+                    HPEN th_pen = CreatePen(PS_SOLID, 1, RGB(20, 25, 35));
+                    old_sp = (HPEN)SelectObject(dc_tr, th_pen);
+                    HBRUSH old_sb = (HBRUSH)SelectObject(dc_tr, th_br);
+                    Ellipse(dc_tr, thumb_x - 5, scy - 5, thumb_x + 6, scy + 6);
+                    SelectObject(dc_tr, old_sb);
+                    SelectObject(dc_tr, old_sp);
+                    DeleteObject(th_br);
+                    DeleteObject(th_pen);
+
+                    int op_pct = (int)roundf(cur_op * 100.0f);
+                    RECT rc_op_edit = { rc_op_val.left, rc_op_val.top + 1, rc_op_val.right - 14, rc_op_val.bottom - 1 };
+                    RECT rc_op_pct  = { rc_op_val.right - 13, rc_op_val.top, rc_op_val.right, rc_op_val.bottom };
+                    if (g_edit_overlay_opacity) {
+                        HBRUSH br_op_bg = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
+                        FillRect(dc_tr, &rc_op_edit, br_op_bg);
+                        DeleteObject(br_op_bg);
+                        FrameRect(dc_tr, &rc_op_edit, (HBRUSH)GetStockObject(BLACK_BRUSH));
+
+                        int oe_x = rc_tr.left + rc_op_edit.left;
+                        int oe_y = rc_tr.top + rc_op_edit.top;
+                        int oe_w = rc_op_edit.right - rc_op_edit.left;
+                        int oe_h = rc_op_edit.bottom - rc_op_edit.top;
+                        position_hud_edit_control(g_edit_overlay_opacity, true, oe_x, oe_y, oe_w, oe_h, rc_tr.top + clip_top, rc_tr.bottom);
+                        if (oe_y >= rc_tr.top + clip_top && oe_y + oe_h <= rc_tr.bottom) {
+                            if (!g_in_opacity_update && GetFocus() != g_edit_overlay_opacity) {
+                                sync_overlay_opacity_edit_box(cur_op);
+                            }
+                        }
+                    } else {
+                        char obuf[16];
+                        snprintf(obuf, sizeof(obuf), "%d", op_pct);
+                        SelectObject(dc_tr, g_font_mono_bold);
+                        SetTextColor(dc_tr, th->text_primary);
+                        DrawTextA(dc_tr, obuf, -1, &rc_op_edit, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+                    }
+                    SelectObject(dc_tr, g_font_mono_bold);
+                    SetTextColor(dc_tr, th->text_primary);
+                    DrawTextA(dc_tr, "%", -1, &rc_op_pct, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+                } else if (g_edit_overlay_opacity && IsWindowVisible(g_edit_overlay_opacity)) {
+                    ShowWindow(g_edit_overlay_opacity, SW_HIDE);
+                }
+            } else if (g_edit_overlay_opacity && IsWindowVisible(g_edit_overlay_opacity)) {
+                ShowWindow(g_edit_overlay_opacity, SW_HIDE);
             }
         } else if (has_sel_ba) {
             if (g_edit_prio && IsWindowVisible(g_edit_prio)) {
                 ShowWindow(g_edit_prio, SW_HIDE);
             }
+            if (g_edit_overlay_opacity && IsWindowVisible(g_edit_overlay_opacity)) {
+                ShowWindow(g_edit_overlay_opacity, SW_HIDE);
+            }
             LevelBackgroundAlpha *ba = &g_bg_alphas[sel_ba_idx];
             int cur_vx = g_placing_bgalpha_vector ? g_bgalpha_pending_vx : ba->vx;
             int cur_vy = g_placing_bgalpha_vector ? g_bgalpha_pending_vy : ba->vy;
 
-            /* Vx: Label & Value Box */
-            RECT rc_vx_lbl = { 108, 76 + sy, 124, 98 + sy };
-            SelectObject(dc_tr, g_font_primary_regular);
-            SetTextColor(dc_tr, th->text_secondary);
+            RECT rc_vx_lbl = clay.rc_vx_lbl; OffsetRect(&rc_vx_lbl, 0, sy);
+            RECT rc_vx_box = clay.rc_vx_box; OffsetRect(&rc_vx_box, 0, sy);
+            RECT rc_vy_lbl = clay.rc_vy_lbl; OffsetRect(&rc_vy_lbl, 0, sy);
+            RECT rc_vy_box = clay.rc_vy_box; OffsetRect(&rc_vy_box, 0, sy);
+
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_primary);
             DrawTextA(dc_tr, "Vx:", -1, &rc_vx_lbl, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
 
-            RECT rc_vx_box = { 126, 76 + sy, 162, 98 + sy };
             HBRUSH br_vx = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
             FillRect(dc_tr, &rc_vx_box, br_vx);
             DeleteObject(br_vx);
@@ -1976,13 +2575,10 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
             SetTextColor(dc_tr, th->text_accent_blue);
             DrawTextA(dc_tr, str_vx, -1, &rc_vx_box, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
-            /* Vy: Label & Value Box */
-            RECT rc_vy_lbl = { 168, 76 + sy, 184, 98 + sy };
-            SelectObject(dc_tr, g_font_primary_regular);
-            SetTextColor(dc_tr, th->text_secondary);
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_primary);
             DrawTextA(dc_tr, "Vy:", -1, &rc_vy_lbl, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
 
-            RECT rc_vy_box = { 186, 76 + sy, 222, 98 + sy };
             HBRUSH br_vy = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
             FillRect(dc_tr, &rc_vy_box, br_vy);
             DeleteObject(br_vy);
@@ -1994,10 +2590,47 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
             SetTextColor(dc_tr, th->text_accent_blue);
             DrawTextA(dc_tr, str_vy, -1, &rc_vy_box, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         } else {
-            /* No object selected: completely hide priority edit and leave right side blank */
             if (g_edit_prio && IsWindowVisible(g_edit_prio)) {
                 ShowWindow(g_edit_prio, SW_HIDE);
             }
+            if (g_edit_overlay_opacity && IsWindowVisible(g_edit_overlay_opacity)) {
+                ShowWindow(g_edit_overlay_opacity, SW_HIDE);
+            }
+        }
+
+        /* Variant Selector Row (Appears ONLY when an overlay target is clicked/placing, matching Blend style) */
+        if (has_target && clay.rc_var_btn.right > clay.rc_var_btn.left) {
+            const char *cur_when = "";
+            if (g_placing_sprite) cur_when = g_pending_sprite_when;
+            else if (g_placing_cutout) cur_when = g_pending_cutout_when;
+            else if (g_placing_bgalpha) cur_when = g_pending_bgalpha_when;
+            else if (has_sel_sp) cur_when = g_sprites[sel_sp_idx].when_expr;
+            else if (has_sel_co) cur_when = g_cutouts[sel_co_idx].when_expr;
+            else if (has_sel_ba) cur_when = g_bg_alphas[sel_ba_idx].when_expr;
+
+            RECT rc_var_lbl = clay.rc_var_lbl;
+            RECT rc_var_btn = clay.rc_var_btn;
+            OffsetRect(&rc_var_lbl, 0, sy);
+            OffsetRect(&rc_var_btn, 0, sy);
+
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, th->text_primary);
+            DrawTextA(dc_tr, "Var:", -1, &rc_var_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+
+            COLORREF bg_btn_var = is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236);
+            HBRUSH br_btn_var = CreateSolidBrush(bg_btn_var);
+            FillRect(dc_tr, &rc_var_btn, br_btn_var);
+            DeleteObject(br_btn_var);
+            FrameRect(dc_tr, &rc_var_btn, (HBRUSH)GetStockObject(BLACK_BRUSH));
+
+            RECT rc_v_txt = { rc_var_btn.left + 6, rc_var_btn.top, rc_var_btn.right - 18, rc_var_btn.bottom };
+            SelectObject(dc_tr, g_font_primary_bold);
+            SetTextColor(dc_tr, (cur_when && cur_when[0]) ? th->text_accent_blue : th->text_secondary);
+            DrawTextA(dc_tr, (cur_when && cur_when[0]) ? cur_when : "Always", -1, &rc_v_txt,
+                      DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+
+            RECT rc_v_arr = { rc_var_btn.right - 18, rc_var_btn.top, rc_var_btn.right - 4, rc_var_btn.bottom };
+            draw_ui_chevron_triangle(dc_tr, rc_v_arr, CHEVRON_DOWN, th->text_secondary);
         }
 
         SelectClipRgn(dc_tr, NULL);
@@ -2219,7 +2852,7 @@ void render_element_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeC
 
 int get_element_tools_content_height(void) {
     if (g_hud_element_collapsed) return 26;
-    return 80;
+    return ELEMENT_HUD_TOOLS_TOP_Y + 56;
 }
 
 int get_element_tools_hud_max_scroll(int work_h) {
@@ -2262,7 +2895,7 @@ bool get_element_tools_scroll_geometry(int work_h, int *out_track_y, int *out_tr
 }
 
 void get_top_right_element_hud_rect(int client_w, int work_h, RECT *rc) {
-    int tr_w = g_hud_element_collapsed ? 180 : 236;
+    int tr_w = g_hud_element_collapsed ? HUD_RIGHT_COLLAPSED_W : HUD_RIGHT_PANEL_W;
     int full_h = get_element_tools_content_height();
     int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
     if (max_avail_h < 26) max_avail_h = 26;
@@ -2280,9 +2913,13 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
     if (g_edit_prio && IsWindowVisible(g_edit_prio)) {
         ShowWindow(g_edit_prio, SW_HIDE);
     }
+    if (g_edit_overlay_opacity && IsWindowVisible(g_edit_overlay_opacity)) {
+        ShowWindow(g_edit_overlay_opacity, SW_HIDE);
+    }
     if (g_edit_clamp_dist && IsWindowVisible(g_edit_clamp_dist)) {
         ShowWindow(g_edit_clamp_dist, SW_HIDE);
     }
+    hide_all_zr_diff_edits();
 
     bool is_dark = (g_current_theme == THEME_DARK);
     COLORREF panel_bg = is_dark ? RGB(22, 26, 36) : RGB(242, 245, 250);
@@ -2352,9 +2989,20 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
         int sy = -g_hud_element_tools_scroll_y;
 
+        /* Dedicated Top Views Category */
+        draw_hud_views_header(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + sy, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + 18 + sy, g_show_frog, "Show Frog", "Ctrl+Alt+F", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + 38 + sy, g_show_coin, "Show Coin", "Ctrl+Alt+T", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, ELEMENT_HUD_VIEWS_HDR_Y + 58 + sy, g_animate_media, "Animate WebP/Sheet", "Ctrl+Alt+A", is_dark, th);
+        draw_hud_section_sep(dc_tr, tr_w, ELEMENT_HUD_VIEWS_SEP_Y + sy, is_dark);
+
+        int top_y = ELEMENT_HUD_TOOLS_TOP_Y;
+        int mid_l = tr_w / 2 - 3;
+        int mid_r = tr_w / 2 + 3;
+
         /* Row 1: Left: [+ Frog], Right: [+ Coin] */
-        RECT rc_btn_fr = { 8, 24 + sy, 114, 46 + sy };
-        RECT rc_btn_cn = { 120, 24 + sy, 228, 46 + sy };
+        RECT rc_btn_fr = { 8, top_y + sy, mid_l, top_y + 22 + sy };
+        RECT rc_btn_cn = { mid_r, top_y + sy, tr_w - 8, top_y + 22 + sy };
 
         COLORREF bg_col_fr = g_placing_frog ? th->text_accent_blue : (is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236));
         HBRUSH br_btn_fr = CreateSolidBrush(bg_col_fr);
@@ -2374,8 +3022,8 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         DrawTextA(dc_tr, "+ Coin", -1, &rc_btn_cn, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
         /* Row 2: Status badges: Frog placed position & Coin count */
-        RECT rc_stat_fr = { 8, 50 + sy, 114, 72 + sy };
-        RECT rc_stat_cn = { 120, 50 + sy, 228, 72 + sy };
+        RECT rc_stat_fr = { 8, top_y + 26 + sy, mid_l, top_y + 48 + sy };
+        RECT rc_stat_cn = { mid_r, top_y + 26 + sy, tr_w - 8, top_y + 48 + sy };
 
         SelectObject(dc_tr, g_font_mono_regular);
         SetTextColor(dc_tr, th->text_secondary);
@@ -2609,7 +3257,7 @@ void render_canvas_guide_hud(HDC mem_dc, int client_w, int work_h, const ThemeCo
 
 int get_canvas_tools_content_height(void) {
     if (g_hud_canvas_collapsed) return 26;
-    return 490; /* Accommodates Affect Transform section */
+    return 490 + (CANVAS_HUD_TOOLS_TOP_Y - 26); /* Accommodates Views + Affect Transform section */
 }
 
 int get_canvas_tools_hud_max_scroll(int work_h) {
@@ -2652,7 +3300,7 @@ bool get_canvas_tools_scroll_geometry(int work_h, int *out_track_y, int *out_tra
 }
 
 void get_top_right_canvas_hud_rect(int client_w, int work_h, RECT *rc) {
-    int tr_w = g_hud_canvas_collapsed ? 180 : 236;
+    int tr_w = g_hud_canvas_collapsed ? HUD_RIGHT_COLLAPSED_W : HUD_RIGHT_PANEL_W;
     int full_h = get_canvas_tools_content_height();
     int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
     if (max_avail_h < 26) max_avail_h = 26;
@@ -2734,17 +3382,30 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
 
         int sy = -g_hud_canvas_tools_scroll_y;
 
+        /* Dedicated Top Views Category */
+        draw_hud_views_header(dc_tr, tr_w, CANVAS_HUD_VIEWS_HDR_Y + sy, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, CANVAS_HUD_VIEWS_HDR_Y + 18 + sy, g_show_grid, "Show Grid", "Ctrl+G", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, CANVAS_HUD_VIEWS_HDR_Y + 38 + sy, g_animate_media, "Animate WebP/Sheet", "Ctrl+Alt+A", is_dark, th);
+        draw_hud_section_sep(dc_tr, tr_w, CANVAS_HUD_VIEWS_SEP_Y + sy, is_dark);
+
+        int cv_off = CANVAS_HUD_TOOLS_TOP_Y - 26;
+        int csy = sy + cv_off;
+        int mid_l = tr_w / 2 - 3;
+        int mid_r = tr_w / 2 + 3;
+
         /* Row 1: Section "Canvas Size" */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
-        RECT rc_lbl_sz = { 8, 26 + sy, 228, 44 + sy };
+        RECT rc_lbl_sz = { 8, 26 + csy, tr_w - 8, 44 + csy };
         DrawTextA(dc_tr, "Canvas Size (W x H):", -1, &rc_lbl_sz, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         /* Size Input Boxes & Set Button */
-        RECT rc_w_box = { 8, 46 + sy, 70, 70 + sy };
-        RECT rc_x_lbl = { 72, 46 + sy, 84, 70 + sy };
-        RECT rc_h_box = { 86, 46 + sy, 148, 70 + sy };
-        RECT rc_btn_set = { 154, 46 + sy, 228, 70 + sy };
+        int set_x0 = tr_w - 82;
+        int box_w = (set_x0 - 8 - 6 - 16) / 2;
+        RECT rc_w_box = { 8, 46 + csy, 8 + box_w, 70 + csy };
+        RECT rc_x_lbl = { 8 + box_w, 46 + csy, 8 + box_w + 16, 70 + csy };
+        RECT rc_h_box = { 8 + box_w + 16, 46 + csy, 8 + box_w * 2 + 16, 70 + csy };
+        RECT rc_btn_set = { set_x0, 46 + csy, tr_w - 8, 70 + csy };
 
         HBRUSH br_input = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
         FillRect(dc_tr, &rc_w_box, br_input);
@@ -2771,14 +3432,14 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
 
         /* Position Edit Controls for W and H */
         if (g_edit_cv_w && g_edit_cv_h) {
-            int edit_w_x = rc_tr.left + 8;
-            int edit_w_y = rc_tr.top + 46 + sy;
-            int edit_w_w = 62;
+            int edit_w_x = rc_tr.left + rc_w_box.left;
+            int edit_w_y = rc_tr.top + 46 + csy;
+            int edit_w_w = rc_w_box.right - rc_w_box.left;
             int edit_w_h = 24;
 
-            int edit_h_x = rc_tr.left + 86;
-            int edit_h_y = rc_tr.top + 46 + sy;
-            int edit_h_w = 62;
+            int edit_h_x = rc_tr.left + rc_h_box.left;
+            int edit_h_y = rc_tr.top + 46 + csy;
+            int edit_h_w = rc_h_box.right - rc_h_box.left;
             int edit_h_h = 24;
 
             position_hud_edit_control(g_edit_cv_w, true, edit_w_x, edit_w_y, edit_w_w, edit_w_h, rc_tr.top + 23, rc_tr.bottom);
@@ -2810,10 +3471,10 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
         }
 
         /* Row 2: Presets (4 Pills) */
-        RECT rc_pr_640  = { 8, 76 + sy, 114, 98 + sy };
-        RECT rc_pr_800  = { 120, 76 + sy, 228, 98 + sy };
-        RECT rc_pr_1200 = { 8, 102 + sy, 114, 124 + sy };
-        RECT rc_pr_1280 = { 120, 102 + sy, 228, 124 + sy };
+        RECT rc_pr_640  = { 8, 76 + csy, mid_l, 98 + csy };
+        RECT rc_pr_800  = { mid_r, 76 + csy, tr_w - 8, 98 + csy };
+        RECT rc_pr_1200 = { 8, 102 + csy, mid_l, 124 + csy };
+        RECT rc_pr_1280 = { mid_r, 102 + csy, tr_w - 8, 124 + csy };
 
         RECT preset_rcs[4] = { rc_pr_640, rc_pr_800, rc_pr_1200, rc_pr_1280 };
         const char *preset_labels[4] = { "640 x 480", "800 x 600", "1200 x 675", "1280 x 720" };
@@ -2838,11 +3499,11 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
         /* Row 3: Section "Background Image" */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
-        RECT rc_lbl_bg = { 8, 130 + sy, 228, 148 + sy };
+        RECT rc_lbl_bg = { 8, 130 + csy, tr_w - 8, 148 + csy };
         DrawTextA(dc_tr, "Background Image:", -1, &rc_lbl_bg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
-        RECT rc_btn_bg_add = { 8, 150 + sy, 114, 172 + sy };
-        RECT rc_btn_bg_rem = { 120, 150 + sy, 228, 172 + sy };
+        RECT rc_btn_bg_add = { 8, 150 + csy, mid_l, 172 + csy };
+        RECT rc_btn_bg_rem = { mid_r, 150 + csy, tr_w - 8, 172 + csy };
 
         COLORREF bg_col_bga = is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236);
         HBRUSH br_btn_bga = CreateSolidBrush(bg_col_bga);
@@ -2867,13 +3528,13 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
         /* Row 4: Section "Image Fit Mode" */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
-        RECT rc_lbl_fit = { 8, 178 + sy, 228, 196 + sy };
+        RECT rc_lbl_fit = { 8, 178 + csy, tr_w - 8, 196 + csy };
         DrawTextA(dc_tr, "Image Fit Behavior:", -1, &rc_lbl_fit, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
-        RECT rc_fit_orig = { 8, 198 + sy, 114, 220 + sy };
-        RECT rc_fit_fit  = { 120, 198 + sy, 228, 220 + sy };
-        RECT rc_fit_fill = { 8, 224 + sy, 114, 246 + sy };
-        RECT rc_fit_str  = { 120, 224 + sy, 228, 246 + sy };
+        RECT rc_fit_orig = { 8, 198 + csy, mid_l, 220 + csy };
+        RECT rc_fit_fit  = { mid_r, 198 + csy, tr_w - 8, 220 + csy };
+        RECT rc_fit_fill = { 8, 224 + csy, mid_l, 246 + csy };
+        RECT rc_fit_str  = { mid_r, 224 + csy, tr_w - 8, 246 + csy };
 
         RECT fit_rcs[4] = { rc_fit_orig, rc_fit_fit, rc_fit_fill, rc_fit_str };
         const char *fit_labels[4] = { "Original", "Fit (Letterbox)", "Fill (Cover)", "Stretch" };
@@ -2894,7 +3555,7 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
         /* Row 5: Section "Image Alignment (3x3)" */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
-        RECT rc_lbl_ali = { 8, 252 + sy, 228, 270 + sy };
+        RECT rc_lbl_ali = { 8, 252 + csy, tr_w - 8, 270 + csy };
         DrawTextA(dc_tr, "Image Alignment (Anchor):", -1, &rc_lbl_ali, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         const char *align_labels[9] = { "TL", "TC", "TR", "ML", "Center", "MR", "BL", "BC", "BR" };
@@ -2904,17 +3565,19 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
             CANVAS_ALIGN_BOTTOM_LEFT, CANVAS_ALIGN_BOTTOM_CENTER, CANVAS_ALIGN_BOTTOM_RIGHT
         };
 
-        int a_btn_w = 70;
+        int a_gap = 6;
+        int a_start_x = 8;
+        int a_btn_w = (tr_w - 16 - a_gap * 2) / 3;
         int a_btn_h = 24;
-        int a_start_x = 10;
-        int a_start_y = 274 + sy;
+        int a_start_y = 274 + csy;
 
         for (int row = 0; row < 3; ++row) {
             for (int col = 0; col < 3; ++col) {
                 int idx = row * 3 + col;
-                int ax = a_start_x + col * (a_btn_w + 5);
+                int ax = a_start_x + col * (a_btn_w + a_gap);
+                int x_r = (col == 2) ? (tr_w - 8) : (ax + a_btn_w);
                 int ay = a_start_y + row * (a_btn_h + 4);
-                RECT rc_a = { ax, ay, ax + a_btn_w, ay + a_btn_h };
+                RECT rc_a = { ax, ay, x_r, ay + a_btn_h };
 
                 bool is_act = (g_canvas_alignment == align_vals[idx]);
                 COLORREF bg_a = is_act ? th->text_accent_blue : (is_dark ? RGB(34, 39, 50) : RGB(225, 230, 240));
@@ -2945,7 +3608,7 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
 
         SelectObject(dc_tr, g_font_mono_regular);
         SetTextColor(dc_tr, th->text_secondary);
-        RECT rc_cur_ali = { 8, 360 + sy, 228, 378 + sy };
+        RECT rc_cur_ali = { 8, 360 + csy, tr_w - 8, 378 + csy };
         char ali_txt[64];
         snprintf(ali_txt, sizeof(ali_txt), "Anchor: %s", cur_align_name);
         DrawTextA(dc_tr, ali_txt, -1, &rc_cur_ali, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
@@ -2953,7 +3616,7 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
         /* Row 6: Section "Affect Transform" */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
-        RECT rc_lbl_aff = { 8, 384 + sy, 228, 402 + sy };
+        RECT rc_lbl_aff = { 8, 384 + csy, tr_w - 8, 402 + csy };
         DrawTextA(dc_tr, "Affect Transform:", -1, &rc_lbl_aff, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         struct {
@@ -2962,13 +3625,13 @@ void render_canvas_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors *
             int y_top;
             int y_bottom;
         } aff_items[3] = {
-            { "Include Element (Frog & Coin)", g_cv_affect_element, 406 + sy, 428 + sy },
-            { "Include Curve (Paths & Attrs)", g_cv_affect_curve,   432 + sy, 454 + sy },
-            { "Include Overlay (Cutout/Sprite)", g_cv_affect_overlay, 458 + sy, 480 + sy }
+            { "Include Element (Frog & Coin)", g_cv_affect_element, 406 + csy, 428 + csy },
+            { "Include Curve (Paths & Attrs)", g_cv_affect_curve,   432 + csy, 454 + csy },
+            { "Include Overlay (Cutout/Sprite)", g_cv_affect_overlay, 458 + csy, 480 + csy }
         };
 
         for (int i = 0; i < 3; ++i) {
-            RECT rc_row = { 8, aff_items[i].y_top, 228, aff_items[i].y_bottom };
+            RECT rc_row = { 8, aff_items[i].y_top, tr_w - 8, aff_items[i].y_bottom };
             bool is_act = aff_items[i].active;
 
             COLORREF bg_row = is_act ? (is_dark ? RGB(30, 42, 60) : RGB(225, 235, 250))
@@ -3239,7 +3902,7 @@ int get_preview_hud_title_box_y(void) {
     static bool  s_has_cache = false;
 
     if (!s_has_cache || s_cached_font != fnt || strcmp(s_cached_loc, loc) != 0) {
-        int text_w = 250 - 16;
+        int text_w = HUD_RIGHT_PANEL_W - 16;
         int loc_h = 18;
         HDC hdc_screen = GetDC(NULL);
         if (hdc_screen) {
@@ -3257,7 +3920,7 @@ int get_preview_hud_title_box_y(void) {
         s_cached_loc_h = loc_h;
         s_has_cache = true;
     }
-    return 156 + PREVIEW_HUD_SPEED_OFFSET + s_cached_loc_h;
+    return MAP_ATTR_BALLSPEED_Y + 94 + PREVIEW_HUD_SPEED_OFFSET + s_cached_loc_h;
 }
 
 void get_map_attr_hud_layout(
@@ -3354,7 +4017,7 @@ bool get_preview_hud_scroll_geometry(int work_h, int *out_track_y, int *out_trac
 }
 
 void get_top_right_preview_hud_rect(int client_w, int work_h, RECT *rc) {
-    int tr_w = g_hud_preview_info_collapsed ? 180 : 250;
+    int tr_w = g_hud_preview_info_collapsed ? HUD_RIGHT_COLLAPSED_W : HUD_RIGHT_PANEL_W;
     int full_h = get_preview_hud_content_height();
     int max_avail_h = work_h - 16;
     if (max_avail_h < 26) max_avail_h = 26;
@@ -3390,6 +4053,32 @@ static void draw_hud_checkbox(HDC hdc, int x, int y, bool checked, bool dark_mod
         SelectObject(hdc, old_cp);
         DeleteObject(check_pen);
     }
+}
+
+static void draw_hud_views_header(HDC hdc, int tr_w, int y, const ThemeColors *th) {
+    SelectObject(hdc, g_font_primary_bold);
+    SetTextColor(hdc, th->text_accent_blue);
+    RECT rc_hdr = { 8, y, tr_w - 8, y + 16 };
+    DrawTextA(hdc, "Views:", -1, &rc_hdr, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+}
+
+static void draw_hud_view_checkbox_row(HDC hdc, int tr_w, int y, bool checked, const char *label, const char *shortcut, bool is_dark, const ThemeColors *th) {
+    (void)shortcut;
+    draw_hud_checkbox(hdc, 8, y + 3, checked, is_dark, th->text_accent_blue);
+
+    SelectObject(hdc, checked ? g_font_primary_bold : g_font_primary_regular);
+    SetTextColor(hdc, checked ? th->text_primary : th->text_secondary);
+    RECT rc_lbl = { 26, y, tr_w - 8, y + 19 };
+    DrawTextA(hdc, label, -1, &rc_lbl, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+}
+
+static void draw_hud_section_sep(HDC hdc, int tr_w, int y, bool is_dark) {
+    HPEN sep_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
+    HPEN old_sep = (HPEN)SelectObject(hdc, sep_pen);
+    MoveToEx(hdc, 8, y, NULL);
+    LineTo(hdc, tr_w - 8, y);
+    SelectObject(hdc, old_sep);
+    DeleteObject(sep_pen);
 }
 
 static void position_hud_edit_control(HWND hwnd_edit, bool is_enabled, int edit_x, int edit_y, int edit_w, int edit_h, int top_bound, int bot_bound) {
@@ -3451,6 +4140,128 @@ void step_preview_ball_speed_decade(int dir) {
     sync_preview_ball_speed_edit_box();
 }
 
+static void step_hex_color_palette(char *hex_buf, size_t sz, int dir, bool shift_held) {
+    if (!hex_buf || sz == 0 || dir == 0) return;
+    static const uint32_t k_palette[24] = {
+        0x000000u, 0x181828u, 0x333333u, 0x666666u, 0x999999u, 0xCCCCCCu, 0xFFFFFFu,
+        0xFF0000u, 0xFF4400u, 0xFF8800u, 0xFFCC00u, 0xFFFF00u, 0xAAFF00u, 0x00FF00u,
+        0x00FF66u, 0x00FFCCu, 0x00FFFFu, 0x00AAFFu, 0x0055FFu, 0x0000FFu, 0x6600FFu,
+        0xAA00FFu, 0xFF00FFu, 0xFF0088u
+    };
+    const char *p = hex_buf;
+    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) p += 2;
+    else if (p[0] == '#') p += 1;
+    unsigned long rgb = strtoul(p, NULL, 16) & 0xFFFFFFul;
+    int r = (int)((rgb >> 16) & 0xFFu);
+    int g = (int)((rgb >> 8) & 0xFFu);
+    int b = (int)(rgb & 0xFFu);
+
+    int best_idx = 0;
+    int best_dist = 0x7FFFFFFF;
+    for (int i = 0; i < 24; ++i) {
+        int pr = (int)((k_palette[i] >> 16) & 0xFFu);
+        int pg = (int)((k_palette[i] >> 8) & 0xFFu);
+        int pb = (int)(k_palette[i] & 0xFFu);
+        int d = (r - pr) * (r - pr) + (g - pg) * (g - pg) + (b - pb) * (b - pb);
+        if (d < best_dist) {
+            best_dist = d;
+            best_idx = i;
+            if (d == 0) break;
+        }
+    }
+    int step = shift_held ? 4 : 1;
+    int next_idx = ((best_idx + (dir > 0 ? step : -step)) % 24 + 24) % 24;
+    snprintf(hex_buf, sz, "0x%06X", (unsigned int)k_palette[next_idx]);
+}
+
+bool step_map_attr_field_wheel(int field_id, int dir, bool shift_held, bool ctrl_held) {
+    if (dir == 0) return false;
+    int s = (dir > 0) ? 1 : -1;
+    switch (field_id) {
+        case ID_EDIT_PREVIEW_BALL_SPEED: {
+            int reps = shift_held ? 5 : 1;
+            for (int i = 0; i < reps; ++i) {
+                step_preview_ball_speed_decade(s);
+            }
+            return true;
+        }
+        case ID_EDIT_MAP_SKULLROT: {
+            if (!g_map_has_skullrot) return false;
+            float step = ctrl_held ? 45.0f : (shift_held ? 15.0f : 1.0f);
+            float v = fmodf(fmodf(g_map_skullrot + (float)s * step, 360.0f) + 360.0f, 360.0f);
+            g_map_skullrot = roundf(v * 10.0f) / 10.0f;
+            if (g_map_skullrot >= 360.0f) g_map_skullrot = 0.0f;
+            if (g_edit_map_skullrot) {
+                char buf[32];
+                snprintf(buf, sizeof(buf), "%.1f", g_map_skullrot);
+                SetWindowTextA(g_edit_map_skullrot, buf);
+            }
+            invalidate_hud_cache();
+            return true;
+        }
+        case ID_EDIT_DEV_CURVECOLOR: {
+            if (!g_dev_has_curvecolor) return false;
+            step_hex_color_palette(g_dev_curvecolor, sizeof(g_dev_curvecolor), s, shift_held || ctrl_held);
+            if (g_edit_dev_curvecolor) SetWindowTextA(g_edit_dev_curvecolor, g_dev_curvecolor);
+            invalidate_hud_cache();
+            return true;
+        }
+        case ID_EDIT_DEV_BGCOLOR: {
+            if (!g_dev_has_bgcolor) return false;
+            step_hex_color_palette(g_dev_bgcolor, sizeof(g_dev_bgcolor), s, shift_held || ctrl_held);
+            if (g_edit_dev_bgcolor) SetWindowTextA(g_edit_dev_bgcolor, g_dev_bgcolor);
+            invalidate_hud_cache();
+            return true;
+        }
+        case ID_EDIT_DEV_HUEROT: {
+            if (!g_dev_has_huerot) return false;
+            float step = ctrl_held ? 45.0f : (shift_held ? 15.0f : 1.0f);
+            float v = fmodf(fmodf(g_dev_huerot + (float)s * step, 360.0f) + 360.0f, 360.0f);
+            g_dev_huerot = roundf(v * 10.0f) / 10.0f;
+            if (g_dev_huerot >= 360.0f) g_dev_huerot = 0.0f;
+            if (g_edit_dev_huerot) {
+                char buf[32];
+                snprintf(buf, sizeof(buf), "%.1f", g_dev_huerot);
+                SetWindowTextA(g_edit_dev_huerot, buf);
+            }
+            invalidate_hud_cache();
+            return true;
+        }
+        case ID_EDIT_DEV_TREASUREFREQ: {
+            if (!g_dev_has_treasurefreq) return false;
+            int step = ctrl_held ? 1000 : (shift_held ? 250 : 50);
+            int v = g_dev_treasurefreq + s * step;
+            if (v < 0) v = 0;
+            if (v > 999999) v = 999999;
+            g_dev_treasurefreq = v;
+            if (g_edit_dev_treasurefreq) {
+                char buf[32];
+                snprintf(buf, sizeof(buf), "%d", g_dev_treasurefreq);
+                SetWindowTextA(g_edit_dev_treasurefreq, buf);
+            }
+            invalidate_hud_cache();
+            return true;
+        }
+        case ID_EDIT_DEV_PARTIME: {
+            if (!g_dev_has_partime) return false;
+            int step = ctrl_held ? 60 : (shift_held ? 30 : 5);
+            int v = g_dev_partime + s * step;
+            if (v < 0) v = 0;
+            if (v > 99999) v = 99999;
+            g_dev_partime = v;
+            if (g_edit_dev_partime) {
+                char buf[32];
+                snprintf(buf, sizeof(buf), "%d", g_dev_partime);
+                SetWindowTextA(g_edit_dev_partime, buf);
+            }
+            invalidate_hud_cache();
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
 void hide_all_map_attr_edits(void) {
     if (g_edit_preview_ball_speed) ShowWindow(g_edit_preview_ball_speed, SW_HIDE);
     if (g_edit_preview_title) ShowWindow(g_edit_preview_title, SW_HIDE);
@@ -3460,6 +4271,36 @@ void hide_all_map_attr_edits(void) {
     if (g_edit_dev_huerot) ShowWindow(g_edit_dev_huerot, SW_HIDE);
     if (g_edit_dev_treasurefreq) ShowWindow(g_edit_dev_treasurefreq, SW_HIDE);
     if (g_edit_dev_partime) ShowWindow(g_edit_dev_partime, SW_HIDE);
+}
+
+void hide_all_zr_diff_edits(void) {
+    for (int i = 0; i < 14; ++i) {
+        if (g_edit_zr_diff[i] && IsWindowVisible(g_edit_zr_diff[i])) {
+            ShowWindow(g_edit_zr_diff[i], SW_HIDE);
+        }
+    }
+}
+
+void sync_zr_diff_edit_box(int field_idx) {
+    if (field_idx < 0 || field_idx >= 14 || field_idx == 12) return;
+    HWND hwnd_edit = g_edit_zr_diff[field_idx];
+    if (!hwnd_edit) return;
+    bool *zr_en_ptr = NULL;
+    const ZrCurveParams *zr = get_active_zr_params(&zr_en_ptr, NULL);
+    if (!zr) return;
+    char buf[32];
+    format_zr_diff_field_value(zr, field_idx, buf, sizeof(buf));
+    g_in_zr_diff_edit_update = true;
+    SetWindowTextA(hwnd_edit, buf);
+    g_in_zr_diff_edit_update = false;
+}
+
+void sync_all_zr_diff_edits_from_state(void) {
+    for (int i = 0; i < 14; ++i) {
+        if (i != 12 && g_edit_zr_diff[i] && GetFocus() != g_edit_zr_diff[i]) {
+            sync_zr_diff_edit_box(i);
+        }
+    }
 }
 
 void sync_all_map_attr_edits_from_state(void) {
@@ -3500,16 +4341,20 @@ void sync_all_map_attr_edits_from_state(void) {
 MapAttrHitTarget hit_test_map_attr_hud(int rel_x, int rel_y, int tr_w) {
     int content_y = rel_y + g_hud_preview_info_scroll_y;
 
-    /* Play / Stop Button: { 8, 28, tr_w - 8, 54 } */
-    if (content_y >= 28 && content_y <= 54 && rel_x >= 8 && rel_x <= tr_w - 8) {
-        return MAP_ATTR_HIT_PLAY_BTN;
+    /* Dedicated Top Views Category Checkboxes */
+    if (rel_x >= 6 && rel_x <= tr_w - 8) {
+        int vy0 = MAP_ATTR_VIEWS_HDR_Y + 18;
+        if (content_y >= vy0 && content_y < vy0 + MAP_ATTR_VIEW_ROW_H) return MAP_ATTR_HIT_VIEW_GRID;
+        if (content_y >= vy0 + MAP_ATTR_VIEW_ROW_H && content_y < vy0 + MAP_ATTR_VIEW_ROW_H * 2) return MAP_ATTR_HIT_VIEW_ROLLING_BALLS;
+        if (content_y >= vy0 + MAP_ATTR_VIEW_ROW_H * 2 && content_y < vy0 + MAP_ATTR_VIEW_ROW_H * 3) return MAP_ATTR_HIT_VIEW_COLORBLIND;
+        if (content_y >= vy0 + MAP_ATTR_VIEW_ROW_H * 3 && content_y < vy0 + MAP_ATTR_VIEW_ROW_H * 4) return MAP_ATTR_HIT_VIEW_ANIMATE_MEDIA;
     }
 
     int box_y, skull_y, space_y, sep3_y, sum_y, sep4_y, dev_y, dev_items[8];
     get_map_attr_hud_layout(&box_y, &skull_y, &space_y, &sep3_y, &sum_y, &sep4_y, &dev_y, dev_items, NULL);
 
-    /* Skull Rotation Checkbox: { 6..26, skull_y..skull_y + 20 } */
-    if (content_y >= skull_y && content_y <= skull_y + 22 && rel_x >= 6 && rel_x <= 26) {
+    /* Skull Rotation full row: { 6..tr_w - 8, skull_y..skull_y + 22 } */
+    if (content_y >= skull_y && content_y <= skull_y + 22 && rel_x >= 6 && rel_x <= tr_w - 8) {
         return MAP_ATTR_HIT_CHECK_SKULLROT;
     }
 
@@ -3518,7 +4363,7 @@ MapAttrHitTarget hit_test_map_attr_hud(int rel_x, int rel_y, int tr_w) {
         return MAP_ATTR_HIT_CHECK_SPACE;
     }
 
-    /* Developer Attributes Checkboxes */
+    /* Developer Attributes Checkboxes (Full Row Hitbox matching Curve Tools) */
     /* drawcurve */
     if (content_y >= dev_items[0] && content_y <= dev_items[0] + 22 && rel_x >= 6 && rel_x <= tr_w - 8) {
         return MAP_ATTR_HIT_CHECK_DRAWCURVE;
@@ -3528,11 +4373,11 @@ MapAttrHitTarget hit_test_map_attr_hud(int rel_x, int rel_y, int tr_w) {
         return MAP_ATTR_HIT_CHECK_DRAWTUNNELS;
     }
     /* curvecolor */
-    if (content_y >= dev_items[2] && content_y <= dev_items[2] + 22 && rel_x >= 6 && rel_x <= 26) {
+    if (content_y >= dev_items[2] && content_y <= dev_items[2] + 22 && rel_x >= 6 && rel_x <= tr_w - 8) {
         return MAP_ATTR_HIT_CHECK_CURVECOLOR;
     }
     /* bgcolor */
-    if (content_y >= dev_items[3] && content_y <= dev_items[3] + 22 && rel_x >= 6 && rel_x <= 26) {
+    if (content_y >= dev_items[3] && content_y <= dev_items[3] + 22 && rel_x >= 6 && rel_x <= tr_w - 8) {
         return MAP_ATTR_HIT_CHECK_BGCOLOR;
     }
     /* destroyall */
@@ -3540,15 +4385,15 @@ MapAttrHitTarget hit_test_map_attr_hud(int rel_x, int rel_y, int tr_w) {
         return MAP_ATTR_HIT_CHECK_DESTROYALL;
     }
     /* huerot */
-    if (content_y >= dev_items[5] && content_y <= dev_items[5] + 22 && rel_x >= 6 && rel_x <= 26) {
+    if (content_y >= dev_items[5] && content_y <= dev_items[5] + 22 && rel_x >= 6 && rel_x <= tr_w - 8) {
         return MAP_ATTR_HIT_CHECK_HUEROT;
     }
     /* treasurefreq */
-    if (content_y >= dev_items[6] && content_y <= dev_items[6] + 22 && rel_x >= 6 && rel_x <= 26) {
+    if (content_y >= dev_items[6] && content_y <= dev_items[6] + 22 && rel_x >= 6 && rel_x <= tr_w - 8) {
         return MAP_ATTR_HIT_CHECK_TREASUREFREQ;
     }
     /* partime */
-    if (content_y >= dev_items[7] && content_y <= dev_items[7] + 22 && rel_x >= 6 && rel_x <= 26) {
+    if (content_y >= dev_items[7] && content_y <= dev_items[7] + 22 && rel_x >= 6 && rel_x <= tr_w - 8) {
         return MAP_ATTR_HIT_CHECK_PARTIME;
     }
 
@@ -3576,6 +4421,10 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
     fnv1a_mix_bytes(&state_hash, &is_dark, sizeof(is_dark));
     fnv1a_mix_bytes(&state_hash, &g_hud_preview_info_collapsed, sizeof(g_hud_preview_info_collapsed));
     fnv1a_mix_bytes(&state_hash, &g_hud_preview_info_scroll_y, sizeof(g_hud_preview_info_scroll_y));
+    fnv1a_mix_bytes(&state_hash, &g_show_grid, sizeof(g_show_grid));
+    fnv1a_mix_bytes(&state_hash, &g_show_rolling_balls, sizeof(g_show_rolling_balls));
+    fnv1a_mix_bytes(&state_hash, &g_colorblind_mode, sizeof(g_colorblind_mode));
+    fnv1a_mix_bytes(&state_hash, &g_animate_media, sizeof(g_animate_media));
     fnv1a_mix_bytes(&state_hash, &g_level_preview_active, sizeof(g_level_preview_active));
     fnv1a_mix_bytes(&state_hash, &g_preview_ball_speed, sizeof(g_preview_ball_speed));
     fnv1a_mix_bytes(&state_hash, &g_map_has_skullrot, sizeof(g_map_has_skullrot));
@@ -3618,7 +4467,7 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         int top_b = rc_tr.top + 23;
         int bot_b = rc_tr.bottom;
         if (g_edit_preview_ball_speed) {
-            int ey = rc_tr.top + 61 + sy_chk;
+            int ey = rc_tr.top + (MAP_ATTR_BALLSPEED_Y + 1) + sy_chk;
             bool should_vis = (ey >= top_b) && (ey + 20 <= bot_b);
             if ((IsWindowVisible(g_edit_preview_ball_speed) != FALSE) != should_vis) need_edit_resync = true;
         }
@@ -3639,8 +4488,8 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
     HDC dc_tr = hud_acquire_preview_tr_dc(mem_dc, tr_w, tr_h);
     if (!dc_tr) return;
 
-    COLORREF panel_bg = is_dark ? RGB(24, 28, 36) : RGB(246, 248, 252);
-    COLORREF panel_border = is_dark ? RGB(50, 58, 72) : RGB(210, 218, 230);
+    COLORREF panel_bg = is_dark ? RGB(22, 26, 36) : RGB(242, 245, 250);
+    COLORREF panel_border = is_dark ? RGB(60, 70, 92) : RGB(190, 198, 212);
 
     RECT rc_tr_local = { 0, 0, tr_w, tr_h };
     HBRUSH br_bg_tr = CreateSolidBrush(panel_bg);
@@ -3698,83 +4547,60 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
         int sy = -g_hud_preview_info_scroll_y;
 
-        /* Row 1: Level Preview Toggle Button (At top above title canvas) */
-        RECT rc_btn_play = { 8, 28 + sy, tr_w - 8, 54 + sy };
-        COLORREF bg_play;
-        COLORREF bdr_play;
-        COLORREF txt_play;
-
-        if (g_level_preview_active) {
-            bg_play  = is_dark ? RGB(26, 62, 36) : RGB(215, 245, 225);
-            bdr_play = is_dark ? RGB(40, 180, 80) : RGB(30, 150, 60);
-            txt_play = is_dark ? RGB(100, 240, 140) : RGB(20, 120, 45);
-        } else {
-            bg_play  = is_dark ? RGB(32, 42, 60) : RGB(225, 235, 248);
-            bdr_play = th->text_accent_blue;
-            txt_play = th->text_accent_blue;
-        }
-
-        HBRUSH br_play = CreateSolidBrush(bg_play);
-        FillRect(dc_tr, &rc_btn_play, br_play);
-        DeleteObject(br_play);
-
-        HPEN pen_play = CreatePen(PS_SOLID, 1, bdr_play);
-        HPEN old_pp = (HPEN)SelectObject(dc_tr, pen_play);
-        SelectObject(dc_tr, GetStockObject(NULL_BRUSH));
-        RoundRect(dc_tr, rc_btn_play.left, rc_btn_play.top, rc_btn_play.right, rc_btn_play.bottom, 4, 4);
-        SelectObject(dc_tr, old_pp);
-        DeleteObject(pen_play);
-
-        SelectObject(dc_tr, g_font_primary_bold);
-        SetTextColor(dc_tr, txt_play);
-        const char *play_txt = g_level_preview_active ? "[ || ] Stop Level Preview" : "[ > ] Play Level Preview";
-        DrawTextA(dc_tr, play_txt, -1, &rc_btn_play, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        /* Row 1: Dedicated Top Views Category */
+        draw_hud_views_header(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + sy, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 18 + sy, g_show_grid, "Show Grid", "Ctrl+G", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 38 + sy, g_show_rolling_balls, "Show Rolling Balls", "Ctrl+L", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 58 + sy, g_colorblind_mode, "Colorblind Mode", "Ctrl+Alt+C", is_dark, th);
+        draw_hud_view_checkbox_row(dc_tr, tr_w, MAP_ATTR_VIEWS_HDR_Y + 78 + sy, g_animate_media, "Animate WebP/Sheet", "Ctrl+Alt+A", is_dark, th);
+        draw_hud_section_sep(dc_tr, tr_w, MAP_ATTR_VIEWS_SEP_Y + sy, is_dark);
 
         HBRUSH br_input = CreateSolidBrush(is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
         HBRUSH br_border = CreateSolidBrush(is_dark ? RGB(65, 75, 90) : RGB(180, 188, 200));
 
         /* Row 2: BallSpeed Numeric Edit & Label (Zuma 100Hz Waypoint Speed, decade scroll) */
+        int y_spd = MAP_ATTR_BALLSPEED_Y;
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_primary);
-        RECT rc_lbl_spd = { 8, 60 + sy, 84, 82 + sy };
+        RECT rc_lbl_spd = { 8, y_spd + sy, 84, y_spd + 22 + sy };
         DrawTextA(dc_tr, "BallSpeed:", -1, &rc_lbl_spd, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         SelectObject(dc_tr, g_font_mono_regular);
         SetTextColor(dc_tr, th->text_secondary);
-        RECT rc_unit_spd = { 84, 60 + sy, tr_w - 74, 82 + sy };
+        RECT rc_unit_spd = { 84, y_spd + sy, tr_w - 74, y_spd + 22 + sy };
         DrawTextA(dc_tr, "(Zuma 100Hz)", -1, &rc_unit_spd, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
 
-        RECT rc_spd_box = { tr_w - 70, 60 + sy, tr_w - 8, 82 + sy };
+        RECT rc_spd_box = { tr_w - 70, y_spd + sy, tr_w - 8, y_spd + 22 + sy };
         FillRect(dc_tr, &rc_spd_box, br_input);
         FrameRect(dc_tr, &rc_spd_box, br_border);
 
         position_hud_edit_control(g_edit_preview_ball_speed, true,
-            rc_tr.left + tr_w - 69, rc_tr.top + 61 + sy, 60, 20,
+            rc_tr.left + tr_w - 69, rc_tr.top + y_spd + 1 + sy, 60, 20,
             rc_tr.top + 23, rc_tr.bottom);
 
         /* Separator 1 */
         int spd_off = PREVIEW_HUD_SPEED_OFFSET;
         HPEN sep_pen = CreatePen(PS_SOLID, 1, is_dark ? RGB(45, 52, 68) : RGB(218, 224, 235));
         HPEN old_sep = (HPEN)SelectObject(dc_tr, sep_pen);
-        MoveToEx(dc_tr, 8, 62 + spd_off + sy, NULL);
-        LineTo(dc_tr, tr_w - 8, 62 + spd_off + sy);
+        MoveToEx(dc_tr, 8, y_spd + spd_off + sy, NULL);
+        LineTo(dc_tr, tr_w - 8, y_spd + spd_off + sy);
 
         /* Section: Canvas Name (ID) */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
-        RECT rc_lbl_name = { 8, 68 + spd_off + sy, tr_w - 8, 84 + spd_off + sy };
+        RECT rc_lbl_name = { 8, y_spd + 6 + spd_off + sy, tr_w - 8, y_spd + 22 + spd_off + sy };
         DrawTextA(dc_tr, "Canvas Name (ID):", -1, &rc_lbl_name, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         SelectObject(dc_tr, g_font_mono_bold);
         SetTextColor(dc_tr, th->text_primary);
-        RECT rc_val_name = { 8, 86 + spd_off + sy, tr_w - 8, 104 + spd_off + sy };
+        RECT rc_val_name = { 8, y_spd + 24 + spd_off + sy, tr_w - 8, y_spd + 42 + spd_off + sy };
         const char *name_str = g_canvas_name[0] ? g_canvas_name : "Unnamed";
         DrawTextA(dc_tr, name_str, -1, &rc_val_name, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         /* Section: Canvas Location (Path) */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
-        RECT rc_lbl_loc = { 8, 108 + spd_off + sy, tr_w - 8, 124 + spd_off + sy };
+        RECT rc_lbl_loc = { 8, y_spd + 46 + spd_off + sy, tr_w - 8, y_spd + 62 + spd_off + sy };
         DrawTextA(dc_tr, "Canvas Location (Path):", -1, &rc_lbl_loc, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         const char *loc_str = g_canvas_folder[0] ? g_canvas_folder : "Unsaved / In-Memory";
@@ -3786,10 +4612,10 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         int loc_h = rc_calc.bottom - rc_calc.top;
         if (loc_h < 18) loc_h = 18;
 
-        RECT rc_val_loc = { 8, 126 + spd_off + sy, tr_w - 8, 126 + spd_off + loc_h + sy };
+        RECT rc_val_loc = { 8, y_spd + 64 + spd_off + sy, tr_w - 8, y_spd + 64 + spd_off + loc_h + sy };
         DrawTextA(dc_tr, loc_str, -1, &rc_val_loc, DT_WORDBREAK | DT_LEFT);
 
-        int sep2_y = 126 + spd_off + loc_h + 6;
+        int sep2_y = y_spd + 64 + spd_off + loc_h + 6;
         MoveToEx(dc_tr, 8, sep2_y + sy, NULL);
         LineTo(dc_tr, tr_w - 8, sep2_y + sy);
 
@@ -3829,9 +4655,7 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
             SelectObject(dc_tr, g_font_mono_regular);
             SetTextColor(dc_tr, th->text_secondary);
             RECT rc_sk_txt = { tr_w - 68, skull_y + 1 + sy, tr_w - 10, skull_y + 21 + sy };
-            char sk_buf[32];
-            snprintf(sk_buf, sizeof(sk_buf), "%.1f", g_map_skullrot);
-            DrawTextA(dc_tr, sk_buf, -1, &rc_sk_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+            DrawTextA(dc_tr, "Auto", -1, &rc_sk_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         }
         position_hud_edit_control(g_edit_map_skullrot, g_map_has_skullrot,
             rc_tr.left + tr_w - 69, rc_tr.top + skull_y + 1 + sy, 60, 20,
@@ -3859,7 +4683,7 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, is_dark ? (g_map_is_space ? RGB(230, 195, 255) : RGB(190, 160, 230))
                                     : (g_map_is_space ? RGB(100, 25, 175) : RGB(120, 60, 180)));
-        DrawTextA(dc_tr, " * Space Level (Cosmic Arena)", -1, &rc_space_badge, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+        DrawTextA(dc_tr, " * Scrolling Nebula (space)", -1, &rc_space_badge, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
         /* Separator 3 */
         MoveToEx(dc_tr, 8, sep3_y + sy, NULL);
@@ -4134,10 +4958,10 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 void get_map_attr_item_info(MapAttrHoverItem item, const char **out_title, const char **out_tag, const char **out_desc, const char **out_status) {
     switch (item) {
         case MAP_ATTR_HOVER_BALL_SPEED:
-            if (out_title) *out_title = "BallSpeed (Level Preview)";
-            if (out_tag)   *out_tag   = "speed (waypoints / 10ms tick)";
-            if (out_desc)  *out_desc  = "Adjusts live Level Preview speed using Zuma.exe's 100 Hz waypoint clock (e.g. 0.50 = Stage 1, 1.00 = 100 wp/s). Scroll MouseWheel over the box with decade scaling (0.01 / 0.1 / 1 / 10 steps) or type directly. Physical ball rolling matches ZuCompleluxe.";
-            if (out_status)*out_status= "BallSpeed: Scroll MouseWheel for decade steps (0.01..0.1: 0.01 | 0.1..1: 0.1 | 1..10: 1 | 10..100: 10) or type.";
+            if (out_title) *out_title = "BallSpeed (Rolling Balls)";
+            if (out_tag)   *out_tag   = "speed | Wheel / Shift 5x";
+            if (out_desc)  *out_desc  = "Adjusts live Show Rolling Balls speed using Zuma.exe's 100 Hz waypoint clock (e.g. 0.50 = Stage 1, 1.00 = 100 wp/s). Scroll MouseWheel over the box with decade scaling (hold Shift for 5x fast stepping) or type directly. Physical ball rolling matches ZuCompleluxe.";
+            if (out_status)*out_status= "BallSpeed: Scroll MouseWheel for decade steps (Shift 5x) or type directly.";
             break;
         case MAP_ATTR_HOVER_TITLE:
             if (out_title) *out_title = "Level Title (dispname)";
@@ -4147,15 +4971,15 @@ void get_map_attr_item_info(MapAttrHoverItem item, const char **out_title, const
             break;
         case MAP_ATTR_HOVER_SKULLROT:
             if (out_title) *out_title = "Skull Rotation (skullrot)";
-            if (out_tag)   *out_tag   = "[Map Geometry / Visual]";
-            if (out_desc)  *out_desc  = "Explicit rotation angle in degrees (e.g. 0.0) for the danger skull pit at the end of the track. When active, it overrides and bypasses the curve endpoint tangent.";
-            if (out_status)*out_status= "Skull Rotation (skullrot): Explicit rotation angle in degrees (overrides curve endpoint tangent).";
+            if (out_tag)   *out_tag   = "Checkbox: Fixed vs Auto | Wheel: 1 / Shift: 15 / Ctrl: 45 deg";
+            if (out_desc)  *out_desc  = "Zuma Deluxe skull pit angle (skullrot). Unchecked = Auto (follows incoming track tangent); Checked = fixed angle in degrees (0.0..359.9, type or scroll MouseWheel). Curves with ZR Path Difficulty enabled override this with their own ZR Skull Angle.";
+            if (out_status)*out_status= "Skull Rotation (skullrot): Unchecked = Auto (track tangent); Checked = fixed degrees (Wheel 1 / Shift 15 / Ctrl 45).";
             break;
         case MAP_ATTR_HOVER_SPACE:
-            if (out_title) *out_title = "Space Arena (space)";
+            if (out_title) *out_title = "Scrolling Nebula (space)";
             if (out_tag)   *out_tag   = "[Cosmic Mode - Warning]";
-            if (out_desc)  *out_desc  = "Converts level to Zuma's procedural space arena. Renders 1,000 real-time stars and scrolling nebula. WARNING: Static background, bgcolor, and static cutout layers will be bypassed!";
-            if (out_status)*out_status= "Space Arena (space): Procedural 1,000 stars & scrolling nebula arena (bypasses static background).";
+            if (out_desc)  *out_desc  = "Converts level to Zuma's procedural scrolling nebula background. Renders 1,000 real-time stars and drifting nebula clouds. WARNING: Static background, bgcolor, and static cutout layers will be bypassed!";
+            if (out_status)*out_status= "Scrolling Nebula (space): Procedural 1,000 stars & scrolling nebula background (bypasses static background).";
             break;
         case MAP_ATTR_HOVER_FROG:
             if (out_title) *out_title = "Frog Shooter Center (gx, gy)";
@@ -4219,15 +5043,15 @@ void get_map_attr_item_info(MapAttrHoverItem item, const char **out_title, const
             break;
         case MAP_ATTR_HOVER_CURVECOLOR:
             if (out_title) *out_title = "Curve Color (curvecolor)";
-            if (out_tag)   *out_tag   = "[Developer Testing Kit]";
-            if (out_desc)  *out_desc  = "Hex color code (e.g. 0xFFFFFF) used by Zuma Deluxe to tint debug curve rail lines when drawcurve is active.";
-            if (out_status)*out_status= "curvecolor: Hex color (e.g. 0xFFFFFF) for debug curve rail lines.";
+            if (out_tag)   *out_tag   = "Wheel: Cycle Palette | Shift: 4x";
+            if (out_desc)  *out_desc  = "Hex color code (e.g. 0x00FF00) used by Zuma Deluxe to tint debug curve rail lines when drawcurve is active. Scroll MouseWheel to cycle colors (Shift for 4x) or type a hex code.";
+            if (out_status)*out_status= "curvecolor: Scroll MouseWheel to cycle palette (Shift 4x) or type hex color.";
             break;
         case MAP_ATTR_HOVER_BGCOLOR:
             if (out_title) *out_title = "Background Color (bgcolor)";
-            if (out_tag)   *out_tag   = "[Developer Testing Kit]";
-            if (out_desc)  *out_desc  = "Fallback solid hex color (e.g. 0x000000) filled behind the level graphics in Zuma Deluxe.";
-            if (out_status)*out_status= "bgcolor: Fallback background solid fill color (hex code).";
+            if (out_tag)   *out_tag   = "Wheel: Cycle Palette | Shift: 4x";
+            if (out_desc)  *out_desc  = "Fallback solid hex color (e.g. 0x000000) filled behind the level graphics in Zuma Deluxe. Scroll MouseWheel to cycle colors (Shift for 4x) or type a hex code.";
+            if (out_status)*out_status= "bgcolor: Scroll MouseWheel to cycle palette (Shift 4x) or type hex background color.";
             break;
         case MAP_ATTR_HOVER_DESTROYALL:
             if (out_title) *out_title = "Destroy All Balls (destroyall)";
@@ -4237,21 +5061,21 @@ void get_map_attr_item_info(MapAttrHoverItem item, const char **out_title, const
             break;
         case MAP_ATTR_HOVER_HUEROT:
             if (out_title) *out_title = "Hue Rotation (huerot)";
-            if (out_tag)   *out_tag   = "[Developer Testing Kit]";
-            if (out_desc)  *out_desc  = "Rotates the color hue of the background graphic continuously in degrees during gameplay.";
-            if (out_status)*out_status= "huerot: Continuous background hue rotation in degrees.";
+            if (out_tag)   *out_tag   = "Wheel: 1 | Shift: 15 | Ctrl: 45 deg";
+            if (out_desc)  *out_desc  = "Rotates the color hue of the background graphic continuously in degrees during gameplay. Scroll MouseWheel (Shift 15 / Ctrl 45) or type directly.";
+            if (out_status)*out_status= "huerot: Type or Scroll MouseWheel (Shift 15 / Ctrl 45 deg).";
             break;
         case MAP_ATTR_HOVER_TREASUREFREQ:
             if (out_title) *out_title = "Treasure Frequency (treasurefreq)";
-            if (out_tag)   *out_tag   = "[Gameplay Tuning]";
-            if (out_desc)  *out_desc  = "Interval in game frames between coin / treasure spawns on the level's designated treasure points.";
-            if (out_status)*out_status= "treasurefreq: Interval in frames between treasure coin spawns.";
+            if (out_tag)   *out_tag   = "Wheel: 50 | Shift: 250 | Ctrl: 1000";
+            if (out_desc)  *out_desc  = "Interval in game frames between coin / treasure spawns on the level's designated treasure points. Scroll MouseWheel (Shift 5x / Ctrl 20x) or type directly.";
+            if (out_status)*out_status= "treasurefreq: Type or Scroll MouseWheel (50 / Shift 250 / Ctrl 1000 frames).";
             break;
         case MAP_ATTR_HOVER_PARTIME:
             if (out_title) *out_title = "Target Par Time (partime)";
-            if (out_tag)   *out_tag   = "[Target Objective / Ace Time]";
-            if (out_desc)  *out_desc  = "Target completion time in seconds (e.g. 120 = 2 min). Beating the level under this time awards an 'Ace Time' bonus and achievements in Zuma Deluxe.";
-            if (out_status)*out_status= "partime: Target par time in seconds; beat this time for Ace Time bonus.";
+            if (out_tag)   *out_tag   = "Wheel: 5 | Shift: 30 | Ctrl: 60 sec";
+            if (out_desc)  *out_desc  = "Target completion time in seconds (e.g. 120 = 2 min). Beating the level under this time awards an 'Ace Time' bonus and achievements in Zuma Deluxe. Scroll MouseWheel (Shift 30s / Ctrl 60s) or type directly.";
+            if (out_status)*out_status= "partime: Type or Scroll MouseWheel (5 / Shift 30 / Ctrl 60 sec).";
             break;
         default:
             if (out_title) *out_title = NULL;
@@ -4278,9 +5102,9 @@ MapAttrHoverItem hit_test_map_attr_hover(int rel_x, int rel_y, int tr_w, int *ou
     int box_y, skull_y, space_y, sep3_y, sum_y, sep4_y, dev_y, dev_items[8];
     get_map_attr_hud_layout(&box_y, &skull_y, &space_y, &sep3_y, &sum_y, &sep4_y, &dev_y, dev_items, NULL);
 
-    /* BallSpeed (Level Preview): from 58 to 84 */
-    if (content_y >= 58 && content_y <= 84) {
-        if (out_anchor_y) *out_anchor_y = 71 + sy;
+    /* BallSpeed (Rolling Balls): MAP_ATTR_BALLSPEED_Y - 2 .. + 24 */
+    if (content_y >= MAP_ATTR_BALLSPEED_Y - 2 && content_y <= MAP_ATTR_BALLSPEED_Y + 24) {
+        if (out_anchor_y) *out_anchor_y = MAP_ATTR_BALLSPEED_Y + 11 + sy;
         return MAP_ATTR_HOVER_BALL_SPEED;
     }
 
@@ -4358,37 +5182,74 @@ MapAttrHoverItem hit_test_map_attr_hover(int rel_x, int rel_y, int tr_w, int *ou
     return MAP_ATTR_HOVER_NONE;
 }
 
-void render_map_attr_tooltip(HDC mem_dc, int client_w, int work_h, const ThemeColors *th, MapAttrHoverItem hover_item, int anchor_y) {
-    if (hover_item == MAP_ATTR_HOVER_NONE) return;
-    const char *title = NULL, *tag = NULL, *desc = NULL, *status = NULL;
-    get_map_attr_item_info(hover_item, &title, &tag, &desc, &status);
-    if (!title || !desc) return;
+void render_hud_floating_tooltip_ex(HDC mem_dc, const RECT *rc_anchor, int client_w, bool anchor_below, const ThemeColors *th,
+                                    const char *title, const char *tag, const char *desc, int anchor_y) {
+    if (!mem_dc || !rc_anchor || !th || !title || !desc) return;
 
-    RECT rc_tr;
-    get_top_right_preview_hud_rect(client_w, work_h, &rc_tr);
-
-    int card_w = 260;
+    int card_w = 272;
     int card_pad = 10;
+    HFONT old_f = (HFONT)SelectObject(mem_dc, g_font_primary_bold);
+
+    /* Grow card_w dynamically for longer titles or mono shortcut tags */
+    RECT rc_mw = { 0, 0, 1000, 100 };
+    DrawTextA(mem_dc, title, -1, &rc_mw, DT_CALCRECT | DT_SINGLELINE);
+    int w_title = rc_mw.right - rc_mw.left;
+    int w_tag = 0;
+    bool has_tag = (tag && tag[0] != '\0');
+    if (has_tag) {
+        SelectObject(mem_dc, g_font_mono_bold);
+        RECT rc_tw = { 0, 0, 1000, 100 };
+        DrawTextA(mem_dc, tag, -1, &rc_tw, DT_CALCRECT | DT_SINGLELINE);
+        w_tag = rc_tw.right - rc_tw.left;
+    }
+    int needed = (w_title > w_tag) ? w_title : w_tag;
+    if (needed + card_pad * 2 + 4 > card_w) card_w = needed + card_pad * 2 + 4;
+    if (card_w > 316) card_w = 316;
+    if (!anchor_below && rc_anchor->left > 290 && rc_anchor->left - card_w - 10 < 10) {
+        card_w = rc_anchor->left - 20;
+        if (card_w < 272) card_w = 272;
+    }
     int text_w = card_w - (card_pad * 2);
 
+    /* Measure tag height (wrapping if still wider than text_w) */
+    int tag_h = 0;
+    if (has_tag) {
+        SelectObject(mem_dc, g_font_mono_bold);
+        RECT rc_tc = { 0, 0, text_w, 1000 };
+        DrawTextA(mem_dc, tag, -1, &rc_tc, DT_CALCRECT | DT_WORDBREAK);
+        tag_h = rc_tc.bottom - rc_tc.top;
+        if (tag_h < 14) tag_h = 14;
+    }
+
     /* Measure description height */
-    HFONT old_f = (HFONT)SelectObject(mem_dc, g_font_primary_regular);
+    SelectObject(mem_dc, g_font_primary_regular);
     RECT rc_calc = { 0, 0, text_w, 1000 };
     DrawTextA(mem_dc, desc, -1, &rc_calc, DT_CALCRECT | DT_WORDBREAK);
     int desc_h = rc_calc.bottom - rc_calc.top;
 
-    int card_h = card_pad + 18 + 4 + (tag ? 16 : 0) + desc_h + card_pad;
+    int card_h = card_pad + 18 + 4 + (has_tag ? (tag_h + 4) : 0) + desc_h + card_pad;
 
-    /* Anchor position: left of the HUD panel */
-    int card_x = rc_tr.left - card_w - 10;
-    if (card_x < 10) card_x = 10;
+    int card_x = 10;
+    int card_y = TOOLBAR_HEIGHT + 6;
+    if (anchor_below) {
+        card_x = rc_anchor->left;
+        if (client_w > 0 && card_x + card_w > client_w - 10) {
+            card_x = client_w - card_w - 10;
+        }
+        if (card_x < 10) card_x = 10;
+        card_y = TOOLBAR_HEIGHT + 6;
+    } else {
+        /* Anchor position: left of the HUD panel */
+        card_x = rc_anchor->left - card_w - 10;
+        if (card_x < 10) card_x = 10;
 
-    int screen_anchor_y = rc_tr.top + anchor_y;
-    int card_y = screen_anchor_y - card_h / 2;
-    int min_y = rc_tr.top + 6;
-    int max_y = rc_tr.bottom - card_h - 6;
-    if (card_y < min_y) card_y = min_y;
-    if (card_y > max_y) card_y = max_y;
+        int screen_anchor_y = rc_anchor->top + anchor_y;
+        card_y = screen_anchor_y - card_h / 2;
+        int min_y = rc_anchor->top + 6;
+        int max_y = rc_anchor->bottom - card_h - 6;
+        if (card_y > max_y) card_y = max_y;
+        if (card_y < min_y) card_y = min_y;
+    }
 
     /* Render card background and border */
     bool is_dark = (g_current_theme == THEME_DARK);
@@ -4412,17 +5273,17 @@ void render_map_attr_tooltip(HDC mem_dc, int client_w, int work_h, const ThemeCo
     SelectObject(mem_dc, g_font_primary_bold);
     SetTextColor(mem_dc, is_dark ? RGB(245, 185, 60) : RGB(180, 95, 15));
     RECT rc_title = { card_x + card_pad, card_y + card_pad, card_x + card_w - card_pad, card_y + card_pad + 18 };
-    DrawTextA(mem_dc, title, -1, &rc_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+    DrawTextA(mem_dc, title, -1, &rc_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 
     int cur_y = card_y + card_pad + 20;
 
     /* Draw Tag if present */
-    if (tag) {
+    if (has_tag) {
         SelectObject(mem_dc, g_font_mono_bold);
-        SetTextColor(mem_dc, th->text_secondary);
-        RECT rc_tag = { card_x + card_pad, cur_y, card_x + card_w - card_pad, cur_y + 14 };
-        DrawTextA(mem_dc, tag, -1, &rc_tag, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
-        cur_y += 16;
+        SetTextColor(mem_dc, th->text_accent_blue);
+        RECT rc_tag = { card_x + card_pad, cur_y, card_x + card_w - card_pad, cur_y + tag_h };
+        DrawTextA(mem_dc, tag, -1, &rc_tag, DT_WORDBREAK | DT_LEFT);
+        cur_y += tag_h + 4;
     }
 
     /* Draw Description */
@@ -4432,5 +5293,500 @@ void render_map_attr_tooltip(HDC mem_dc, int client_w, int work_h, const ThemeCo
     DrawTextA(mem_dc, desc, -1, &rc_desc, DT_WORDBREAK | DT_LEFT);
 
     SelectObject(mem_dc, old_f);
+}
+
+void render_hud_floating_tooltip(HDC mem_dc, const RECT *rc_tr, const ThemeColors *th,
+                                 const char *title, const char *tag, const char *desc, int anchor_y) {
+    render_hud_floating_tooltip_ex(mem_dc, rc_tr, 0, false, th, title, tag, desc, anchor_y);
+}
+
+void render_map_attr_tooltip(HDC mem_dc, int client_w, int work_h, const ThemeColors *th, MapAttrHoverItem hover_item, int anchor_y) {
+    if (hover_item == MAP_ATTR_HOVER_NONE) return;
+    const char *title = NULL, *tag = NULL, *desc = NULL, *status = NULL;
+    get_map_attr_item_info(hover_item, &title, &tag, &desc, &status);
+    if (!title || !desc) return;
+
+    RECT rc_tr;
+    get_top_right_preview_hud_rect(client_w, work_h, &rc_tr);
+    render_hud_floating_tooltip(mem_dc, &rc_tr, th, title, tag, desc, anchor_y);
+}
+
+void render_hud_tool_tooltip(HDC mem_dc, int client_w, const ThemeColors *th) {
+    if (!g_hud_tool_tooltip.active) return;
+    render_hud_floating_tooltip_ex(
+        mem_dc,
+        &g_hud_tool_tooltip.panel_rc,
+        client_w,
+        g_hud_tool_tooltip.anchor_below,
+        th,
+        g_hud_tool_tooltip.title,
+        g_hud_tool_tooltip.tag,
+        g_hud_tool_tooltip.desc,
+        g_hud_tool_tooltip.anchor_y
+    );
+}
+
+static bool hud_fill_tooltip(HudHoverTooltip *out, const RECT *panel_rc, int anchor_y,
+                             const char *title, const char *tag, const char *desc) {
+    if (!out || !panel_rc || !title || !desc) return false;
+    memset(out, 0, sizeof(*out));
+    out->active = true;
+    out->panel_rc = *panel_rc;
+    out->anchor_y = anchor_y;
+    snprintf(out->title, sizeof(out->title), "%s", title);
+    if (tag) snprintf(out->tag, sizeof(out->tag), "%s", tag);
+    snprintf(out->desc, sizeof(out->desc), "%s", desc);
+    return true;
+}
+
+bool hit_test_hud_tool_tooltip(int mx, int my, int client_w, int work_h, HudHoverTooltip *out_tip) {
+    if (!out_tip) return false;
+    memset(out_tip, 0, sizeof(*out_tip));
+
+    RECT rc_tr = { 0 };
+    bool is_collapsed = false;
+    int scroll_y = 0;
+
+    enum {
+        HUD_KIND_PREVIEW = 0,
+        HUD_KIND_CANVAS,
+        HUD_KIND_CURVE,
+        HUD_KIND_OVERLAY,
+        HUD_KIND_ELEMENT
+    } kind = HUD_KIND_PREVIEW;
+
+    if (g_mode_canvas && g_has_canvas) {
+        kind = HUD_KIND_CANVAS;
+        get_top_right_canvas_hud_rect(client_w, work_h, &rc_tr);
+        is_collapsed = g_hud_canvas_collapsed;
+        scroll_y = g_hud_canvas_tools_scroll_y;
+    } else if (g_mode_curve) {
+        kind = HUD_KIND_CURVE;
+        get_top_right_hud_rect(client_w, work_h, &rc_tr);
+        is_collapsed = g_hud_mode_collapsed;
+        scroll_y = g_hud_attr_scroll_y;
+    } else if (g_mode_overlay && g_has_canvas) {
+        kind = HUD_KIND_OVERLAY;
+        get_top_right_overlay_hud_rect(client_w, work_h, &rc_tr);
+        is_collapsed = g_hud_overlay_collapsed;
+        scroll_y = g_hud_overlay_tools_scroll_y;
+    } else if (g_mode_element && g_has_canvas) {
+        kind = HUD_KIND_ELEMENT;
+        get_top_right_element_hud_rect(client_w, work_h, &rc_tr);
+        is_collapsed = g_hud_element_collapsed;
+        scroll_y = g_hud_element_tools_scroll_y;
+    } else {
+        if (!g_has_canvas) return false;
+        kind = HUD_KIND_PREVIEW;
+        get_top_right_preview_hud_rect(client_w, work_h, &rc_tr);
+        is_collapsed = g_hud_preview_info_collapsed;
+        scroll_y = g_hud_preview_info_scroll_y;
+    }
+
+    if (mx < rc_tr.left || mx > rc_tr.right || my < rc_tr.top || my > rc_tr.bottom) {
+        return false;
+    }
+
+    int rel_x = mx - rc_tr.left;
+    int rel_y = my - rc_tr.top;
+    int tr_w = rc_tr.right - rc_tr.left;
+
+    /* Header toggle applies to all 5 HUD panels */
+    if (rel_y >= 0 && rel_y <= 24) {
+        return hud_fill_tooltip(
+            out_tip, &rc_tr, 13,
+            is_collapsed ? "Expand Tools Panel" : "Collapse Tools Panel",
+            "Shortcut: F2",
+            "Show or hide the right-side tools/attributes panel to free more canvas workspace."
+        );
+    }
+
+    if (is_collapsed || rel_x < 4 || rel_x > tr_w - 6) return false;
+
+    int content_y = rel_y + scroll_y;
+    int sy = -scroll_y;
+
+    if (kind == HUD_KIND_PREVIEW) {
+        if (content_y >= MAP_ATTR_VIEWS_HDR_Y + 18 && content_y < MAP_ATTR_VIEWS_HDR_Y + 18 + MAP_ATTR_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, MAP_ATTR_VIEWS_HDR_Y + 27 + sy,
+                                    "Show Grid", "Shortcut: Ctrl+G",
+                                    "Toggle the canvas coordinate grid overlay to assist with precise placement.");
+        } else if (content_y >= MAP_ATTR_VIEWS_HDR_Y + 38 && content_y < MAP_ATTR_VIEWS_HDR_Y + 38 + MAP_ATTR_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, MAP_ATTR_VIEWS_HDR_Y + 47 + sy,
+                                    "Show Rolling Balls", "Shortcut: Ctrl+L",
+                                    "Simulate spheres rolling along your curve paths at the configured ball speed.");
+        } else if (content_y >= MAP_ATTR_VIEWS_HDR_Y + 58 && content_y < MAP_ATTR_VIEWS_HDR_Y + 58 + MAP_ATTR_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, MAP_ATTR_VIEWS_HDR_Y + 67 + sy,
+                                    "Colorblind Mode", "Shortcut: Ctrl+Alt+C",
+                                    "Overlay distinct geometric symbols on rolling spheres for accessibility (supported in ZuCompleluxe v0.7.3+).");
+        } else if (content_y >= MAP_ATTR_VIEWS_HDR_Y + 78 && content_y < MAP_ATTR_VIEWS_HDR_Y + 78 + MAP_ATTR_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, MAP_ATTR_VIEWS_HDR_Y + 87 + sy,
+                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Alt+A",
+                                    "Play or pause animated WebP layers, videos, and frame spritesheets in the live viewport.");
+        }
+        return false;
+    }
+
+    if (kind == HUD_KIND_CANVAS) {
+        if (content_y >= CANVAS_HUD_VIEWS_HDR_Y + 18 && content_y < CANVAS_HUD_VIEWS_HDR_Y + 18 + CANVAS_HUD_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, CANVAS_HUD_VIEWS_HDR_Y + 27 + sy,
+                                    "Show Grid", "Shortcut: Ctrl+G",
+                                    "Toggle the canvas coordinate grid overlay.");
+        } else if (content_y >= CANVAS_HUD_VIEWS_HDR_Y + 38 && content_y < CANVAS_HUD_VIEWS_HDR_Y + 38 + CANVAS_HUD_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, CANVAS_HUD_VIEWS_HDR_Y + 47 + sy,
+                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Alt+A",
+                                    "Play or pause animated WebP, video, and spritesheet media on the canvas.");
+        }
+
+        int cv_off = CANVAS_HUD_TOOLS_TOP_Y - 26;
+        int cv_cy = content_y - cv_off;
+        int mid_l = tr_w / 2 - 3;
+        int mid_r = tr_w / 2 + 3;
+
+        if (cv_cy >= 46 && cv_cy <= 70) {
+            if (rel_x >= tr_w - 82 && rel_x <= tr_w - 8) {
+                return hud_fill_tooltip(out_tip, &rc_tr, 58 + cv_off + sy,
+                                        "Apply Canvas Size", "Shortcut: Enter",
+                                        "Resize the level canvas to the entered Width x Height and optionally scale/shift linked layers.");
+            }
+            return hud_fill_tooltip(out_tip, &rc_tr, 58 + cv_off + sy,
+                                    "Canvas Width x Height", "Wheel: 1 | Shift: 10 | Ctrl: 100 px",
+                                    "Enter or Scroll MouseWheel to resize Width / Height (hold Shift for 10px, Ctrl for 100px; standard Zuma is 640x480).");
+        } else if (cv_cy >= 76 && cv_cy <= 124 && rel_x >= 8 && rel_x <= tr_w - 8) {
+            return hud_fill_tooltip(out_tip, &rc_tr, 100 + cv_off + sy,
+                                    "Canvas Resolution Preset", "Shortcut: Click Preset",
+                                    "Instantly apply a standard Zuma or widescreen resolution (640x480, 800x600, 1200x675, or 1280x720).");
+        } else if (cv_cy >= 150 && cv_cy <= 172) {
+            if (rel_x >= 8 && rel_x <= mid_l) {
+                return hud_fill_tooltip(out_tip, &rc_tr, 161 + cv_off + sy,
+                                        "Set / Change Background", "Shortcut: Ctrl+B",
+                                        "Browse and load a static or animated image/video as the level background layer.");
+            } else if (rel_x >= mid_r && rel_x <= tr_w - 8) {
+                return hud_fill_tooltip(out_tip, &rc_tr, 161 + cv_off + sy,
+                                        "Remove Background Image", "Shortcut: Ctrl+Alt+B",
+                                        "Clear the current background graphic from this canvas project.");
+            }
+        } else if (cv_cy >= 198 && cv_cy <= 246 && rel_x >= 8 && rel_x <= tr_w - 8) {
+            return hud_fill_tooltip(out_tip, &rc_tr, 222 + cv_off + sy,
+                                    "Image Fit Behavior", "Canvas Resize Mode",
+                                    "Choose how the background image scales when resizing the canvas: Original, Fit (Letterbox), Fill (Cover), or Stretch.");
+        } else if (cv_cy >= 274 && cv_cy <= 354 && rel_x >= 8 && rel_x <= tr_w - 8) {
+            return hud_fill_tooltip(out_tip, &rc_tr, 314 + cv_off + sy,
+                                    "Image Alignment Anchor (3x3)", "Anchor Grid",
+                                    "Choose which corner or edge stays anchored when changing canvas dimensions or cropping.");
+        } else if (cv_cy >= 406 && cv_cy <= 428) {
+            return hud_fill_tooltip(out_tip, &rc_tr, 417 + cv_off + sy,
+                                    "Affect Elements on Resize", "Transform Option",
+                                    "Include the Frog shooter and Treasure Coin coordinates when resizing or shifting the canvas.");
+        } else if (cv_cy >= 432 && cv_cy <= 454) {
+            return hud_fill_tooltip(out_tip, &rc_tr, 443 + cv_off + sy,
+                                    "Affect Curve Paths on Resize", "Transform Option",
+                                    "Include Bezier curve control points and path waypoints when transforming the canvas.");
+        } else if (cv_cy >= 458 && cv_cy <= 480) {
+            return hud_fill_tooltip(out_tip, &rc_tr, 469 + cv_off + sy,
+                                    "Affect Overlays on Resize", "Transform Option",
+                                    "Include Sprite, Cutout, and BackgroundAlpha layers when transforming the canvas.");
+        }
+        return false;
+    }
+
+    if (kind == HUD_KIND_ELEMENT) {
+        if (content_y >= ELEMENT_HUD_VIEWS_HDR_Y + 18 && content_y < ELEMENT_HUD_VIEWS_HDR_Y + 18 + ELEMENT_HUD_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, ELEMENT_HUD_VIEWS_HDR_Y + 27 + sy,
+                                    "Show Frog", "Shortcut: Ctrl+Alt+F",
+                                    "Toggle visibility of the rotating Frog shooter on the canvas.");
+        } else if (content_y >= ELEMENT_HUD_VIEWS_HDR_Y + 38 && content_y < ELEMENT_HUD_VIEWS_HDR_Y + 38 + ELEMENT_HUD_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, ELEMENT_HUD_VIEWS_HDR_Y + 47 + sy,
+                                    "Show Coin", "Shortcut: Ctrl+Alt+T",
+                                    "Toggle visibility of TreasurePoint coin spawn markers on the canvas.");
+        } else if (content_y >= ELEMENT_HUD_VIEWS_HDR_Y + 58 && content_y < ELEMENT_HUD_VIEWS_HDR_Y + 58 + ELEMENT_HUD_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, ELEMENT_HUD_VIEWS_HDR_Y + 67 + sy,
+                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Alt+A",
+                                    "Play or pause animated WebP, video, and spritesheet layers while editing elements.");
+        }
+
+        int top_y = ELEMENT_HUD_TOOLS_TOP_Y;
+        int mid_l = tr_w / 2 - 3;
+        int mid_r = tr_w / 2 + 3;
+        if (content_y >= top_y && content_y <= top_y + 22) {
+            if (rel_x >= 8 && rel_x <= mid_l) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 11 + sy,
+                                        "Place / Move Frog Shooter", "Shortcut: Ctrl+P",
+                                        "Enter Frog placement mode. Click the canvas to set or relocate the player shooter (gx, gy).");
+            } else if (rel_x >= mid_r && rel_x <= tr_w - 8) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 11 + sy,
+                                        "Add Treasure Coin", "Shortcut: Ctrl+K",
+                                        "Enter TreasurePoint placement mode. Right-click a coin on canvas to edit its properties or Delete.");
+            }
+        } else if (content_y >= top_y + 26 && content_y <= top_y + 48) {
+            if (rel_x >= 8 && rel_x <= mid_l) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 37 + sy,
+                                        "Frog Position Status", "Coords: gx, gy",
+                                        "Current frog shooter center coordinates. Drag directly on canvas in Element Mode to move.");
+            } else if (rel_x >= mid_r && rel_x <= tr_w - 8) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 37 + sy,
+                                        "Treasure Coins Count", "XML: <TreasurePoint>",
+                                        "Number of bonus coin spawn points defined in this level.");
+            }
+        }
+        return false;
+    }
+
+    if (kind == HUD_KIND_CURVE) {
+        if (content_y >= CURVE_HUD_VIEWS_HDR_Y + 18 && content_y < CURVE_HUD_VIEWS_HDR_Y + 18 + CURVE_HUD_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, CURVE_HUD_VIEWS_HDR_Y + 27 + sy,
+                                    "Show Curve", "Shortcut: Ctrl+Alt+U",
+                                    "Toggle visibility of Bezier curve spline lines and control handles.");
+        } else if (content_y >= CURVE_HUD_VIEWS_HDR_Y + 38 && content_y < CURVE_HUD_VIEWS_HDR_Y + 38 + CURVE_HUD_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, CURVE_HUD_VIEWS_HDR_Y + 47 + sy,
+                                    "Show Skull", "Shortcut: Ctrl+Alt+K",
+                                    "Toggle visibility of the danger skull pit marker at the end of each path.");
+        } else if (content_y >= CURVE_HUD_VIEWS_HDR_Y + 58 && content_y < CURVE_HUD_VIEWS_HDR_Y + 58 + CURVE_HUD_VIEW_ROW_H) {
+            return hud_fill_tooltip(out_tip, &rc_tr, CURVE_HUD_VIEWS_HDR_Y + 67 + sy,
+                                    "Show Rolling Balls", "Shortcut: Ctrl+L",
+                                    "Simulate spheres rolling along your curve paths to inspect spacing and priority layers.");
+        }
+
+        int top_y = CURVE_HUD_TOOLS_TOP_Y;
+        int mid_l = tr_w / 2 - 3;
+        int mid_r = tr_w / 2 + 3;
+        int sw_w  = (tr_w - 16) / CURVE_SUBMODE_COUNT;
+
+        if (content_y >= top_y && content_y <= top_y + 22) {
+            if (rel_x >= 8 && rel_x <= mid_l) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 11 + sy,
+                                        "Import Curve Path", "Shortcut: Ctrl+Shift+I",
+                                        "Import curve paths from Zuma Deluxe / Zuma's Revenge (.dat), Zuma Curve Editor (.txt), SVG, Illustrator (.ai/.eps), PSD, or Affinity (.af).");
+            } else if (rel_x >= mid_r && rel_x <= tr_w - 8) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 11 + sy,
+                                        "Export Curve Path", "Shortcut: Ctrl+Shift+E",
+                                        "Export curve path(s) to Zuma Deluxe (.dat), Zuma's Revenge (.dat), Zuma Curve Editor (.txt), SVG, or Illustrator (.ai).");
+            }
+        } else if (content_y >= top_y + 26 && content_y <= top_y + 48) {
+            int tab = -1;
+            for (int m = 0; m < CURVE_SUBMODE_COUNT; ++m) {
+                int tx0 = 8 + sw_w * m;
+                int tx1 = (m == CURVE_SUBMODE_COUNT - 1) ? (tr_w - 8) : (8 + sw_w * (m + 1));
+                if (rel_x >= tx0 && rel_x <= tx1) { tab = m; break; }
+            }
+
+            if (tab == 0) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 37 + sy,
+                                        "Draw Submode", "Shortcut: Tab / Middle-Click",
+                                        "Add, move, and sculpt Bezier waypoints and tangent handles on the curve track.");
+            } else if (tab == 1) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 37 + sy,
+                                        "Priority Submode", "Shortcut: Tab / Middle-Click",
+                                        "Paint layer Z-priority spans (0..99) so rolling balls pass over or underneath cutouts and bridges.");
+            } else if (tab == 2) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 37 + sy,
+                                        "Tunnel Submode", "Shortcut: Tab / Middle-Click",
+                                        "Paint tunnel spans where balls become unhittable by player shots and disappear under roofs.");
+            } else if (tab == 3) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 37 + sy,
+                                        "Clump Submode", "Shortcut: Tab / Middle-Click",
+                                        "Paint clump/spacing compression (-1.00..0..+1.00) or instant teleport jumps along curve spans.");
+            } else if (tab == 4) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 37 + sy,
+                                        "ZR Difficulty Submode", "Zuma's Revenge Only",
+                                        "Optional Zuma's Revenge CurveDesc difficulty presets & attributes for .dat/.txt export (ignored by Zuma Deluxe).");
+            }
+        } else if (g_curve_submode == CURVE_SUBMODE_PRIORITY && content_y >= top_y + 52 && content_y <= top_y + 74) {
+            int pm_x0 = 144;
+            int pm_w = (tr_w - 8 - pm_x0 - 6) / 2;
+            if (rel_x >= 82 && rel_x <= 138) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 63 + sy,
+                                        "Brush Priority Value", "Enter / Wheel +/-",
+                                        "Set the priority index (0..99) painted onto curve segments. Higher values render in front of lower-priority cutouts.");
+            } else if (rel_x >= pm_x0 && rel_x <= pm_x0 + pm_w) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 63 + sy,
+                                        "Decrease Priority (-)", "Step: -1",
+                                        "Decrement the active curve priority brush value by 1.");
+            } else if (rel_x >= pm_x0 + pm_w + 6 && rel_x <= tr_w - 8) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 63 + sy,
+                                        "Increase Priority (+)", "Step: +1",
+                                        "Increment the active curve priority brush value by 1.");
+            }
+        } else if (g_curve_submode == CURVE_SUBMODE_TUNNEL && content_y >= top_y + 52 && content_y <= top_y + 74) {
+            return hud_fill_tooltip(out_tip, &rc_tr, top_y + 63 + sy,
+                                    "Unhittable Track (Tunnel)", "Brush Value: t=\"1\"",
+                                    "Toggle whether painting marks curve segments as unhittable tunnel zones (1) or normal hittable track (0).");
+        } else if (g_curve_submode == CURVE_SUBMODE_CLAMP) {
+            if (content_y >= top_y + 50 && content_y <= top_y + 70) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 60 + sy,
+                                        "Clump / Spacing Slider", "Range: -1.00 to +1.00",
+                                        "Adjust ball spacing density (-1 = 0px trap, 0 = 32px normal, +1 = teleport warp). Full >= 40.7px loose requires ZuCompleluxe v0.6.2+; Vanilla ZD & ZR cap continuous loose spacing at ~40.6-57.5px.");
+            } else if (content_y >= top_y + 74 && content_y <= top_y + 94 && rel_x >= 78 && rel_x <= 142) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 84 + sy,
+                                        "Ball Spacing Dist (px)", "Enter / Wheel +/-",
+                                        "Type spacing in px (0 = trap, 32 = normal, inf/+1 = teleport warp). Full >= 40.7px loose requires ZuCompleluxe v0.6.2+; ZR supports +1.00 warp & <=~40.6-57.5px.");
+            } else if (content_y >= top_y + 100 && content_y <= top_y + 120) {
+                return hud_fill_tooltip(out_tip, &rc_tr, top_y + 110 + sy,
+                                        "Clump Quick Presets [-1 / 0 / +1]", "Preset Values",
+                                        "Jump immediately to -1.00 (0px clump trap), 0.00 (normal spacing), or +1.00 (teleport jump).");
+            }
+        } else if (g_curve_submode == CURVE_SUBMODE_DIFF) {
+            ZupatherClayCurveDiffLayout clay;
+            if (!get_curve_diff_clay_layout(&clay)) return false;
+            POINT pt_c = { rel_x, content_y };
+
+            if (PtInRect(&clay.rc_enable_row, pt_c) || PtInRect(&clay.rc_sub_note, pt_c)) {
+                return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_enable_row.top + clay.rc_enable_row.bottom) / 2 + sy,
+                                        "Enable ZR Path Difficulty", "Safeguard + Optional Metadata",
+                                        "Store custom Zuma's Revenge CurveDesc difficulty parameters in .zupath / ZR .dat / .txt. Shows a confirmation safeguard when enabling; completely ignored by Zuma Deluxe.");
+            } else if (PtInRect(&clay.rc_presets[0], pt_c) || PtInRect(&clay.rc_presets[1], pt_c) ||
+                       PtInRect(&clay.rc_presets[2], pt_c) || PtInRect(&clay.rc_presets[3], pt_c)) {
+                return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_presets[0].top + clay.rc_presets[0].bottom) / 2 + sy,
+                                        "ZR Difficulty Presets", "Easy / Normal / Hard / Iron",
+                                        "Apply reference presets modeled from shipped Zuma's Revenge levels: Zone 1 (Easy), Adventure (Normal), Heroic Frog (Hard), or Iron Frog.");
+            }
+            for (int ridx = 0; ridx < CLAY_CURVE_DIFF_ROW_COUNT; ++ridx) {
+                if (PtInRect(&clay.rc_row_full[ridx], pt_c)) {
+                    static const char *t_titles[CLAY_CURVE_DIFF_ROW_COUNT] = {
+                        "Ball Speed (speed)", "Color Count (num_colors)", "Zuma Bar Target (score_target)",
+                        "Color Repeat % (ball_repeat)", "Max Single Balls (max_single)", "Max Clump Size (max_clump_size)",
+                        "Initial Fill % (start_distance)", "Danger Threshold (danger_distance)",
+                        "Zuma Backtrack (zuma_back)", "Zuma Slow Duration (zuma_slow)",
+                        "Slow Speed Divisor (slow_factor)", "Global Powerup Period", "Active Powerup Profile",
+                        "Skull Angle (skull_rotation)"
+                    };
+                    static const char *t_descs[CLAY_CURVE_DIFF_ROW_COUNT] = {
+                        "Base forward rolling speed along the curve in Zuma's Revenge (0.50 Easy, ~0.70 Normal, 0.85 Hard).",
+                        "Number of distinct ball colors spawning on this curve (1..6). ZumasRevenge.exe ships 6 ball sprites and uses a fixed int[6] array at CurveMgr+0x15c without clamping > 6.",
+                        "Score needed on this track to hit 'ZUMA!' and stop spawning new balls.",
+                        "Percentage chance for consecutive balls of the same color to spawn (higher = easier chains).",
+                        "Maximum single-color balls allowed before forced grouping (higher = harder singles, e.g. Heroic 8).",
+                        "Maximum chain clump size spawned in a burst (smaller clumps mean harder Heroic play).",
+                        "Initial percent of the track length already filled when the round begins (start_distance).",
+                        "Distance from the skull pit where warning drums and skull jaw animation activate (standard ZR: 200; negative values e.g. -100 in Boss 2 suppress danger warning).",
+                        "Distance balls roll backward when reaching ZUMA! score target (usually 300..550).",
+                        "Timer duration (centiseconds) during which balls roll slower after triggering ZUMA!.",
+                        "Divisor applied to ball speed while Slow powerup or ZUMA slowdown is active.",
+                        "Lower values spawn powerups more frequently (~550 Adventure, ~620 Heroic).",
+                        "Powerup slots enabled in ZR CurveDesc: Basic 4 (Slow/Back/Acc/Bomb), Std 7 (+Cannon/Laser/ColorNuke, capped), Heroic 7 (unlimited).",
+                        "Per-curve Zuma's Revenge skull pit angle. Unchecked = Auto (follows incoming track tangent); Checked = fixed 0..359 deg in ZR convention (180 = upright). Overrides ZD Map Attribute skullrot when ZR Diff is enabled."
+                    };
+                    const char *tip_tag = "Type value or Scroll Wheel | Shift 5x | Ctrl 20x";
+                    if (ridx == 12) tip_tag = "Click or Scroll Wheel to cycle profile";
+                    else if (ridx == 13) tip_tag = "Checkbox: Fixed vs Auto | Type or Scroll (Shift 15 / Ctrl 45)";
+                    return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_row_full[ridx].top + clay.rc_row_full[ridx].bottom) / 2 + sy,
+                                            t_titles[ridx], tip_tag, t_descs[ridx]);
+                }
+            }
+            for (int f = 0; f < CLAY_CURVE_DIFF_FLAG_COUNT; ++f) {
+                if (PtInRect(&clay.rc_flags[f], pt_c)) {
+                    static const char *f_titles[CLAY_CURVE_DIFF_FLAG_COUNT] = {
+                        "Auto-Destroy on ZUMA",
+                        "Hide Skull Pit",
+                        "Invincible (No Death)"
+                    };
+                    static const char *f_tags[CLAY_CURVE_DIFF_FLAG_COUNT] = {
+                        "CURV +0x10d (mDestroyAll = 0) | Default: OFF",
+                        "CURV +0x10e (mDrawPit = 0) | Default: OFF",
+                        "CURV +0x10f (mDieAtEnd = 0) | Default: OFF"
+                    };
+                    static const char *f_descs[CLAY_CURVE_DIFF_FLAG_COUNT] = {
+                        "When checked (mDestroyAll = 0), all remaining balls automatically explode on reaching ZUMA! instead of requiring the player to shoot them down (unchecked = standard 202/202 ZR behavior).",
+                        "When checked (mDrawPit = 0), hides this curve's skull pit (used on shared-pit secondary curves like City4-2 and Coast10-2; unchecked = standard 198/202 ZR behavior).",
+                        "When checked (mDieAtEnd = 0), balls entering the skull pit do not cost a life (unchecked = standard 202/202 ZR behavior)."
+                    };
+                    return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_flags[f].top + clay.rc_flags[f].bottom) / 2 + sy,
+                                            f_titles[f], f_tags[f], f_descs[f]);
+                }
+            }
+            if (g_path_count > 1 && clay.rc_btn_sync.right > clay.rc_btn_sync.left && PtInRect(&clay.rc_btn_sync, pt_c)) {
+                return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_btn_sync.top + clay.rc_btn_sync.bottom) / 2 + sy,
+                                        "Sync ZR Difficulty to All Curves", "Multi-Track Helper",
+                                        "Copy the current curve's ZR difficulty attributes and powerup profile onto all other tracks in this level.");
+            }
+        }
+        return false;
+    }
+
+    if (kind == HUD_KIND_OVERLAY) {
+        ZupatherClayOverlayToolsLayout clay;
+        if (!get_overlay_tools_clay_layout(work_h, &clay)) return false;
+
+        POINT pt_c = { rel_x, content_y };
+        if (PtInRect(&clay.rc_view_cutout, pt_c)) {
+            return hud_fill_tooltip(out_tip, &rc_tr, clay.rc_view_cutout.top + 9 + sy,
+                                    "Show Cutout", "Shortcut: Ctrl+Alt+X",
+                                    "Toggle visibility of tunnel cutout masks on the canvas.");
+        } else if (PtInRect(&clay.rc_view_sprite, pt_c)) {
+            return hud_fill_tooltip(out_tip, &rc_tr, clay.rc_view_sprite.top + 9 + sy,
+                                    "Show Sprite", "Shortcut: Ctrl+Alt+S",
+                                    "Toggle visibility of sprite and overlay layers (both pri < 10 and pri >= 10).");
+        } else if (PtInRect(&clay.rc_view_bgalpha, pt_c)) {
+            return hud_fill_tooltip(out_tip, &rc_tr, clay.rc_view_bgalpha.top + 9 + sy,
+                                    "Show BgAlpha", "Shortcut: Ctrl+Alt+G",
+                                    "Toggle visibility of scrolling BackgroundAlpha atmospheric/water layers.");
+        } else if (PtInRect(&clay.rc_view_animate_media, pt_c)) {
+            return hud_fill_tooltip(out_tip, &rc_tr, clay.rc_view_animate_media.top + 9 + sy,
+                                    "Animate WebP & Spritesheet", "Shortcut: Ctrl+Alt+A",
+                                    "Play or pause animated WebP, video, and frame spritesheet overlays.");
+        } else if (clay.variant_row_count > 0 && PtInRect(&clay.rc_var_toggle_btn, pt_c)) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_var_toggle_btn.top + clay.rc_var_toggle_btn.bottom) / 2 + sy,
+                                    "Show / Hide All Variants", "Shortcut: Alt+0",
+                                    "Toggle preview visibility of all conditional level variants at once.");
+        }
+        for (int vi = 0; vi < clay.variant_row_count; ++vi) {
+            if (PtInRect(&clay.rc_var_rows[vi], pt_c)) {
+                char vtag[32];
+                if (vi < 9) snprintf(vtag, sizeof(vtag), "Shortcut: Alt+%d", vi + 1);
+                else snprintf(vtag, sizeof(vtag), "Click to Toggle");
+                return hud_fill_tooltip(out_tip, &rc_tr, clay.rc_var_rows[vi].top + 9 + sy,
+                                        "Preview Variant Filter", vtag,
+                                        "Toggle preview filtering for this conditional level skin (elements matching when=\"...\").");
+            }
+        }
+        if (PtInRect(&clay.rc_btn_bgalpha, pt_c)) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_btn_bgalpha.top + clay.rc_btn_bgalpha.bottom) / 2 + sy,
+                                    "Add Background Alpha", "Shortcut: Ctrl+Shift+B",
+                                    "Place a scrolling BackgroundAlpha layer with configurable Vx/Vy velocity.");
+        } else if (PtInRect(&clay.rc_btn_sprite, pt_c)) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_btn_sprite.top + clay.rc_btn_sprite.bottom) / 2 + sy,
+                                    "Add Sprite / Overlay", "Shortcut: Ctrl+Shift+S",
+                                    "Place a sprite/overlay graphic (pri < 10 renders as sprite; pri >= 10 renders as foreground overlay).");
+        } else if (PtInRect(&clay.rc_btn_cutout, pt_c)) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_btn_cutout.top + clay.rc_btn_cutout.bottom) / 2 + sy,
+                                    "Add Tunnel Cutout", "Shortcut: Ctrl+Shift+C",
+                                    "Place a cutout mask graphic that covers rolling balls passing under curve tunnel zones.");
+        } else if (clay.rc_btn_replace_img.right > clay.rc_btn_replace_img.left && PtInRect(&clay.rc_btn_replace_img, pt_c)) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_btn_replace_img.top + clay.rc_btn_replace_img.bottom) / 2 + sy,
+                                    "Replace Layer Image", "Replace Asset File",
+                                    "Swap the image/WebP/video file used by the currently selected Cutout, Sprite, or BgAlpha layer.");
+        } else if (PtInRect(&clay.rc_btn_variable, pt_c)) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_btn_variable.top + clay.rc_btn_variable.bottom) / 2 + sy,
+                                    "Set Priority / Motion", "Shortcut: Ctrl+J",
+                                    "Adjust render priority visually for Cutout/Sprite or set scrolling Vx/Vy motion arrow for BgAlpha.");
+        } else if (clay.rc_prio_edit.right > clay.rc_prio_edit.left &&
+                   (PtInRect(&clay.rc_prio_edit, pt_c) || PtInRect(&clay.rc_prio_lbl, pt_c))) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_prio_edit.top + clay.rc_prio_edit.bottom) / 2 + sy,
+                                    "Layer Render Priority (pri)", "Range: 0..99 | Enter",
+                                    "Z-order layer priority. Sprites with pri < 10 draw as 'sprite'; pri >= 10 draw as foreground 'overlay'.");
+        } else if ((clay.rc_vx_box.right > clay.rc_vx_box.left && PtInRect(&clay.rc_vx_box, pt_c)) ||
+                   (clay.rc_vy_box.right > clay.rc_vy_box.left && PtInRect(&clay.rc_vy_box, pt_c))) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_vx_box.top + clay.rc_vx_box.bottom) / 2 + sy,
+                                    "Scroll Velocity (vx, vy)", "Click to Cycle (0/+1/-1)",
+                                    "Set continuous scroll direction velocity along X and Y axes for the selected BackgroundAlpha layer.");
+        } else if (clay.rc_blend_btn.right > clay.rc_blend_btn.left &&
+                   (PtInRect(&clay.rc_blend_btn, pt_c) || PtInRect(&clay.rc_blend_lbl, pt_c))) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_blend_btn.top + clay.rc_blend_btn.bottom) / 2 + sy,
+                                    "Affinity Blend Mode", "33 Blend Modes",
+                                    "Select how this sprite blends over underlying layers (Normal, Multiply, Screen, Add, Overlay, Color Dodge, etc.).");
+        } else if (clay.rc_opacity_slider.right > clay.rc_opacity_slider.left &&
+                   (PtInRect(&clay.rc_opacity_slider, pt_c) || PtInRect(&clay.rc_opacity_val, pt_c) || PtInRect(&clay.rc_opacity_lbl, pt_c))) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_opacity_slider.top + clay.rc_opacity_slider.bottom) / 2 + sy,
+                                    "Layer Opacity (0-100%)", "Drag / Type % / Wheel",
+                                    "Drag the slider, click the number box to type 0-100%, or scroll Mouse Wheel over the box to set transparency.");
+        } else if (clay.rc_var_btn.right > clay.rc_var_btn.left &&
+                   (PtInRect(&clay.rc_var_btn, pt_c) || PtInRect(&clay.rc_var_lbl, pt_c))) {
+            return hud_fill_tooltip(out_tip, &rc_tr, (clay.rc_var_btn.top + clay.rc_var_btn.bottom) / 2 + sy,
+                                    "Conditional Variant (when)", "ZuCompleluxe ExtraSkin",
+                                    "Assign a conditional when=\"...\" skin expression or manage level variants.");
+        }
+    }
+
+    return false;
 }
 

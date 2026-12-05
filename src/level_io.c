@@ -89,7 +89,7 @@ void format_xml_float(char *out, size_t out_sz, double val) {
     out[out_sz - 1] = '\0';
 }
 
-/* Handle Universal Path Import (.dat, .svg, .ai, .eps, .psd, .af) */
+/* Handle Universal Path Import (.dat, .txt, .svg, .ai, .eps, .psd, .af) */
 void handle_import_path(HWND hwnd) {
     char file_buf[MAX_PATH] = {0};
     OPENFILENAMEA ofn;
@@ -97,12 +97,13 @@ void handle_import_path(HWND hwnd) {
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd;
     ofn.lpstrFilter =
-        "All Supported Curve Paths (*.dat;*.svg;*.ai;*.eps;*.psd;*.pdf;*.af)\0*.dat;*.svg;*.ai;*.eps;*.psd;*.pdf;*.af;*.afdesign\0"
+        "All Supported Curve Paths (*.dat;*.txt;*.svg;*.ai;*.eps;*.psd;*.pdf;*.af)\0*.dat;*.txt;*.svg;*.ai;*.eps;*.psd;*.pdf;*.af;*.afdesign\0"
+        "Zuma Deluxe / Zuma's Revenge Path (*.dat)\0*.dat\0"
+        "Zuma Curve Editor Text Path (*.txt)\0*.txt\0"
         "Adobe Illustrator Path (*.ai;*.eps)\0*.ai;*.eps\0"
         "Photoshop Document with Paths (*.psd)\0*.psd\0"
         "Affinity (*.af)\0*.af;*.afdesign\0"
         "Scalable Vector Graphics (*.svg)\0*.svg\0"
-        "Zuma Deluxe Path (*.dat)\0*.dat\0"
         "All Files (*.*)\0*.*\0";
     ofn.lpstrFile = file_buf;
     ofn.nMaxFile = sizeof(file_buf);
@@ -111,48 +112,72 @@ void handle_import_path(HWND hwnd) {
 
     if (!GetOpenFileNameA(&ofn)) return;
 
-    /* Detect file format from extension or binary signature */
+    /* Detect file format from extension or binary/text signature */
     const char *ext = strrchr(file_buf, '.');
     bool is_dat = (ext && _stricmp(ext, ".dat") == 0);
+    bool is_txt = (ext && _stricmp(ext, ".txt") == 0);
 
-    if (!is_dat) {
+    if (!is_dat && !is_txt) {
         /* Sniff file signature */
         FILE *tf = fopen(file_buf, "rb");
         if (tf) {
-            char magic[5] = {0};
-            if (fread(magic, 1, 4, tf) == 4 && memcmp(magic, "CURV", 4) == 0) {
-                is_dat = true;
-            }
+            char magic[64] = {0};
+            size_t nread = fread(magic, 1, sizeof(magic) - 1, tf);
             fclose(tf);
+            if (nread >= 4 && memcmp(magic, "CURV", 4) == 0) {
+                is_dat = true;
+            } else if (nread > 0) {
+                const char *p = magic;
+                if (nread >= 3 && (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB && (unsigned char)p[2] == 0xBF) {
+                    p += 3;
+                }
+                while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+                if (strncmp(p, "#Zuma Curve Editor", 18) == 0 ||
+                    ((p[0] == 'z' || p[0] == 'Z') && (p[1] == 'r' || p[1] == 'R' || p[1] == 'd' || p[1] == 'D') &&
+                     (p[2] == '\r' || p[2] == '\n' || p[2] == ' ' || p[2] == '\t'))) {
+                    is_txt = true;
+                } else {
+                    float a = 0.0f, b = 0.0f;
+                    int c = 0, d = 0;
+                    if (sscanf(p, "%f %f %d %d", &a, &b, &c, &d) == 4) {
+                        is_txt = true;
+                    }
+                }
+            }
         }
     }
 
-    if (is_dat) {
+    if (is_dat || is_txt) {
         DatImportError err = DAT_ERR_OK;
+        bool is_zr = false;
         BezierPath imported_dat;
         bezier_path_init(&imported_dat, "curve");
-        if (!bezier_path_import_dat_ex(&imported_dat, file_buf, 0.0f, &err)) {
+        bool import_ok = is_txt
+            ? bezier_path_import_zce_txt(&imported_dat, file_buf, 0.0f, &is_zr, &err)
+            : bezier_path_import_dat_full(&imported_dat, file_buf, 0.0f, &is_zr, &err);
+        if (!import_ok) {
             bezier_path_free(&imported_dat);
             char err_body[512];
             snprintf(err_body, sizeof(err_body),
-                "Failed to import Zuma Deluxe curve path (.dat).\n\n"
+                "Failed to import %s.\n\n"
                 "File: %s\n"
                 "Reason: %s",
+                is_txt ? "Zuma Curve Editor text path (.txt)" : "Zuma curve path (.dat)",
                 file_buf, dat_import_error_to_string(err));
             show_themed_notice_dialog(
                 hwnd,
                 "Import Path Failed - ZuPather",
-                "Invalid Zuma Path Data",
+                is_txt ? "Invalid Zuma Curve Editor Text Data" : "Invalid Zuma Path Data",
                 err_body,
                 540, 260
             );
             return;
         }
 
-        /* If canvas is not open yet, auto-create standard canvas 640x480 */
+        /* If canvas is not open yet, auto-create standard canvas (800x600 for ZR, 640x480 for ZD) */
         if (!g_has_canvas) {
-            g_canvas_w = 640;
-            g_canvas_h = 480;
+            g_canvas_w = is_zr ? 800 : 640;
+            g_canvas_h = is_zr ? 600 : 480;
             g_has_canvas = true;
             const char *base = strrchr(file_buf, '\\');
             if (!base) base = strrchr(file_buf, '/');
@@ -197,6 +222,11 @@ void handle_import_path(HWND hwnd) {
                 memset(&g_paths[p], 0, sizeof(BezierPath));
             }
             g_path_count = 0;
+            if (!g_has_bg_image || is_zr) {
+                g_map_has_skullrot = false;
+                g_map_skullrot = 0.0f;
+                if (g_edit_map_skullrot) ShowWindow(g_edit_map_skullrot, SW_HIDE);
+            }
         } else {
             if (g_path_count >= 10) {
                 bezier_path_free(&imported_dat);
@@ -241,17 +271,23 @@ void handle_import_path(HWND hwnd) {
         update_status_bar();
         undo_snapshot_capture("Import Path");
 
+        const char *fmt_label = is_txt
+            ? (is_zr ? "Zuma Curve Editor text path (.txt, Zuma's Revenge)" : "Zuma Curve Editor text path (.txt, Zuma Deluxe)")
+            : (is_zr ? "Zuma's Revenge curve path (.dat)" : "Zuma Deluxe curve path (.dat)");
+        const char *fmt_title = is_txt
+            ? "Zuma Curve Editor Text Import Succeeded"
+            : (is_zr ? "Zuma's Revenge Path Import Succeeded" : "Zuma Deluxe Path Import Succeeded");
         char msg[512];
         snprintf(msg, sizeof(msg),
-            "Successfully imported Zuma Deluxe curve path (.dat).\n\n"
+            "Successfully imported %s.\n\n"
             "File: %s\n"
             "Track: %s (%d nodes, %d attribute spans, length: %.1f px)",
-            file_buf, g_paths[dest_idx].name, g_paths[dest_idx].node_count,
+            fmt_label, file_buf, g_paths[dest_idx].name, g_paths[dest_idx].node_count,
             g_paths[dest_idx].span_count, g_paths[dest_idx].cache.total_length);
         show_themed_notice_dialog(
             hwnd,
             "Import Complete - ZuPather",
-            "Zuma Deluxe Path Import Succeeded",
+            fmt_title,
             msg,
             540, 260
         );
@@ -447,7 +483,170 @@ void handle_import_svg_path(HWND hwnd) {
     handle_import_path(hwnd);
 }
 
-/* Handle Universal Path Export (.dat & .svg) */
+static void ensure_export_extension(char *file_buf, size_t buf_sz, const char *target_ext) {
+    if (!file_buf || !target_ext) return;
+    char *last_slash = strrchr(file_buf, '\\');
+    char *last_fwd = strrchr(file_buf, '/');
+    char *sep = (last_fwd && (!last_slash || last_fwd > last_slash)) ? last_fwd : last_slash;
+    char *dot = strrchr(file_buf, '.');
+    if (dot && (!sep || dot > sep)) {
+        if (_stricmp(dot, ".dat") == 0 && _stricmp(target_ext, ".dat") != 0) {
+            size_t prefix_len = (size_t)(dot - file_buf);
+            if (prefix_len + strlen(target_ext) + 1 <= buf_sz) {
+                memcpy(dot, target_ext, strlen(target_ext) + 1);
+            }
+        }
+    } else {
+        size_t len = strlen(file_buf);
+        if (len + strlen(target_ext) + 1 <= buf_sz) {
+            memcpy(file_buf + len, target_ext, strlen(target_ext) + 1);
+        }
+    }
+}
+
+static void split_export_dir_base(const char *file_buf,
+                                  char *dir_buf, size_t dir_sz,
+                                  char *base_buf, size_t base_sz,
+                                  char *out_sep) {
+    strncpy(dir_buf, file_buf, dir_sz - 1);
+    dir_buf[dir_sz - 1] = '\0';
+    char *last_back = strrchr(dir_buf, '\\');
+    char *last_fwd = strrchr(dir_buf, '/');
+    char *last_sep = (last_fwd && (!last_back || last_fwd > last_back)) ? last_fwd : last_back;
+    if (out_sep) {
+        *out_sep = (last_sep == last_fwd && last_fwd != NULL) ? '/'
+#ifdef _WIN32
+                 : '\\';
+#else
+                 : '/';
+#endif
+    }
+    if (last_sep) {
+        *last_sep = '\0';
+        strncpy(base_buf, last_sep + 1, base_sz - 1);
+    } else {
+        dir_buf[0] = '.';
+        dir_buf[1] = '\0';
+        strncpy(base_buf, file_buf, base_sz - 1);
+    }
+    base_buf[base_sz - 1] = '\0';
+    char *dot = strrchr(base_buf, '.');
+    if (dot) *dot = '\0';
+    size_t blen = strlen(base_buf);
+    if (blen > 2 && (base_buf[blen - 2] == '-' || base_buf[blen - 2] == '_') && isdigit((unsigned char)base_buf[blen - 1])) {
+        base_buf[blen - 2] = '\0';
+    }
+}
+
+static bool confirm_export_overwrite(HWND hwnd, const char *file_buf, const char *title, const char *desc) {
+    DWORD attrs = GetFileAttributesA(file_buf);
+    bool exists = (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY));
+    if (!exists) return true;
+    char body[512];
+    snprintf(body, sizeof(body),
+        "The selected file already exists.\n\nWould you like to replace it with %s?", desc);
+    return show_themed_confirm_dialog(hwnd, title, "Overwrite Existing File?", body, false);
+}
+
+static bool paths_have_extended_loose(const BezierPath *paths, int count) {
+    for (int i = 0; i < count; ++i) {
+        if (bezier_path_has_extended_loose(&paths[i])) return true;
+    }
+    return false;
+}
+
+static bool check_extreme_export_warnings(HWND hwnd, bool is_zd_binary, const char *fmt_desc) {
+    if (canvas_has_teleport() && !is_warning_suppressed_teleport()) {
+        if (!show_teleport_warning_dialog(hwnd)) return false;
+    }
+    if (canvas_has_zero_clump_trap() && !is_warning_suppressed_clump_trap()) {
+        if (!show_clump_trap_warning_dialog(hwnd)) return false;
+    }
+    if (canvas_has_extended_loose() && !is_warning_suppressed_clump_loose()) {
+        if (!show_clump_loose_warning_dialog(hwnd)) return false;
+    }
+    if (is_zd_binary && canvas_has_extra_priority() && !is_warning_suppressed_priority()) {
+        if (!show_priority_warning_dialog(hwnd)) return false;
+    }
+
+    bool has_full_tp = (g_path_count == 1)
+                     ? bezier_path_has_full_path_teleport(&g_paths[0])
+                     : canvas_has_full_path_teleport();
+    if (has_full_tp && !is_warning_suppressed_extreme_curve()) {
+        char warn_body[1024];
+        snprintf(warn_body, sizeof(warn_body),
+            "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
+            "One or more curve paths being exported contain extreme ball flow configurations:\r\n"
+            " * 100%% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n\r\n"
+            "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
+            "not a functional playable game level.\r\n\r\n"
+            "Do you want to proceed with exporting this %s?",
+            fmt_desc);
+        bool chk_sess = false;
+        bool chk_perm = false;
+        int res = show_themed_choice_dialog_with_checkbox(
+            hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body,
+            "Proceed Anyway", "Cancel", NULL, 620, 0, &chk_sess, &chk_perm
+        );
+        if (chk_sess) g_suppress_warn_extreme_curve_session = true;
+        if (chk_perm) {
+            g_suppress_warn_extreme_curve_perm = true;
+            save_zuma_config();
+        }
+        if (res != 1) return false;
+    }
+    return true;
+}
+
+static bool export_zce_txt_with_speed_sync(BezierPath *paths, int count, const char *filepath, bool as_zr) {
+    float saved_speeds[10] = {0};
+    bool modified[10] = {false};
+    int saved_skull[10];
+    bool skull_mod[10] = {false};
+    int limit = (count < 10) ? count : 10;
+    int map_sr = ((int)roundf(fmodf(g_map_skullrot, 360.0f)) % 360 + 360) % 360;
+    for (int i = 0; i < limit; ++i) {
+        saved_skull[i] = paths[i].skullrot;
+        if (!paths[i].has_zr_params && g_preview_ball_speed > 0.0f) {
+            saved_speeds[i] = paths[i].zr_params.speed;
+            paths[i].zr_params.speed = g_preview_ball_speed;
+            modified[i] = true;
+        }
+        if (as_zr && paths[i].skullrot < 0 && !paths[i].has_zr_params && g_map_has_skullrot) {
+            paths[i].skullrot = map_sr;
+            skull_mod[i] = true;
+        }
+    }
+    bool ok = bezier_paths_export_zce_txt(paths, count, filepath, as_zr);
+    for (int i = 0; i < limit; ++i) {
+        if (modified[i]) paths[i].zr_params.speed = saved_speeds[i];
+        if (skull_mod[i]) paths[i].skullrot = saved_skull[i];
+    }
+    return ok;
+}
+
+static bool export_zr_dat_with_skull_sync(BezierPath *paths, int count, const char *filepath, bool chained) {
+    int saved_skull[10];
+    bool skull_mod[10] = {false};
+    int limit = (count < 10) ? count : 10;
+    int map_sr = ((int)roundf(fmodf(g_map_skullrot, 360.0f)) % 360 + 360) % 360;
+    for (int i = 0; i < limit; ++i) {
+        saved_skull[i] = paths[i].skullrot;
+        if (paths[i].skullrot < 0 && !paths[i].has_zr_params && g_map_has_skullrot) {
+            paths[i].skullrot = map_sr;
+            skull_mod[i] = true;
+        }
+    }
+    bool ok = chained
+        ? bezier_paths_export_zr_dat_chained(paths, count, filepath)
+        : bezier_path_export_zr_dat(&paths[0], filepath);
+    for (int i = 0; i < limit; ++i) {
+        if (skull_mod[i]) paths[i].skullrot = saved_skull[i];
+    }
+    return ok;
+}
+
+/* Handle Universal Path Export (.dat, .txt, .svg, .ai) */
 void handle_export_path(HWND hwnd) {
     if (g_path_count == 0) {
         show_themed_notice_dialog(
@@ -467,11 +666,19 @@ void handle_export_path(HWND hwnd) {
         snprintf(file_buf, sizeof(file_buf), "curve.dat");
     }
 
+    bool default_zr = (g_path_count > 0 && g_paths[0].has_zr_params);
     OPENFILENAMEA ofn;
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd;
-    ofn.lpstrFilter = "Zuma Deluxe Path (*.dat)\0*.dat\0Scalable Vector Graphics (*.svg)\0*.svg\0Adobe Illustrator Path (*.ai;*.eps)\0*.ai;*.eps\0All Files (*.*)\0*.*\0";
+    ofn.lpstrFilter =
+        "Zuma Deluxe Path (*.dat)\0*.dat\0"
+        "Zuma's Revenge Path (*.dat)\0*.dat\0"
+        "Zuma Curve Editor Text Path (*.txt)\0*.txt\0"
+        "Scalable Vector Graphics (*.svg)\0*.svg\0"
+        "Adobe Illustrator Path (*.ai;*.eps)\0*.ai;*.eps\0"
+        "All Files (*.*)\0*.*\0";
+    ofn.nFilterIndex = default_zr ? 2 : 1;
     ofn.lpstrFile = file_buf;
     ofn.nMaxFile = sizeof(file_buf);
     ofn.lpstrDefExt = "dat";
@@ -481,24 +688,22 @@ void handle_export_path(HWND hwnd) {
     if (!GetSaveFileNameA(&ofn)) return;
 
     const char *ext = strrchr(file_buf, '.');
-    bool is_svg = (ext && _stricmp(ext, ".svg") == 0);
-    bool is_ai = (ext && (_stricmp(ext, ".ai") == 0 || _stricmp(ext, ".eps") == 0));
+    bool is_txt = (ext && _stricmp(ext, ".txt") == 0) || (ofn.nFilterIndex == 3);
+    bool is_svg = (!is_txt) && ((ext && _stricmp(ext, ".svg") == 0) || (ofn.nFilterIndex == 4));
+    bool is_ai  = (!is_txt && !is_svg) && ((ext && (_stricmp(ext, ".ai") == 0 || _stricmp(ext, ".eps") == 0)) || (ofn.nFilterIndex == 5));
+    bool is_zr_dat = (!is_txt && !is_svg && !is_ai) && (ofn.nFilterIndex == 2);
+
+    if (is_txt) ensure_export_extension(file_buf, sizeof(file_buf), ".txt");
+    else if (is_svg) ensure_export_extension(file_buf, sizeof(file_buf), ".svg");
+    else if (is_ai && (!ext || _stricmp(ext, ".eps") != 0)) ensure_export_extension(file_buf, sizeof(file_buf), ".ai");
 
     if (is_ai) {
         int cw = (g_has_canvas && g_canvas_w > 0) ? g_canvas_w : 640;
         int ch = (g_has_canvas && g_canvas_h > 0) ? g_canvas_h : 480;
 
-        DWORD attrs = GetFileAttributesA(file_buf);
-        bool file_already_exists = (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY));
-        if (file_already_exists) {
-            bool do_overwrite = show_themed_confirm_dialog(
-                hwnd,
-                "Export Illustrator Path - ZuPather",
-                "Overwrite Existing File?",
-                "The selected file already exists.\n\nWould you like to replace it with the exported Adobe Illustrator curve path?",
-                false
-            );
-            if (!do_overwrite) return;
+        if (!confirm_export_overwrite(hwnd, file_buf, "Export Illustrator Path - ZuPather",
+                                      "the exported Adobe Illustrator curve path")) {
+            return;
         }
 
         if (ai_path_export_to_file(file_buf, g_paths, g_path_count, cw, ch)) {
@@ -528,73 +733,245 @@ void handle_export_path(HWND hwnd) {
         return;
     }
 
-    if (!is_svg) {
-        /* Zuma Deluxe Binary .dat Export */
-        if (canvas_has_teleport() && !is_warning_suppressed_teleport()) {
-            if (!show_teleport_warning_dialog(hwnd)) {
-                return;
-            }
-        }
-        if (canvas_has_zero_clump_trap() && !is_warning_suppressed_clump_trap()) {
-            if (!show_clump_trap_warning_dialog(hwnd)) {
-                return;
-            }
-        }
-        if (canvas_has_extended_loose() && !is_warning_suppressed_clump_loose()) {
-            if (!show_clump_loose_warning_dialog(hwnd)) {
-                return;
-            }
-        }
-        bool has_trap = false;
-        bool has_full_tp = false;
-        if (g_path_count == 1) {
-            has_trap = bezier_path_has_zero_clump_trap(&g_paths[0]);
-            has_full_tp = bezier_path_has_full_path_teleport(&g_paths[0]);
-        } else {
-            has_trap = canvas_has_zero_clump_trap();
-            has_full_tp = canvas_has_full_path_teleport();
-        }
-        if (has_trap || has_full_tp) {
-            if (!is_warning_suppressed_extreme_curve()) {
-                char warn_body[1024];
-                snprintf(warn_body, sizeof(warn_body),
-                    "Testing-Only Curve Path Dynamics Detected!\r\n\r\n"
-                    "One or more curve paths being exported contain extreme ball dynamics:\r\n"
-                    "%s%s\r\n"
-                    "NOTE: This feature is intended strictly for TESTING and CHAOS EXPERIMENTS, "
-                    "not a functional playable game level.\r\n\r\n"
-                    "Do you want to proceed with exporting this Zuma Deluxe binary path (.dat)?",
-                    has_trap ? " * Clump = -1.00 (0.0 px Spacing / Ball Trap): Balls get trapped permanently at this point (Practical Length = Infinity).\r\n" : "",
-                    has_full_tp ? " * 100% Full-Path Teleport: Path Start and End/Skull collide immediately upon launch (Practical Length = 0 / Instant Loss).\r\n" : "");
-                bool chk_sess = false;
-                bool chk_perm = false;
-                int res = show_themed_choice_dialog_with_checkbox(
-                    hwnd, "Testing-Only Curve Dynamics", "Extreme Curve Warning", warn_body,
-                    "Proceed Anyway", "Cancel", NULL, 620, 0, &chk_sess, &chk_perm
-                );
-                if (chk_sess) g_suppress_warn_extreme_curve_session = true;
-                if (chk_perm) {
-                    g_suppress_warn_extreme_curve_perm = true;
-                    save_zuma_config();
+    if (is_txt) {
+        if (!check_extreme_export_warnings(hwnd, false, "Zuma Curve Editor text path (.txt)")) return;
+
+        if (g_path_count > 1) {
+            char choice_body[512];
+            snprintf(choice_body, sizeof(choice_body),
+                "This project contains %d curve tracks.\n\n"
+                "Choose 'Chain as Warp' to combine all tracks with '=======' teleport separators in one .txt file,\n"
+                "or 'Separate Tracks' to save [name]-1.txt .. [name]-%d.txt.",
+                g_path_count, g_path_count);
+            int mode = show_themed_choice_dialog(
+                hwnd,
+                "Export Multi-Track Text Path - ZuPather",
+                "Multi-Track Text Export Mode",
+                choice_body,
+                "Chain as Warp",
+                "Separate Tracks",
+                "Cancel"
+            );
+            if (mode == 0) return;
+
+            if (mode == 1) {
+                if (!confirm_export_overwrite(hwnd, file_buf, "Export Text Path - ZuPather",
+                                              "the chained Zuma Curve Editor text path")) {
+                    return;
                 }
-                if (res != 1) {
+                if (!export_zce_txt_with_speed_sync(g_paths, g_path_count, file_buf, true)) {
+                    show_themed_notice_dialog(
+                        hwnd,
+                        "Export Failed - ZuPather",
+                        "File Write Error",
+                        "Failed to write Zuma Curve Editor text path (.txt).\n\nPlease check write permissions for the target folder.",
+                        520, 250
+                    );
+                    return;
+                }
+                bool has_ext_loose = paths_have_extended_loose(g_paths, g_path_count);
+                char msg[1024];
+                snprintf(msg, sizeof(msg),
+                    "Export complete.\n\n"
+                    "Chained %d curve tracks into 1 Zuma Curve Editor text path (.txt) using '=======' warp bridges.\n\n"
+                    "File: %s%s",
+                    g_path_count, file_buf,
+                    has_ext_loose ? "\n\nClump Spacing Note: Continuous loose Clump >= 40.7 px (e.g. 128 / 256 / 1000 px) was clamped to Zuma's Revenge's native 8-bit delta limit (~40.6 - 57.5 px). Instant Teleportation (+1.00) and Clump < 40.7 px remain exact." : "");
+                show_themed_notice_dialog(hwnd, "Export Complete - ZuPather", "Text Path Export Succeeded", msg, 580, has_ext_loose ? 340 : 270);
+                return;
+            }
+
+            char dir_buf[MAX_PATH], base_buf[MAX_PATH];
+            char sep = '/';
+            split_export_dir_base(file_buf, dir_buf, sizeof(dir_buf), base_buf, sizeof(base_buf), &sep);
+            for (int p = 0; p < g_path_count; ++p) {
+                char track_path[MAX_PATH];
+                snprintf(track_path, sizeof(track_path), "%s%c%s-%d.txt", dir_buf, sep, base_buf, p + 1);
+                bool as_zr = g_paths[p].has_zr_params || bezier_path_has_teleport(&g_paths[p]);
+                if (!export_zce_txt_with_speed_sync(&g_paths[p], 1, track_path, as_zr)) {
+                    char err_msg[512];
+                    snprintf(err_msg, sizeof(err_msg),
+                        "Failed to export multi-track text path file.\n\nFile: %s", track_path);
+                    show_themed_notice_dialog(hwnd, "Export Failed - ZuPather", "File Write Error", err_msg, 520, 250);
                     return;
                 }
             }
+            bool has_ext_loose = paths_have_extended_loose(g_paths, g_path_count);
+            char msg[1024];
+            snprintf(msg, sizeof(msg),
+                "Multi-track export complete.\n\n"
+                "Exported %d Zuma Curve Editor text tracks (.txt).\n\n"
+                "Directory: %s\n"
+                "Files: %s-1.txt ... %s-%d.txt%s",
+                g_path_count, dir_buf, base_buf, base_buf, g_path_count,
+                has_ext_loose ? "\n\nClump Spacing Note: Continuous loose Clump >= 40.7 px (e.g. 128 / 256 / 1000 px) was clamped to Zuma's Revenge's native 8-bit delta limit (~40.6 - 57.5 px). Instant Teleportation (+1.00) and Clump < 40.7 px remain exact." : "");
+            show_themed_notice_dialog(hwnd, "Export Complete - ZuPather", "Multi-Track Text Export Succeeded", msg, 580, has_ext_loose ? 340 : 270);
+            return;
+        } else {
+            bool has_tp = bezier_path_has_teleport(&g_paths[0]);
+            bool as_zr = g_paths[0].has_zr_params || has_tp;
+            if (!as_zr) {
+                int fmt_choice = show_themed_choice_dialog(
+                    hwnd,
+                    "Export Text Path Profile - ZuPather",
+                    "Select Zuma Curve Editor Header",
+                    "Choose the target game header profile for the exported .txt path:\n\n"
+                    "  * Zuma Deluxe (zd): 640x480 coordinate metadata.\n"
+                    "  * Zuma's Revenge (zr): 800x600 metadata + powerup table.",
+                    "Zuma Deluxe (zd)",
+                    "Zuma's Revenge (zr)",
+                    "Cancel"
+                );
+                if (fmt_choice == 0) return;
+                as_zr = (fmt_choice == 2);
+            }
+            if (!confirm_export_overwrite(hwnd, file_buf, "Export Text Path - ZuPather",
+                                          "the exported Zuma Curve Editor text path")) {
+                return;
+            }
+            if (!export_zce_txt_with_speed_sync(&g_paths[0], 1, file_buf, as_zr)) {
+                show_themed_notice_dialog(
+                    hwnd,
+                    "Export Failed - ZuPather",
+                    "File Write Error",
+                    "Failed to write Zuma Curve Editor text path (.txt).\n\nPlease check write permissions for the target folder.",
+                    520, 250
+                );
+                return;
+            }
+            bool has_ext_loose = bezier_path_has_extended_loose(&g_paths[0]);
+            char msg[1024];
+            snprintf(msg, sizeof(msg),
+                "Export complete.\n\n"
+                "Successfully exported curve path to Zuma Curve Editor text format (.txt, %s).\n\n"
+                "File: %s\n"
+                "Nodes: %d, Spans: %d, Length: %.1f px%s",
+                as_zr ? "zr" : "zd", file_buf, g_paths[0].node_count, g_paths[0].span_count, g_paths[0].cache.total_length,
+                (as_zr && has_ext_loose) ? "\n\nClump Spacing Note: Continuous loose Clump >= 40.7 px (e.g. 128 / 256 / 1000 px) was clamped to Zuma's Revenge's native 8-bit delta limit (~40.6 - 57.5 px). Instant Teleportation (+1.00) and Clump < 40.7 px remain exact." : "");
+            show_themed_notice_dialog(hwnd, "Export Complete - ZuPather", "Text Path Export Succeeded", msg, 580, (as_zr && has_ext_loose) ? 350 : 270);
+            return;
         }
+    }
+
+    if (is_zr_dat) {
+        if (!check_extreme_export_warnings(hwnd, false, "Zuma's Revenge binary path (.dat)")) return;
 
         if (g_path_count == 1) {
-            DWORD attrs = GetFileAttributesA(file_buf);
-            bool file_already_exists = (attrs != INVALID_FILE_ATTRIBUTES && !(attrs & FILE_ATTRIBUTE_DIRECTORY));
-            if (file_already_exists) {
-                bool do_overwrite = show_themed_confirm_dialog(
+            if (!confirm_export_overwrite(hwnd, file_buf, "Export Zuma's Revenge Path - ZuPather",
+                                          "the exported Zuma's Revenge curve path")) {
+                return;
+            }
+            if (!export_zr_dat_with_skull_sync(&g_paths[0], 1, file_buf, false)) {
+                show_themed_notice_dialog(
                     hwnd,
-                    "Export Zuma Path - ZuPather",
-                    "Overwrite Existing File?",
-                    "The selected file already exists.\n\nWould you like to replace it with the exported Zuma Deluxe curve path?",
-                    false
+                    "Export Failed - ZuPather",
+                    "File Write Error",
+                    "Failed to write Zuma's Revenge binary path (.dat).\n\nPlease check write permissions or disk space for the target folder.",
+                    520, 250
                 );
-                if (!do_overwrite) return;
+                return;
+            }
+            bool has_tp = bezier_path_has_teleport(&g_paths[0]);
+            bool has_ext_loose = bezier_path_has_extended_loose(&g_paths[0]);
+            char msg[1024];
+            snprintf(msg, sizeof(msg),
+                "Export complete.\n\n"
+                "Successfully exported 1 curve path to Zuma's Revenge CURV v15 binary format (.dat).\n\n"
+                "File: %s\n"
+                "Nodes: %d, Spans: %d, Length: %.1f px%s%s",
+                file_buf, g_paths[0].node_count, g_paths[0].span_count, g_paths[0].cache.total_length,
+                has_tp ? "\n\nNative Warp Bridges: Teleportation (+1.00) spans were encoded as native CURV v15 warp keyframes (compatible with Zuma's Revenge & Zuma Curve Editor)." : "",
+                has_ext_loose ? "\n\nClump Spacing Note: Continuous loose Clump >= 40.7 px (e.g. 128 / 256 / 1000 px) was clamped to Zuma's Revenge's native 8-bit delta limit (~40.6 - 57.5 px). Instant Teleportation (+1.00) and Clump < 40.7 px remain exact." : "");
+            show_themed_notice_dialog(
+                hwnd,
+                "Export Complete - ZuPather",
+                "Zuma's Revenge Export Succeeded",
+                msg,
+                600, (has_tp && has_ext_loose) ? 390 : ((has_tp || has_ext_loose) ? 340 : 270)
+            );
+            return;
+        }
+
+        char dir_buf[MAX_PATH], base_buf[MAX_PATH];
+        char sep = '/';
+        split_export_dir_base(file_buf, dir_buf, sizeof(dir_buf), base_buf, sizeof(base_buf), &sep);
+
+        char choice_body[600];
+        snprintf(choice_body, sizeof(choice_body),
+            "This project contains %d curve tracks.\n\n"
+            "Choose 'Chain as Warp' to combine all tracks into a single Zuma's Revenge .dat file using native warp keyframes,\n"
+            "or 'Separate Tracks' to export %s-1.dat .. %s-%d.dat.",
+            g_path_count, base_buf, base_buf, g_path_count);
+        int mode = show_themed_choice_dialog(
+            hwnd,
+            "Export Multi-Track Zuma's Revenge Path - ZuPather",
+            "Multi-Track Export Mode",
+            choice_body,
+            "Chain as Warp",
+            "Separate Tracks",
+            "Cancel"
+        );
+        if (mode == 0) return;
+
+        if (mode == 1) {
+            if (!confirm_export_overwrite(hwnd, file_buf, "Export Zuma's Revenge Path - ZuPather",
+                                          "the chained Zuma's Revenge curve path")) {
+                return;
+            }
+            if (!export_zr_dat_with_skull_sync(g_paths, g_path_count, file_buf, true)) {
+                show_themed_notice_dialog(
+                    hwnd,
+                    "Export Failed - ZuPather",
+                    "File Write Error",
+                    "Failed to write chained Zuma's Revenge binary path (.dat).",
+                    520, 250
+                );
+                return;
+            }
+            bool has_ext_loose = paths_have_extended_loose(g_paths, g_path_count);
+            char msg[1024];
+            snprintf(msg, sizeof(msg),
+                "Export complete.\n\n"
+                "Chained %d tracks into 1 Zuma's Revenge CURV v15 binary path (.dat) with native warp bridges.\n\n"
+                "File: %s%s",
+                g_path_count, file_buf,
+                has_ext_loose ? "\n\nClump Spacing Note: Continuous loose Clump >= 40.7 px (e.g. 128 / 256 / 1000 px) was clamped to Zuma's Revenge's native 8-bit delta limit (~40.6 - 57.5 px). Instant Teleportation (+1.00) and Clump < 40.7 px remain exact." : "");
+            show_themed_notice_dialog(hwnd, "Export Complete - ZuPather", "Zuma's Revenge Export Succeeded", msg, 580, has_ext_loose ? 350 : 280);
+            return;
+        }
+
+        for (int p = 0; p < g_path_count; ++p) {
+            char track_path[MAX_PATH];
+            snprintf(track_path, sizeof(track_path), "%s%c%s-%d.dat", dir_buf, sep, base_buf, p + 1);
+            if (!export_zr_dat_with_skull_sync(&g_paths[p], 1, track_path, false)) {
+                char err_msg[512];
+                snprintf(err_msg, sizeof(err_msg),
+                    "Failed to export Zuma's Revenge track file.\n\nFile: %s", track_path);
+                show_themed_notice_dialog(hwnd, "Export Failed - ZuPather", "File Write Error", err_msg, 520, 250);
+                return;
+            }
+        }
+        bool has_ext_loose = paths_have_extended_loose(g_paths, g_path_count);
+        char msg[1024];
+        snprintf(msg, sizeof(msg),
+            "Multi-track export complete.\n\n"
+            "Exported %d curve tracks to Zuma's Revenge CURV v15 binary format (.dat).\n\n"
+            "Directory: %s\n"
+            "Files: %s-1.dat ... %s-%d.dat%s",
+            g_path_count, dir_buf, base_buf, base_buf, g_path_count,
+            has_ext_loose ? "\n\nClump Spacing Note: Continuous loose Clump >= 40.7 px (e.g. 128 / 256 / 1000 px) was clamped to Zuma's Revenge's native 8-bit delta limit (~40.6 - 57.5 px). Instant Teleportation (+1.00) and Clump < 40.7 px remain exact." : "");
+        show_themed_notice_dialog(hwnd, "Export Complete - ZuPather", "Multi-Track Zuma's Revenge Export Succeeded", msg, 600, has_ext_loose ? 350 : 280);
+        return;
+    }
+
+    if (!is_svg) {
+        /* Zuma Deluxe Binary .dat Export */
+        if (!check_extreme_export_warnings(hwnd, true, "Zuma Deluxe binary path (.dat)")) return;
+
+        if (g_path_count == 1) {
+            if (!confirm_export_overwrite(hwnd, file_buf, "Export Zuma Path - ZuPather",
+                                          "the exported Zuma Deluxe curve path")) {
+                return;
             }
 
             if (!bezier_path_export_dat(&g_paths[0], file_buf)) {
@@ -641,24 +1018,8 @@ void handle_export_path(HWND hwnd) {
             /* Multi-track export: export each track as [basename]-%d.dat */
             char dir_buf[MAX_PATH];
             char base_buf[MAX_PATH];
-            strncpy(dir_buf, file_buf, sizeof(dir_buf) - 1);
-            char *last_sep = strrchr(dir_buf, '\\');
-            if (!last_sep) last_sep = strrchr(dir_buf, '/');
-            if (last_sep) {
-                *last_sep = '\0';
-                strncpy(base_buf, last_sep + 1, sizeof(base_buf) - 1);
-            } else {
-                dir_buf[0] = '.'; dir_buf[1] = '\0';
-                strncpy(base_buf, file_buf, sizeof(base_buf) - 1);
-            }
-            char *dot = strrchr(base_buf, '.');
-            if (dot) *dot = '\0';
-
-            /* Strip trailing -1 or _1 if user included it in filename */
-            size_t blen = strlen(base_buf);
-            if (blen > 2 && (base_buf[blen - 2] == '-' || base_buf[blen - 2] == '_') && isdigit((unsigned char)base_buf[blen - 1])) {
-                base_buf[blen - 2] = '\0';
-            }
+            char sep = '/';
+            split_export_dir_base(file_buf, dir_buf, sizeof(dir_buf), base_buf, sizeof(base_buf), &sep);
 
             char confirm_msg[600];
             snprintf(confirm_msg, sizeof(confirm_msg),
@@ -684,7 +1045,7 @@ void handle_export_path(HWND hwnd) {
             char failed_file[MAX_PATH] = {0};
             for (int p = 0; p < g_path_count; ++p) {
                 char track_path[MAX_PATH];
-                snprintf(track_path, sizeof(track_path), "%s\\%s-%d.dat", dir_buf, base_buf, p + 1);
+                snprintf(track_path, sizeof(track_path), "%s%c%s-%d.dat", dir_buf, sep, base_buf, p + 1);
                 if (!bezier_path_export_dat(&g_paths[p], track_path)) {
                     all_ok = false;
                     strncpy(failed_file, track_path, sizeof(failed_file) - 1);
@@ -986,6 +1347,35 @@ void compact_empty_paths(void) {
     }
 }
 
+static bool zp_extract_tag_attr(const char *tag, const char *attr_name, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return false;
+    out[0] = '\0';
+    if (!tag || !attr_name || !attr_name[0]) return false;
+    const char *tag_end = strchr(tag, '>');
+    size_t nlen = strlen(attr_name);
+    const char *p = tag;
+    while (*p && (!tag_end || p < tag_end)) {
+        const char *hit = strstr(p, attr_name);
+        if (!hit || (tag_end && hit >= tag_end)) return false;
+        if (hit > tag && (isalnum((unsigned char)hit[-1]) || hit[-1] == '_')) {
+            p = hit + nlen;
+            continue;
+        }
+        if (hit[nlen] == '=' && hit[nlen + 1] == '"') {
+            const char *v = hit + nlen + 2;
+            const char *q = strchr(v, '"');
+            if (!q || (tag_end && q > tag_end)) return false;
+            size_t len = (size_t)(q - v);
+            if (len >= out_sz) len = out_sz - 1;
+            memcpy(out, v, len);
+            out[len] = '\0';
+            return true;
+        }
+        p = hit + nlen;
+    }
+    return false;
+}
+
 bool save_canvas_settings_xml(
     const char *folder_path,
     const char *canvas_name,
@@ -1064,6 +1454,9 @@ bool save_canvas_settings_xml(
         }
     }
     fprintf(f, " dispname=\"%s\" gx=\"%d\" gy=\"%d\"", safe_title, g_frog_gx, g_frog_gy);
+    if (g_map_custom_dir[0]) {
+        fprintf(f, " dir=\"%s\"", g_map_custom_dir);
+    }
     if (g_map_has_skullrot) {
         int sr = ((int)roundf(fmodf(g_map_skullrot, 360.0f)) % 360 + 360) % 360;
         fprintf(f, " skullrot=\"%d\"", sr);
@@ -1089,11 +1482,19 @@ bool save_canvas_settings_xml(
         fprintf(f, " huerot=\"%s\"", huerot_buf);
     }
     fprintf(f, ">\n");
+    for (int v = 0; v < g_level_variant_count; ++v) {
+        if (!g_level_variants[v].id[0]) continue;
+        fprintf(f, "        <Variant id=\"%s\"", g_level_variants[v].id);
+        if (g_level_variants[v].dispname[0])  fprintf(f, " dispname=\"%s\"", g_level_variants[v].dispname);
+        if (g_level_variants[v].thumbnail[0]) fprintf(f, " thumbnail=\"%s\"", g_level_variants[v].thumbnail);
+        if (g_level_variants[v].image[0])     fprintf(f, " image=\"%s\"", g_level_variants[v].image);
+        fprintf(f, " />\n");
+    }
     fprintf(f, "        <!-- Zuma Deluxe Visual Elements (Child tags: BackgroundAlpha -> Sprite/Cutout in (pri, XML order) -> TreasurePoint) -->\n");
 
     if (g_bg_alpha_count > 0) {
         for (int i = 0; i < g_bg_alpha_count; ++i) {
-            char ba_name[64];
+            char ba_name[128];
             if (g_bg_alphas[i].image_name[0]) {
                 strncpy(ba_name, g_bg_alphas[i].image_name, sizeof(ba_name) - 1);
                 ba_name[sizeof(ba_name) - 1] = '\0';
@@ -1104,8 +1505,13 @@ bool save_canvas_settings_xml(
             }
             /* In XML, the image attribute MUST NOT have a leading underscore */
             const char *xml_img = (ba_name[0] == '_') ? (ba_name + 1) : ba_name;
-            fprintf(f, "        <BackgroundAlpha image=\"%s\" x=\"%d\" y=\"%d\" vx=\"%d\" vy=\"%d\" />\n",
-                    xml_img, g_bg_alphas[i].x, g_bg_alphas[i].y, g_bg_alphas[i].vx, g_bg_alphas[i].vy);
+            if (g_bg_alphas[i].when_expr[0]) {
+                fprintf(f, "        <BackgroundAlpha image=\"%s\" x=\"%d\" y=\"%d\" vx=\"%d\" vy=\"%d\" when=\"%s\" />\n",
+                        xml_img, g_bg_alphas[i].x, g_bg_alphas[i].y, g_bg_alphas[i].vx, g_bg_alphas[i].vy, g_bg_alphas[i].when_expr);
+            } else {
+                fprintf(f, "        <BackgroundAlpha image=\"%s\" x=\"%d\" y=\"%d\" vx=\"%d\" vy=\"%d\" />\n",
+                        xml_img, g_bg_alphas[i].x, g_bg_alphas[i].y, g_bg_alphas[i].vx, g_bg_alphas[i].vy);
+            }
         }
     } else {
         fprintf(f, "        <!-- <BackgroundAlpha image=\"water\" x=\"0\" y=\"0\" vx=\"0\" vy=\"1\" /> -->\n");
@@ -1147,29 +1553,49 @@ bool save_canvas_settings_xml(
         for (int w = 0; w < w_count; ++w) {
             if (w_items[w].type == 1) {
                 int i = w_items[w].idx;
-                char sp_name[64];
+                char sp_name[128];
                 int pri = overlay_effective_pri(g_sprites[i].pri);
                 if (g_sprites[i].image_name[0]) {
                     strncpy(sp_name, g_sprites[i].image_name, sizeof(sp_name) - 1);
                     sp_name[sizeof(sp_name) - 1] = '\0';
                 } else if (pri >= 10) {
-                    snprintf(sp_name, sizeof(sp_name), "overlay");
-                } else if (g_sprite_count == 1) {
-                    snprintf(sp_name, sizeof(sp_name), "sprite");
+                    int ov_tot = 0, ov_ord = 0;
+                    for (int k = 0; k < g_sprite_count; ++k) {
+                        if (overlay_effective_pri(g_sprites[k].pri) >= 10) {
+                            ov_tot++;
+                            if (k <= i) ov_ord++;
+                        }
+                    }
+                    if (ov_tot <= 1) snprintf(sp_name, sizeof(sp_name), "overlay");
+                    else snprintf(sp_name, sizeof(sp_name), "overlay%d", ov_ord);
                 } else {
-                    snprintf(sp_name, sizeof(sp_name), "sprite%d", i + 1);
+                    int sp_tot = 0, sp_ord = 0;
+                    for (int k = 0; k < g_sprite_count; ++k) {
+                        if (overlay_effective_pri(g_sprites[k].pri) < 10) {
+                            sp_tot++;
+                            if (k <= i) sp_ord++;
+                        }
+                    }
+                    if (sp_tot <= 1) snprintf(sp_name, sizeof(sp_name), "sprite");
+                    else snprintf(sp_name, sizeof(sp_name), "sprite%d", sp_ord);
                 }
+                fprintf(f, "        <Sprite pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\"", pri, sp_name, g_sprites[i].x, g_sprites[i].y);
                 if (g_sprites[i].blend_mode > 0 && g_sprites[i].blend_mode < BLEND_MODE_COUNT) {
                     const char *bkey = get_zuma_blend_mode_xml_key(g_sprites[i].blend_mode);
-                    fprintf(f, "        <Sprite pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" blend=\"%s\" />\n",
-                            pri, sp_name, g_sprites[i].x, g_sprites[i].y, bkey);
-                } else {
-                    fprintf(f, "        <Sprite pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
-                            pri, sp_name, g_sprites[i].x, g_sprites[i].y);
+                    fprintf(f, " blend=\"%s\"", bkey);
                 }
+                if (g_sprites[i].opacity >= 0.0f && g_sprites[i].opacity < 0.999f) {
+                    char op_buf[32];
+                    format_xml_float(op_buf, sizeof(op_buf), (double)g_sprites[i].opacity);
+                    fprintf(f, " opacity=\"%s\"", op_buf);
+                }
+                if (g_sprites[i].when_expr[0]) {
+                    fprintf(f, " when=\"%s\"", g_sprites[i].when_expr);
+                }
+                fprintf(f, " />\n");
             } else {
                 int i = w_items[w].idx;
-                char co_name[64];
+                char co_name[128];
                 if (g_cutouts[i].image_name[0]) {
                     strncpy(co_name, g_cutouts[i].image_name, sizeof(co_name) - 1);
                     co_name[sizeof(co_name) - 1] = '\0';
@@ -1181,8 +1607,13 @@ bool save_canvas_settings_xml(
                 int pri = overlay_effective_pri(g_cutouts[i].pri);
                 /* In ZuCompleluxe / zumapriolayer.dll, Cutout does NOT support blend modes.
                  * Blend modes are only valid on <Sprite>. Write standard Cutout tag without blend attribute. */
-                fprintf(f, "        <Cutout pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
-                        pri, co_name, g_cutouts[i].x, g_cutouts[i].y);
+                if (g_cutouts[i].when_expr[0]) {
+                    fprintf(f, "        <Cutout pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" when=\"%s\" />\n",
+                            pri, co_name, g_cutouts[i].x, g_cutouts[i].y, g_cutouts[i].when_expr);
+                } else {
+                    fprintf(f, "        <Cutout pri=\"%d\" image=\"%s\" x=\"%d\" y=\"%d\" />\n",
+                            pri, co_name, g_cutouts[i].x, g_cutouts[i].y);
+                }
             }
         }
     }
@@ -1195,9 +1626,16 @@ bool save_canvas_settings_xml(
 
     if (g_treasure_point_count > 0) {
         for (int i = 0; i < g_treasure_point_count; ++i) {
-            fprintf(f, "        <TreasurePoint x=\"%d\" y=\"%d\" dist1=\"%d\" />\n",
-                    g_treasure_points[i].x, g_treasure_points[i].y,
-                    g_treasure_points[i].dist1 > 0 ? g_treasure_points[i].dist1 : 35);
+            if (g_treasure_points[i].when_expr[0]) {
+                fprintf(f, "        <TreasurePoint x=\"%d\" y=\"%d\" dist1=\"%d\" when=\"%s\" />\n",
+                        g_treasure_points[i].x, g_treasure_points[i].y,
+                        g_treasure_points[i].dist1 > 0 ? g_treasure_points[i].dist1 : 35,
+                        g_treasure_points[i].when_expr);
+            } else {
+                fprintf(f, "        <TreasurePoint x=\"%d\" y=\"%d\" dist1=\"%d\" />\n",
+                        g_treasure_points[i].x, g_treasure_points[i].y,
+                        g_treasure_points[i].dist1 > 0 ? g_treasure_points[i].dist1 : 35);
+            }
         }
     } else {
         fprintf(f, "        <!-- <TreasurePoint x=\"100\" y=\"100\" dist1=\"35\" /> -->\n");
@@ -1309,19 +1747,20 @@ void prune_unregistered_canvas_files(const char *folder_path, const char *safe_n
             char *q1 = img_attr + 7;
             char *q2 = strchr(q1, '"');
             if (q2 && q2 < tag_end) {
-                char iname[64];
+                char iname[128];
                 size_t l = q2 - q1;
                 if (l >= sizeof(iname)) l = sizeof(iname) - 1;
                 strncpy(iname, q1, l);
                 iname[l] = '\0';
                 const char *clean = (iname[0] == '_') ? (iname + 1) : iname;
-
-                for (int e = 0; e < 6; ++e) {
-                    char fn1[MAX_PATH], fn2[MAX_PATH];
-                    snprintf(fn1, sizeof(fn1), "_%s.%s", clean, img_exts[e]);
-                    snprintf(fn2, sizeof(fn2), "%s.%s", clean, img_exts[e]);
-                    if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn1, MAX_PATH - 1);
-                    if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn2, MAX_PATH - 1);
+                if (!zupather_is_custom_asset_path(clean)) {
+                    for (int e = 0; e < 6; ++e) {
+                        char fn1[MAX_PATH], fn2[MAX_PATH];
+                        snprintf(fn1, sizeof(fn1), "_%s.%s", clean, img_exts[e]);
+                        snprintf(fn2, sizeof(fn2), "%s.%s", clean, img_exts[e]);
+                        if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn1, MAX_PATH - 1);
+                        if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn2, MAX_PATH - 1);
+                    }
                 }
             }
         }
@@ -1339,17 +1778,18 @@ void prune_unregistered_canvas_files(const char *folder_path, const char *safe_n
             char *q1 = img_attr + 7;
             char *q2 = strchr(q1, '"');
             if (q2 && q2 < tag_end) {
-                char iname[64];
+                char iname[128];
                 size_t l = q2 - q1;
                 if (l >= sizeof(iname)) l = sizeof(iname) - 1;
                 strncpy(iname, q1, l);
                 iname[l] = '\0';
                 const char *clean = (iname[0] == '_') ? (iname + 1) : iname;
-
-                for (int e = 0; e < 6; ++e) {
-                    char fn[MAX_PATH];
-                    snprintf(fn, sizeof(fn), "%s.%s", clean, img_exts[e]);
-                    if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn, MAX_PATH - 1);
+                if (!zupather_is_custom_asset_path(clean)) {
+                    for (int e = 0; e < 6; ++e) {
+                        char fn[MAX_PATH];
+                        snprintf(fn, sizeof(fn), "%s.%s", clean, img_exts[e]);
+                        if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn, MAX_PATH - 1);
+                    }
                 }
             }
         }
@@ -1369,23 +1809,45 @@ void prune_unregistered_canvas_files(const char *folder_path, const char *safe_n
             char *q1 = img_attr + 7;
             char *q2 = strchr(q1, '"');
             if (q2 && q2 < tag_end) {
-                char iname[64];
+                char iname[128];
                 size_t l = q2 - q1;
                 if (l >= sizeof(iname)) l = sizeof(iname) - 1;
                 strncpy(iname, q1, l);
                 iname[l] = '\0';
                 const char *clean = (iname[0] == '_') ? (iname + 1) : iname;
-
-                for (int e = 0; e < 6; ++e) {
-                    char fn1[MAX_PATH], fn2[MAX_PATH];
-                    snprintf(fn1, sizeof(fn1), "_%s.%s", clean, img_exts[e]);
-                    snprintf(fn2, sizeof(fn2), "%s.%s", clean, img_exts[e]);
-                    if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn1, MAX_PATH - 1);
-                    if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn2, MAX_PATH - 1);
+                if (!zupather_is_custom_asset_path(clean)) {
+                    for (int e = 0; e < 6; ++e) {
+                        char fn1[MAX_PATH], fn2[MAX_PATH];
+                        snprintf(fn1, sizeof(fn1), "_%s.%s", clean, img_exts[e]);
+                        snprintf(fn2, sizeof(fn2), "%s.%s", clean, img_exts[e]);
+                        if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn1, MAX_PATH - 1);
+                        if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn2, MAX_PATH - 1);
+                    }
                 }
             }
         }
         ba_ptr = tag_end + 1;
+    }
+
+    /* 8. Variant tags: <Variant ... thumbnail="..." image="..." /> */
+    char *var_ptr = xml_content;
+    while ((var_ptr = strstr(var_ptr, "<Variant")) != NULL) {
+        char *tag_end = strchr(var_ptr, '>');
+        if (!tag_end) break;
+        const char *v_attrs[2] = { "image", "thumbnail" };
+        for (int a = 0; a < 2; ++a) {
+            char vbuf[128] = {0};
+            if (zp_extract_tag_attr(var_ptr, v_attrs[a], vbuf, sizeof(vbuf)) && vbuf[0] &&
+                !zupather_is_custom_asset_path(vbuf)) {
+                if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], vbuf, MAX_PATH - 1);
+                for (int e = 0; e < 6; ++e) {
+                    char fn[MAX_PATH];
+                    snprintf(fn, sizeof(fn), "%s.%s", vbuf, img_exts[e]);
+                    if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn, MAX_PATH - 1);
+                }
+            }
+        }
+        var_ptr = tag_end + 1;
     }
 
     free(xml_content);
@@ -1592,6 +2054,8 @@ bool load_canvas_settings_xml(
             if (out_coins != NULL || out_cutouts != NULL || out_sprites != NULL || out_bgalphas != NULL) {
                 reset_map_and_dev_attributes();
 
+                zp_extract_tag_attr(gfx_tag, "dir", g_map_custom_dir, sizeof(g_map_custom_dir));
+
                 char *sk_attr = strstr(gfx_tag, "skullrot=\"");
                 if (sk_attr) {
                     g_map_has_skullrot = true;
@@ -1653,6 +2117,25 @@ bool load_canvas_settings_xml(
                     g_dev_has_partime = true;
                     g_dev_partime = atoi(pt_attr + 9);
                 }
+                char vars_buf[512] = {0};
+                if (zp_extract_tag_attr(gfx_tag, "vars", vars_buf, sizeof(vars_buf))) {
+                    zupather_parse_vars_attr(vars_buf);
+                }
+                if (zp_extract_tag_attr(gfx_tag, "variants", vars_buf, sizeof(vars_buf))) {
+                    zupather_parse_vars_attr(vars_buf);
+                }
+            }
+        }
+
+        /* Zuma Deluxe / ZuCompleluxe <Variant> tag detection */
+        char *var_tag = strstr(p, "<Variant");
+        if (var_tag && !strstr(p, "<!--") && (out_coins != NULL || out_cutouts != NULL || out_sprites != NULL || out_bgalphas != NULL)) {
+            char vid[64] = {0}, vdisp[64] = {0}, vthumb[128] = {0}, vimg[128] = {0};
+            if (zp_extract_tag_attr(var_tag, "id", vid, sizeof(vid)) && vid[0]) {
+                zp_extract_tag_attr(var_tag, "dispname", vdisp, sizeof(vdisp));
+                zp_extract_tag_attr(var_tag, "thumbnail", vthumb, sizeof(vthumb));
+                zp_extract_tag_attr(var_tag, "image", vimg, sizeof(vimg));
+                zupather_find_or_add_variant(vid, vdisp, vthumb, vimg);
             }
         }
 
@@ -1665,13 +2148,15 @@ bool load_canvas_settings_xml(
             char *vy_attr = strstr(ba_tag, "vy=\"");
             char *p_attr = strstr(ba_tag, "pri=\"");
             char *img_attr = strstr(ba_tag, "image=\"");
+            char bwhen[128] = {0};
+            zp_extract_tag_attr(ba_tag, "when", bwhen, sizeof(bwhen));
             if (x_attr && y_attr) {
                 int bx = atoi(x_attr + 3);
                 int by = atoi(y_attr + 3);
                 int bvx = vx_attr ? atoi(vx_attr + 4) : 0;
                 int bvy = vy_attr ? atoi(vy_attr + 4) : 0;
                 int bpri = p_attr ? atoi(p_attr + 5) : 1;
-                char bimg[64] = "quake";
+                char bimg[128] = "quake";
                 if (img_attr) {
                     char *q = strchr(img_attr + 7, '"');
                     if (q) {
@@ -1692,6 +2177,8 @@ bool load_canvas_settings_xml(
                     ba->vy = bvy;
                     ba->pri = (bpri >= 0 && bpri <= 99) ? bpri : 1;
                     strncpy(ba->image_name, bimg, sizeof(ba->image_name) - 1);
+                    strncpy(ba->when_expr, bwhen, sizeof(ba->when_expr) - 1);
+                    if (bwhen[0]) zupather_register_variants_from_when(bwhen);
                 }
                 if (out_bgalpha_count) {
                     (*out_bgalpha_count)++;
@@ -1715,7 +2202,7 @@ bool load_canvas_settings_xml(
                 int cx = atoi(x_attr + 3);
                 int cy = atoi(y_attr + 3);
                 int cpri = p_attr ? atoi(p_attr + 5) : 0;
-                char cimg[64] = "tunnel";
+                char cimg[128] = "tunnel";
                 if (img_attr) {
                     char *q = strchr(img_attr + 7, '"');
                     if (q) {
@@ -1735,6 +2222,9 @@ bool load_canvas_settings_xml(
                     co->pri = overlay_effective_pri(cpri);
                     co->blend_mode = c_blend;
                     strncpy(co->image_name, cimg, sizeof(co->image_name) - 1);
+                    if (zp_extract_tag_attr(co_tag, "when", co->when_expr, sizeof(co->when_expr)) && co->when_expr[0]) {
+                        zupather_register_variants_from_when(co->when_expr);
+                    }
                     parsed_co = co;
                 }
                 if (out_cutout_count) {
@@ -1752,7 +2242,7 @@ bool load_canvas_settings_xml(
                 int sx = atoi(x_attr + 3);
                 int sy = atoi(y_attr + 3);
                 int spri = p_attr ? atoi(p_attr + 5) : 0;
-                char simg[64] = "sprite";
+                char simg[128] = "sprite";
                 if (img_attr) {
                     char *q = strchr(img_attr + 7, '"');
                     if (q) {
@@ -1782,7 +2272,16 @@ bool load_canvas_settings_xml(
                     sp->y = sy;
                     sp->pri = overlay_effective_pri(spri);
                     sp->blend_mode = s_blend;
+                    sp->opacity = 1.0f;
+                    char op_buf[32] = {0};
+                    if (zp_extract_tag_attr(sp_tag, "opacity", op_buf, sizeof(op_buf)) && op_buf[0]) {
+                        float opv = (float)atof(op_buf);
+                        if (opv >= 0.0f && opv <= 1.0f) sp->opacity = opv;
+                    }
                     strncpy(sp->image_name, simg, sizeof(sp->image_name) - 1);
+                    if (zp_extract_tag_attr(sp_tag, "when", sp->when_expr, sizeof(sp->when_expr)) && sp->when_expr[0]) {
+                        zupather_register_variants_from_when(sp->when_expr);
+                    }
                     parsed_sp = sp;
                 }
                 if (out_sprite_count) {
@@ -1814,6 +2313,11 @@ bool load_canvas_settings_xml(
                     out_coins[*out_coin_count].x = cx;
                     out_coins[*out_coin_count].y = cy;
                     out_coins[*out_coin_count].dist1 = cd;
+                    out_coins[*out_coin_count].when_expr[0] = '\0';
+                    if (zp_extract_tag_attr(tp_tag, "when", out_coins[*out_coin_count].when_expr, sizeof(out_coins[*out_coin_count].when_expr)) &&
+                        out_coins[*out_coin_count].when_expr[0]) {
+                        zupather_register_variants_from_when(out_coins[*out_coin_count].when_expr);
+                    }
                 }
                 if (out_coin_count) {
                     (*out_coin_count)++;
@@ -1951,6 +2455,8 @@ bool execute_open_canvas_folder(HWND hwnd, const char *folder_path) {
         const char *name_start = (p2 && (!p1 || p2 > p1)) ? (p2 + 1) : (p1 ? (p1 + 1) : folder_path);
         strncpy(canvas_name, name_start, sizeof(canvas_name) - 1);
     }
+    strncpy(g_canvas_name, canvas_name, sizeof(g_canvas_name) - 1);
+    g_canvas_name[sizeof(g_canvas_name) - 1] = '\0';
 
     update_open_progress("Locating background media...", 20);
 
@@ -2174,6 +2680,7 @@ bool execute_open_canvas_folder(HWND hwnd, const char *folder_path) {
     undo_ensure_baseline();
     if (g_hwnd_main && IsWindow(g_hwnd_main)) {
         undo_redo_update_menu(g_hwnd_main);
+        create_main_menu(g_hwnd_main);
     }
 
     zoom_to_fit(hwnd);
@@ -2204,9 +2711,53 @@ static void cleanup_alternate_ext_files(const char *folder_path, const char *pre
     }
 }
 
+static bool zp_plan_has_asset_name(const SaveCanvasAssetPlan *plan, SaveAssetType type, const char *id_name) {
+    if (!plan || !id_name || !id_name[0]) return false;
+    for (int i = 0; i < plan->count; ++i) {
+        if (plan->items[i].type == type && _stricmp(plan->items[i].id_name, id_name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static const SaveCanvasAssetItem *zp_find_plan_item(const SaveCanvasAssetPlan *plan, SaveAssetType type, int index, const char *id_name) {
+    if (!plan) return NULL;
+    for (int k = 0; k < plan->count; ++k) {
+        if (plan->items[k].type == type && plan->items[k].index == index) {
+            return &plan->items[k];
+        }
+    }
+    if (id_name && id_name[0]) {
+        for (int k = 0; k < plan->count; ++k) {
+            if (plan->items[k].type == type && _stricmp(plan->items[k].id_name, id_name) == 0) {
+                return &plan->items[k];
+            }
+        }
+    }
+    return NULL;
+}
+
+static const char *zp_find_written_dest(
+    const char names[][128],
+    const char dests[][MAX_PATH],
+    int count,
+    const char *id_name
+) {
+    if (!id_name || !id_name[0]) return NULL;
+    for (int i = 0; i < count; ++i) {
+        if (_stricmp(names[i], id_name) == 0) return dests[i];
+    }
+    return NULL;
+}
+
 void build_save_canvas_asset_plan(SaveCanvasAssetPlan *out_plan) {
     if (!out_plan) return;
     memset(out_plan, 0, sizeof(*out_plan));
+
+    sync_cutout_image_names();
+    sync_sprite_image_names();
+    sync_bgalpha_image_names();
 
     /* 1. Background Image */
     if (g_has_bg_image && g_canvas_img.hbm) {
@@ -2248,19 +2799,32 @@ void build_save_canvas_asset_plan(SaveCanvasAssetPlan *out_plan) {
     for (int i = 0; i < g_cutout_count; ++i) {
         if (out_plan->count >= MAX_SAVE_CANVAS_ASSETS) break;
         LevelCutout *co = &g_cutouts[i];
+        char cand_id[128];
+        if (co->image_name[0]) {
+            snprintf(cand_id, sizeof(cand_id), "%s", co->image_name);
+        } else if (g_cutout_count == 1) {
+            snprintf(cand_id, sizeof(cand_id), "tunnel");
+        } else {
+            snprintf(cand_id, sizeof(cand_id), "tunnel%d", i + 1);
+        }
+        if (zupather_is_custom_asset_path(cand_id)) continue;
+        if (zp_plan_has_asset_name(out_plan, SAVE_ASSET_CUTOUT, cand_id)) continue;
+
+        int shared_cnt = 0;
+        for (int k = 0; k < g_cutout_count; ++k) {
+            if (g_cutouts[k].image_name[0] && _stricmp(g_cutouts[k].image_name, cand_id) == 0) shared_cnt++;
+        }
         SaveCanvasAssetItem *item = &out_plan->items[out_plan->count++];
         item->type = SAVE_ASSET_CUTOUT;
         item->index = i;
-        if (g_cutout_count == 1) {
+        if (shared_cnt > 1) {
+            snprintf(item->label, sizeof(item->label), "Cutout x%d", shared_cnt);
+        } else if (g_cutout_count == 1) {
             snprintf(item->label, sizeof(item->label), "Cutout");
-            snprintf(item->id_name, sizeof(item->id_name), "tunnel");
         } else {
             snprintf(item->label, sizeof(item->label), "Cutout #%d", i + 1);
-            snprintf(item->id_name, sizeof(item->id_name), "tunnel%d", i + 1);
         }
-        if (co->image_name[0]) {
-            strncpy(item->id_name, co->image_name, sizeof(item->id_name) - 1);
-        }
+        snprintf(item->id_name, sizeof(item->id_name), "%s", cand_id);
 
         const char *src_p = co->source_filepath[0] ? co->source_filepath : co->img.filepath;
         strncpy(item->source_path, src_p, sizeof(item->source_path) - 1);
@@ -2293,27 +2857,44 @@ void build_save_canvas_asset_plan(SaveCanvasAssetPlan *out_plan) {
     }
 
     /* 3. Sprites */
+    int sp_card_seq = 0, ov_card_seq = 0;
     for (int i = 0; i < g_sprite_count; ++i) {
         if (out_plan->count >= MAX_SAVE_CANVAS_ASSETS) break;
         LevelSprite *sp = &g_sprites[i];
+        int s_pri = overlay_effective_pri(sp->pri);
+        bool is_overlay = (s_pri >= 10);
+        char cand_id[128];
+        if (sp->image_name[0]) {
+            snprintf(cand_id, sizeof(cand_id), "%s", sp->image_name);
+        } else if (is_overlay) {
+            snprintf(cand_id, sizeof(cand_id), "overlay");
+        } else if (g_sprite_count == 1) {
+            snprintf(cand_id, sizeof(cand_id), "sprite");
+        } else {
+            snprintf(cand_id, sizeof(cand_id), "sprite%d", i + 1);
+        }
+        if (zupather_is_custom_asset_path(cand_id)) continue;
+        if (zp_plan_has_asset_name(out_plan, SAVE_ASSET_SPRITE, cand_id)) continue;
+
+        int shared_cnt = 0;
+        for (int k = 0; k < g_sprite_count; ++k) {
+            if (g_sprites[k].image_name[0] && _stricmp(g_sprites[k].image_name, cand_id) == 0) shared_cnt++;
+        }
+        if (is_overlay) ov_card_seq++;
+        else sp_card_seq++;
         SaveCanvasAssetItem *item = &out_plan->items[out_plan->count++];
         item->type = SAVE_ASSET_SPRITE;
         item->index = i;
-        int s_pri = overlay_effective_pri(sp->pri);
-        bool is_overlay = (s_pri >= 10);
-        if (is_overlay) {
-            snprintf(item->label, sizeof(item->label), "Overlay #%d", i + 1);
-            snprintf(item->id_name, sizeof(item->id_name), "overlay");
+        if (shared_cnt > 1) {
+            snprintf(item->label, sizeof(item->label), "%s x%d", is_overlay ? "Overlay" : "Sprite", shared_cnt);
+        } else if (is_overlay) {
+            snprintf(item->label, sizeof(item->label), "Overlay #%d", ov_card_seq);
         } else if (g_sprite_count == 1) {
             snprintf(item->label, sizeof(item->label), "Sprite");
-            snprintf(item->id_name, sizeof(item->id_name), "sprite");
         } else {
-            snprintf(item->label, sizeof(item->label), "Sprite #%d", i + 1);
-            snprintf(item->id_name, sizeof(item->id_name), "sprite%d", i + 1);
+            snprintf(item->label, sizeof(item->label), "Sprite #%d", sp_card_seq);
         }
-        if (sp->image_name[0]) {
-            strncpy(item->id_name, sp->image_name, sizeof(item->id_name) - 1);
-        }
+        snprintf(item->id_name, sizeof(item->id_name), "%s", cand_id);
 
         const char *src_p = sp->source_filepath[0] ? sp->source_filepath : sp->img.filepath;
         strncpy(item->source_path, src_p, sizeof(item->source_path) - 1);
@@ -2349,20 +2930,34 @@ void build_save_canvas_asset_plan(SaveCanvasAssetPlan *out_plan) {
     for (int i = 0; i < g_bg_alpha_count; ++i) {
         if (out_plan->count >= MAX_SAVE_CANVAS_ASSETS) break;
         LevelBackgroundAlpha *ba = &g_bg_alphas[i];
+        char cand_id[128];
+        if (ba->image_name[0]) {
+            const char *cn = (ba->image_name[0] == '_') ? (ba->image_name + 1) : ba->image_name;
+            snprintf(cand_id, sizeof(cand_id), "%s", cn);
+        } else if (g_bg_alpha_count == 1) {
+            snprintf(cand_id, sizeof(cand_id), "quake");
+        } else {
+            snprintf(cand_id, sizeof(cand_id), "quake%d", i + 1);
+        }
+        if (zupather_is_custom_asset_path(cand_id)) continue;
+        if (zp_plan_has_asset_name(out_plan, SAVE_ASSET_BGALPHA, cand_id)) continue;
+
+        int shared_cnt = 0;
+        for (int k = 0; k < g_bg_alpha_count; ++k) {
+            const char *kn = g_bg_alphas[k].image_name[0] == '_' ? (g_bg_alphas[k].image_name + 1) : g_bg_alphas[k].image_name;
+            if (kn[0] && _stricmp(kn, cand_id) == 0) shared_cnt++;
+        }
         SaveCanvasAssetItem *item = &out_plan->items[out_plan->count++];
         item->type = SAVE_ASSET_BGALPHA;
         item->index = i;
-        if (g_bg_alpha_count == 1) {
+        if (shared_cnt > 1) {
+            snprintf(item->label, sizeof(item->label), "BgAlpha x%d", shared_cnt);
+        } else if (g_bg_alpha_count == 1) {
             snprintf(item->label, sizeof(item->label), "BgAlpha");
-            snprintf(item->id_name, sizeof(item->id_name), "quake");
         } else {
             snprintf(item->label, sizeof(item->label), "BgAlpha #%d", i + 1);
-            snprintf(item->id_name, sizeof(item->id_name), "quake%d", i + 1);
         }
-        if (ba->image_name[0]) {
-            const char *cn = (ba->image_name[0] == '_') ? (ba->image_name + 1) : ba->image_name;
-            strncpy(item->id_name, cn, sizeof(item->id_name) - 1);
-        }
+        snprintf(item->id_name, sizeof(item->id_name), "%s", cand_id);
 
         const char *src_p = ba->source_filepath[0] ? ba->source_filepath : ba->img.filepath;
         strncpy(item->source_path, src_p, sizeof(item->source_path) - 1);
@@ -2546,28 +3141,39 @@ bool execute_save_canvas_with_plan(
         }
     }
 
+    /* Normalize & deduplicate Cutout/Sprite/BackgroundAlpha asset stems before writing */
+    sync_cutout_image_names();
+    sync_sprite_image_names();
+    sync_bgalpha_image_names();
+
     /* Save Cutout assets to folder_path and sync image names */
     if (g_cutout_count > 0) {
         update_save_progress("Exporting tunnel & cutout overlay assets...", 62);
     }
+    char co_written_names[MAX_CUTOUTS][128];
+    char co_written_dests[MAX_CUTOUTS][MAX_PATH];
+    int co_written_cnt = 0;
     for (int i = 0; i < g_cutout_count; ++i) {
-        char co_name[64];
-        if (g_cutout_count == 1) {
+        char co_name[128];
+        if (g_cutouts[i].image_name[0]) {
+            snprintf(co_name, sizeof(co_name), "%s", g_cutouts[i].image_name);
+        } else if (g_cutout_count == 1) {
             snprintf(co_name, sizeof(co_name), "tunnel");
         } else {
             snprintf(co_name, sizeof(co_name), "tunnel%d", i + 1);
         }
-        strncpy(g_cutouts[i].image_name, co_name, sizeof(g_cutouts[i].image_name) - 1);
-
-        const SaveCanvasAssetItem *co_plan_item = NULL;
-        if (plan) {
-            for (int k = 0; k < plan->count; ++k) {
-                if (plan->items[k].type == SAVE_ASSET_CUTOUT && plan->items[k].index == i) {
-                    co_plan_item = &plan->items[k];
-                    break;
-                }
-            }
+        snprintf(g_cutouts[i].image_name, sizeof(g_cutouts[i].image_name), "%s", co_name);
+        if (zupather_is_custom_asset_path(g_cutouts[i].image_name)) {
+            continue;
         }
+        const char *already_dest = zp_find_written_dest(co_written_names, co_written_dests, co_written_cnt, co_name);
+        if (already_dest) {
+            strncpy(g_cutouts[i].source_filepath, already_dest, sizeof(g_cutouts[i].source_filepath) - 1);
+            strncpy(g_cutouts[i].img.filepath, already_dest, sizeof(g_cutouts[i].img.filepath) - 1);
+            continue;
+        }
+
+        const SaveCanvasAssetItem *co_plan_item = zp_find_plan_item(plan, SAVE_ASSET_CUTOUT, i, co_name);
 
         ImageExportFormat co_fmt = IMG_EXPORT_PNG;
         char ext[16] = "png";
@@ -2595,17 +3201,29 @@ bool execute_save_canvas_with_plan(
         char dest_path[MAX_PATH];
         snprintf(dest_path, sizeof(dest_path), "%s\\_%s.%s", folder_path, co_name, ext);
 
+        bool is_co_resized = (g_cutouts[i].has_img && (g_cutouts[i].img.orig_bits || g_cutouts[i].img.webp_ctx) &&
+                              (g_cutouts[i].img.width != g_cutouts[i].img.orig_width ||
+                               g_cutouts[i].img.height != g_cutouts[i].img.orig_height));
+
+        if (co_fmt == IMG_EXPORT_KEEP_ORIGINAL && !is_video && !is_co_resized &&
+            g_cutouts[i].source_filepath[0] &&
+            zupather_paths_equal(g_cutouts[i].source_filepath, dest_path) &&
+            GetFileAttributesA(dest_path) != INVALID_FILE_ATTRIBUTES) {
+            if (co_written_cnt < MAX_CUTOUTS) {
+                snprintf(co_written_names[co_written_cnt], 128, "%s", co_name);
+                snprintf(co_written_dests[co_written_cnt], MAX_PATH, "%s", dest_path);
+                co_written_cnt++;
+            }
+            continue;
+        }
+
         /* Clean up any older cutout files with different extensions */
         cleanup_alternate_ext_files(folder_path, "_", co_name, ext);
         cleanup_alternate_ext_files(folder_path, NULL, co_name, ext);
 
-        bool is_co_resized = (g_cutouts[i].has_img && g_cutouts[i].img.orig_bits &&
-                              (g_cutouts[i].img.width != g_cutouts[i].img.orig_width ||
-                               g_cutouts[i].img.height != g_cutouts[i].img.orig_height));
-
         if (co_fmt == IMG_EXPORT_KEEP_ORIGINAL && !is_video && !is_co_resized && g_cutouts[i].source_filepath[0] &&
             GetFileAttributesA(g_cutouts[i].source_filepath) != INVALID_FILE_ATTRIBUTES &&
-            _stricmp(g_cutouts[i].source_filepath, dest_path) != 0 &&
+            !zupather_paths_equal(g_cutouts[i].source_filepath, dest_path) &&
             image_is_zuma_native_ext(ext)) {
             CopyFileA(g_cutouts[i].source_filepath, dest_path, FALSE);
             strncpy(g_cutouts[i].source_filepath, dest_path, sizeof(g_cutouts[i].source_filepath) - 1);
@@ -2628,35 +3246,44 @@ bool execute_save_canvas_with_plan(
                 }
             }
         }
+        if (co_written_cnt < MAX_CUTOUTS) {
+            snprintf(co_written_names[co_written_cnt], 128, "%s", co_name);
+            snprintf(co_written_dests[co_written_cnt], MAX_PATH, "%s", dest_path);
+            co_written_cnt++;
+        }
     }
 
     /* Save Sprite assets to folder_path and sync image names */
     if (g_sprite_count > 0) {
         update_save_progress("Exporting sprite overlay assets...", 75);
     }
+    char sp_written_names[MAX_SPRITES][128];
+    char sp_written_dests[MAX_SPRITES][MAX_PATH];
+    int sp_written_cnt = 0;
     for (int i = 0; i < g_sprite_count; ++i) {
-        char sp_name[64];
+        char sp_name[128];
         int s_pri = overlay_effective_pri(g_sprites[i].pri);
         if (g_sprites[i].image_name[0]) {
-            strncpy(sp_name, g_sprites[i].image_name, sizeof(sp_name) - 1);
+            snprintf(sp_name, sizeof(sp_name), "%s", g_sprites[i].image_name);
         } else if (s_pri >= 10) {
-            snprintf(sp_name, sizeof(sp_name), "overlay%d", i + 1);
+            snprintf(sp_name, sizeof(sp_name), "overlay");
         } else if (g_sprite_count == 1) {
             snprintf(sp_name, sizeof(sp_name), "sprite");
         } else {
             snprintf(sp_name, sizeof(sp_name), "sprite%d", i + 1);
         }
-        strncpy(g_sprites[i].image_name, sp_name, sizeof(g_sprites[i].image_name) - 1);
-
-        const SaveCanvasAssetItem *sp_plan_item = NULL;
-        if (plan) {
-            for (int k = 0; k < plan->count; ++k) {
-                if (plan->items[k].type == SAVE_ASSET_SPRITE && plan->items[k].index == i) {
-                    sp_plan_item = &plan->items[k];
-                    break;
-                }
-            }
+        snprintf(g_sprites[i].image_name, sizeof(g_sprites[i].image_name), "%s", sp_name);
+        if (zupather_is_custom_asset_path(g_sprites[i].image_name)) {
+            continue;
         }
+        const char *already_dest = zp_find_written_dest(sp_written_names, sp_written_dests, sp_written_cnt, sp_name);
+        if (already_dest) {
+            strncpy(g_sprites[i].source_filepath, already_dest, sizeof(g_sprites[i].source_filepath) - 1);
+            strncpy(g_sprites[i].img.filepath, already_dest, sizeof(g_sprites[i].img.filepath) - 1);
+            continue;
+        }
+
+        const SaveCanvasAssetItem *sp_plan_item = zp_find_plan_item(plan, SAVE_ASSET_SPRITE, i, sp_name);
 
         ImageExportFormat sp_fmt = IMG_EXPORT_PNG;
         char ext[16] = "png";
@@ -2684,16 +3311,28 @@ bool execute_save_canvas_with_plan(
         char dest_path[MAX_PATH];
         snprintf(dest_path, sizeof(dest_path), "%s\\%s.%s", folder_path, sp_name, ext);
 
-        /* Clean up any older sprite files with different extensions */
-        cleanup_alternate_ext_files(folder_path, NULL, sp_name, ext);
-
-        bool is_sp_resized = (g_sprites[i].has_img && g_sprites[i].img.orig_bits &&
+        bool is_sp_resized = (g_sprites[i].has_img && (g_sprites[i].img.orig_bits || g_sprites[i].img.webp_ctx) &&
                               (g_sprites[i].img.width != g_sprites[i].img.orig_width ||
                                g_sprites[i].img.height != g_sprites[i].img.orig_height));
 
+        if (sp_fmt == IMG_EXPORT_KEEP_ORIGINAL && !is_video && !is_sp_resized &&
+            g_sprites[i].source_filepath[0] &&
+            zupather_paths_equal(g_sprites[i].source_filepath, dest_path) &&
+            GetFileAttributesA(dest_path) != INVALID_FILE_ATTRIBUTES) {
+            if (sp_written_cnt < MAX_SPRITES) {
+                snprintf(sp_written_names[sp_written_cnt], 128, "%s", sp_name);
+                snprintf(sp_written_dests[sp_written_cnt], MAX_PATH, "%s", dest_path);
+                sp_written_cnt++;
+            }
+            continue;
+        }
+
+        /* Clean up any older sprite files with different extensions */
+        cleanup_alternate_ext_files(folder_path, NULL, sp_name, ext);
+
         if (sp_fmt == IMG_EXPORT_KEEP_ORIGINAL && !is_video && !is_sp_resized && g_sprites[i].source_filepath[0] &&
             GetFileAttributesA(g_sprites[i].source_filepath) != INVALID_FILE_ATTRIBUTES &&
-            _stricmp(g_sprites[i].source_filepath, dest_path) != 0 &&
+            !zupather_paths_equal(g_sprites[i].source_filepath, dest_path) &&
             image_is_zuma_native_ext(ext)) {
             CopyFileA(g_sprites[i].source_filepath, dest_path, FALSE);
             strncpy(g_sprites[i].source_filepath, dest_path, sizeof(g_sprites[i].source_filepath) - 1);
@@ -2716,34 +3355,42 @@ bool execute_save_canvas_with_plan(
                 }
             }
         }
+        if (sp_written_cnt < MAX_SPRITES) {
+            snprintf(sp_written_names[sp_written_cnt], 128, "%s", sp_name);
+            snprintf(sp_written_dests[sp_written_cnt], MAX_PATH, "%s", dest_path);
+            sp_written_cnt++;
+        }
     }
 
     /* Save BackgroundAlpha assets to folder_path and sync image names */
     if (g_bg_alpha_count > 0) {
         update_save_progress("Exporting BackgroundAlpha overlays...", 85);
     }
+    char ba_written_names[MAX_BG_ALPHAS][128];
+    char ba_written_dests[MAX_BG_ALPHAS][MAX_PATH];
+    int ba_written_cnt = 0;
     for (int i = 0; i < g_bg_alpha_count; ++i) {
-        char ba_name[64];
+        char ba_name[128];
         if (g_bg_alphas[i].image_name[0]) {
-            strncpy(ba_name, g_bg_alphas[i].image_name, sizeof(ba_name) - 1);
-            ba_name[sizeof(ba_name) - 1] = '\0';
+            snprintf(ba_name, sizeof(ba_name), "%s", g_bg_alphas[i].image_name);
         } else if (g_bg_alpha_count == 1) {
             snprintf(ba_name, sizeof(ba_name), "quake");
         } else {
             snprintf(ba_name, sizeof(ba_name), "quake%d", i + 1);
         }
         const char *clean_name = (ba_name[0] == '_') ? (ba_name + 1) : ba_name;
-        strncpy(g_bg_alphas[i].image_name, clean_name, sizeof(g_bg_alphas[i].image_name) - 1);
-
-        const SaveCanvasAssetItem *ba_plan_item = NULL;
-        if (plan) {
-            for (int k = 0; k < plan->count; ++k) {
-                if (plan->items[k].type == SAVE_ASSET_BGALPHA && plan->items[k].index == i) {
-                    ba_plan_item = &plan->items[k];
-                    break;
-                }
-            }
+        snprintf(g_bg_alphas[i].image_name, sizeof(g_bg_alphas[i].image_name), "%s", clean_name);
+        if (zupather_is_custom_asset_path(g_bg_alphas[i].image_name)) {
+            continue;
         }
+        const char *already_dest = zp_find_written_dest(ba_written_names, ba_written_dests, ba_written_cnt, clean_name);
+        if (already_dest) {
+            strncpy(g_bg_alphas[i].source_filepath, already_dest, sizeof(g_bg_alphas[i].source_filepath) - 1);
+            strncpy(g_bg_alphas[i].img.filepath, already_dest, sizeof(g_bg_alphas[i].img.filepath) - 1);
+            continue;
+        }
+
+        const SaveCanvasAssetItem *ba_plan_item = zp_find_plan_item(plan, SAVE_ASSET_BGALPHA, i, clean_name);
 
         ImageExportFormat ba_fmt = IMG_EXPORT_PNG;
         char ext[16] = "png";
@@ -2771,17 +3418,29 @@ bool execute_save_canvas_with_plan(
         char dest_path[MAX_PATH];
         snprintf(dest_path, sizeof(dest_path), "%s\\_%s.%s", folder_path, clean_name, ext);
 
+        bool is_ba_resized = (g_bg_alphas[i].has_img && (g_bg_alphas[i].img.orig_bits || g_bg_alphas[i].img.webp_ctx) &&
+                              (g_bg_alphas[i].img.width != g_bg_alphas[i].img.orig_width ||
+                               g_bg_alphas[i].img.height != g_bg_alphas[i].img.orig_height));
+
+        if (ba_fmt == IMG_EXPORT_KEEP_ORIGINAL && !is_video && !is_ba_resized &&
+            g_bg_alphas[i].source_filepath[0] &&
+            zupather_paths_equal(g_bg_alphas[i].source_filepath, dest_path) &&
+            GetFileAttributesA(dest_path) != INVALID_FILE_ATTRIBUTES) {
+            if (ba_written_cnt < MAX_BG_ALPHAS) {
+                snprintf(ba_written_names[ba_written_cnt], 128, "%s", clean_name);
+                snprintf(ba_written_dests[ba_written_cnt], MAX_PATH, "%s", dest_path);
+                ba_written_cnt++;
+            }
+            continue;
+        }
+
         /* Clean up any older bgalpha files with different extensions */
         cleanup_alternate_ext_files(folder_path, "_", clean_name, ext);
         cleanup_alternate_ext_files(folder_path, NULL, clean_name, ext);
 
-        bool is_ba_resized = (g_bg_alphas[i].has_img && g_bg_alphas[i].img.orig_bits &&
-                              (g_bg_alphas[i].img.width != g_bg_alphas[i].img.orig_width ||
-                               g_bg_alphas[i].img.height != g_bg_alphas[i].img.orig_height));
-
         if (ba_fmt == IMG_EXPORT_KEEP_ORIGINAL && !is_video && !is_ba_resized && g_bg_alphas[i].source_filepath[0] &&
             GetFileAttributesA(g_bg_alphas[i].source_filepath) != INVALID_FILE_ATTRIBUTES &&
-            _stricmp(g_bg_alphas[i].source_filepath, dest_path) != 0 &&
+            !zupather_paths_equal(g_bg_alphas[i].source_filepath, dest_path) &&
             image_is_zuma_native_ext(ext)) {
             CopyFileA(g_bg_alphas[i].source_filepath, dest_path, FALSE);
             strncpy(g_bg_alphas[i].source_filepath, dest_path, sizeof(g_bg_alphas[i].source_filepath) - 1);
@@ -2803,6 +3462,11 @@ bool execute_save_canvas_with_plan(
                     if (g_bg_alphas[i].img.frame_count > 1) g_bg_alphas[i].img.is_animated = true;
                 }
             }
+        }
+        if (ba_written_cnt < MAX_BG_ALPHAS) {
+            snprintf(ba_written_names[ba_written_cnt], 128, "%s", clean_name);
+            snprintf(ba_written_dests[ba_written_cnt], MAX_PATH, "%s", dest_path);
+            ba_written_cnt++;
         }
     }
 
@@ -2894,27 +3558,24 @@ bool execute_save_canvas_with_plan(
     return true;
 }
 
+#if defined(_WIN32) && !defined(__APPLE__)
+static bool zp_win32_pick_folder(HWND hwnd_owner, const char *title, const char *ok_label, const char *initial_dir, char *out_folder, size_t max_len);
+#endif
+
 bool browse_for_folder(HWND hwnd_owner, char *out_folder, size_t max_len) {
     if (!out_folder || max_len == 0) return false;
     out_folder[0] = '\0';
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__linux__)
     return zp_macos_pick_folder(hwnd_owner, out_folder, max_len);
 #else
-    BROWSEINFOA bi;
-    memset(&bi, 0, sizeof(bi));
-    bi.hwndOwner = hwnd_owner;
-    bi.lpszTitle = "Select Canvas Project Folder";
-    bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
-
-    PIDLIST_ABSOLUTE pidl = SHBrowseForFolderA(&bi);
-    if (pidl) {
-        if (SHGetPathFromIDListA(pidl, out_folder)) {
-            CoTaskMemFree(pidl);
-            return true;
-        }
-        CoTaskMemFree(pidl);
-    }
-    return false;
+    return zp_win32_pick_folder(
+        hwnd_owner,
+        "Select Canvas Project Folder",
+        "Select Folder",
+        NULL,
+        out_folder,
+        max_len
+    );
 #endif
 }
 
@@ -3072,6 +3733,444 @@ bool validate_zuma_levels_xml(const char *file_path, char *out_error, size_t max
 }
 
 #if defined(_WIN32) && !defined(__APPLE__)
+#ifndef OFN_DONTADDTORECENT
+#define OFN_DONTADDTORECENT 0x02000000
+#endif
+#ifndef CDM_GETFILEPATH
+#define CDM_GETFILEPATH (CDM_FIRST + 0x0001)
+#endif
+#ifndef CDM_GETFOLDERPATH
+#define CDM_GETFOLDERPATH (CDM_FIRST + 0x0002)
+#endif
+#ifndef CDM_SETCONTROLTEXT
+#define CDM_SETCONTROLTEXT (CDM_FIRST + 0x0004)
+#endif
+#ifndef stc3
+#define stc3 0x0442
+#endif
+#ifndef edt1
+#define edt1 0x0480
+#endif
+#ifndef cmb13
+#define cmb13 0x047C
+#endif
+#ifndef LVM_GETSELECTEDCOUNT
+#define LVM_GETSELECTEDCOUNT (0x1000 + 50)
+#endif
+#ifndef BIF_NEWDIALOGSTYLE
+#define BIF_NEWDIALOGSTYLE 0x0040
+#endif
+#ifndef BIF_EDITBOX
+#define BIF_EDITBOX 0x0010
+#endif
+
+static const char *const ZP_XP_FOLDER_PROP = "ZP_XpFolderPickCtx";
+
+typedef struct {
+    const char *ok_label;
+    char initial_dir[MAX_PATH];
+    char last_dir[MAX_PATH];
+    char out_path[MAX_PATH];
+    WNDPROC orig_proc;
+    HWND owner;
+    bool accepted;
+    bool updating_text;
+} zp_xp_folder_ctx_t;
+
+static bool zp_xp_is_existing_dir(const char *path) {
+    if (!path || !*path) return false;
+    DWORD attr = GetFileAttributesA(path);
+    return (attr != INVALID_FILE_ATTRIBUTES) && ((attr & FILE_ATTRIBUTE_DIRECTORY) != 0);
+}
+
+static bool zp_xp_is_abs_path(const char *p) {
+    if (!p || !*p) return false;
+    if (isalpha((unsigned char)p[0]) && p[1] == ':' &&
+        (p[2] == '\\' || p[2] == '/' || p[2] == '\0')) {
+        return true;
+    }
+    return (p[0] == '\\' && p[1] == '\\');
+}
+
+static void zp_xp_strip_trailing_slash(char *path) {
+    if (!path) return;
+    size_t len = strlen(path);
+    while (len > 0 && (path[len - 1] == '\\' || path[len - 1] == '/')) {
+        if (len == 3 && isalpha((unsigned char)path[0]) && path[1] == ':') break;
+        if (len <= 2 && path[0] == '\\' && path[1] == '\\') break;
+        path[--len] = '\0';
+    }
+}
+
+static void zp_xp_trim_quotes_spaces(const char *src, char *dst, size_t dst_sz) {
+    if (!dst || dst_sz == 0) return;
+    dst[0] = '\0';
+    if (!src) return;
+    while (*src && (isspace((unsigned char)*src) || *src == '"')) src++;
+    size_t len = strlen(src);
+    while (len > 0 && (isspace((unsigned char)src[len - 1]) || src[len - 1] == '"')) len--;
+    if (len >= dst_sz) len = dst_sz - 1;
+    if (len > 0) memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+static void zp_xp_get_dir_display_name(const char *dir, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    out[0] = '\0';
+    if (!dir || !*dir) return;
+    char tmp[MAX_PATH];
+    strncpy(tmp, dir, sizeof(tmp) - 1);
+    tmp[sizeof(tmp) - 1] = '\0';
+    zp_xp_strip_trailing_slash(tmp);
+    size_t len = strlen(tmp);
+    if (len <= 3 && isalpha((unsigned char)tmp[0]) && tmp[1] == ':') {
+        strncpy(out, tmp, out_sz - 1);
+        out[out_sz - 1] = '\0';
+        return;
+    }
+    const char *slash1 = strrchr(tmp, '\\');
+    const char *slash2 = strrchr(tmp, '/');
+    const char *sep = (slash1 && (!slash2 || slash1 > slash2)) ? slash1 : slash2;
+    const char *name = (sep && sep[1] != '\0') ? (sep + 1) : tmp;
+    strncpy(out, name, out_sz - 1);
+    out[out_sz - 1] = '\0';
+}
+
+static HWND zp_xp_find_filename_edit(HWND hDlg) {
+    HWND hCmb = GetDlgItem(hDlg, cmb13);
+    if (hCmb) {
+        HWND hEdit = FindWindowExA(hCmb, NULL, "Edit", NULL);
+        if (hEdit) return hEdit;
+        HWND hInnerCmb = FindWindowExA(hCmb, NULL, "ComboBox", NULL);
+        if (hInnerCmb) {
+            hEdit = FindWindowExA(hInnerCmb, NULL, "Edit", NULL);
+            if (hEdit) return hEdit;
+        }
+    }
+    return GetDlgItem(hDlg, edt1);
+}
+
+static int zp_xp_get_shell_selected_count(HWND hDlg) {
+    HWND hView = FindWindowExA(hDlg, NULL, "SHELLDLL_DefView", NULL);
+    if (!hView) return 0;
+    HWND hList = FindWindowExA(hView, NULL, "SysListView32", NULL);
+    if (!hList) return 0;
+    return (int)SendMessageA(hList, LVM_GETSELECTEDCOUNT, 0, 0);
+}
+
+static void zp_xp_set_folder_box_text(HWND hDlg, zp_xp_folder_ctx_t *ctx, const char *text) {
+    if (!hDlg || !ctx) return;
+    ctx->updating_text = true;
+    SendMessageA(hDlg, CDM_SETCONTROLTEXT, edt1, (LPARAM)(text ? text : ""));
+    HWND hEdit = zp_xp_find_filename_edit(hDlg);
+    if (hEdit) {
+        SendMessageA(hEdit, EM_SETMODIFY, FALSE, 0);
+    }
+    ctx->updating_text = false;
+}
+
+static void zp_xp_read_folder_box_text(HWND hDlg, char *out, size_t out_sz) {
+    if (!out || out_sz == 0) return;
+    out[0] = '\0';
+    HWND hEdit = zp_xp_find_filename_edit(hDlg);
+    if (hEdit) {
+        GetWindowTextA(hEdit, out, (int)out_sz);
+        return;
+    }
+    if (!GetDlgItemTextA(hDlg, cmb13, out, (int)out_sz)) {
+        GetDlgItemTextA(hDlg, edt1, out, (int)out_sz);
+    }
+}
+
+static void zp_xp_center_dialog(HWND hDlg, HWND hOwner) {
+    RECT rcDlg, rcRef, rcWork;
+    if (!GetWindowRect(hDlg, &rcDlg)) return;
+    int dlg_w = rcDlg.right - rcDlg.left;
+    int dlg_h = rcDlg.bottom - rcDlg.top;
+
+    if (!SystemParametersInfoA(SPI_GETWORKAREA, 0, &rcWork, 0)) {
+        rcWork.left = 0;
+        rcWork.top = 0;
+        rcWork.right = GetSystemMetrics(SM_CXSCREEN);
+        rcWork.bottom = GetSystemMetrics(SM_CYSCREEN);
+    }
+
+    if (hOwner && IsWindow(hOwner) && !IsIconic(hOwner) && GetWindowRect(hOwner, &rcRef)) {
+        /* Center relative to owner window */
+    } else {
+        rcRef = rcWork;
+    }
+
+    int x = rcRef.left + ((rcRef.right - rcRef.left) - dlg_w) / 2;
+    int y = rcRef.top + ((rcRef.bottom - rcRef.top) - dlg_h) / 2;
+    if (x + dlg_w > rcWork.right) x = rcWork.right - dlg_w;
+    if (y + dlg_h > rcWork.bottom) y = rcWork.bottom - dlg_h;
+    if (x < rcWork.left) x = rcWork.left;
+    if (y < rcWork.top) y = rcWork.top;
+
+    SetWindowPos(hDlg, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void zp_xp_copy_str(char *dst, size_t dst_sz, const char *src) {
+    if (!dst || dst_sz == 0) return;
+    if (!src) {
+        dst[0] = '\0';
+        return;
+    }
+    size_t len = strlen(src);
+    if (len >= dst_sz) len = dst_sz - 1;
+    if (len > 0) memcpy(dst, src, len);
+    dst[len] = '\0';
+}
+
+static void zp_xp_resolve_folder_candidate(
+    const char *cur_dir,
+    const char *sel_path,
+    int sel_cnt,
+    const char *edit_raw,
+    char *out_candidate,
+    size_t out_sz
+) {
+    if (!out_candidate || out_sz == 0) return;
+    out_candidate[0] = '\0';
+
+    char edit_clean[MAX_PATH];
+    zp_xp_trim_quotes_spaces(edit_raw, edit_clean, sizeof(edit_clean));
+
+    /* Priority 1: explicit absolute directory typed into Folder box */
+    if (zp_xp_is_abs_path(edit_clean) && zp_xp_is_existing_dir(edit_clean)) {
+        zp_xp_copy_str(out_candidate, out_sz, edit_clean);
+        zp_xp_strip_trailing_slash(out_candidate);
+        return;
+    }
+
+    /* Priority 2: single/active selected subfolder inside Explorer view */
+    if (sel_cnt > 0 && sel_path && sel_path[0] != '\0' &&
+        (!cur_dir || _stricmp(sel_path, cur_dir) != 0) &&
+        zp_xp_is_existing_dir(sel_path)) {
+        zp_xp_copy_str(out_candidate, out_sz, sel_path);
+        zp_xp_strip_trailing_slash(out_candidate);
+        return;
+    }
+
+    /* Priority 3: directory currently opened in Explorer view */
+    if (cur_dir && cur_dir[0] != '\0' && zp_xp_is_existing_dir(cur_dir)) {
+        zp_xp_copy_str(out_candidate, out_sz, cur_dir);
+        zp_xp_strip_trailing_slash(out_candidate);
+        return;
+    }
+
+    /* Priority 4: relative subfolder typed into Folder box */
+    if (cur_dir && cur_dir[0] != '\0' && edit_clean[0] != '\0') {
+        char combined[MAX_PATH * 2];
+        size_t clen = strlen(cur_dir);
+        if (clen > 0 && (cur_dir[clen - 1] == '\\' || cur_dir[clen - 1] == '/')) {
+            snprintf(combined, sizeof(combined), "%s%s", cur_dir, edit_clean);
+        } else {
+            snprintf(combined, sizeof(combined), "%s\\%s", cur_dir, edit_clean);
+        }
+        if (strlen(combined) < out_sz && zp_xp_is_existing_dir(combined)) {
+            zp_xp_copy_str(out_candidate, out_sz, combined);
+            zp_xp_strip_trailing_slash(out_candidate);
+        }
+    }
+}
+
+static LRESULT CALLBACK zp_xp_folder_dlg_proc(HWND hDlg, UINT msg, WPARAM wParam, LPARAM lParam) {
+    zp_xp_folder_ctx_t *ctx = (zp_xp_folder_ctx_t *)GetPropA(hDlg, ZP_XP_FOLDER_PROP);
+    WNDPROC orig = ctx ? ctx->orig_proc : NULL;
+
+    if (msg == WM_COMMAND && LOWORD(wParam) == IDOK && HIWORD(wParam) == BN_CLICKED && ctx) {
+        HWND hFocus = GetFocus();
+        HWND hEdit = zp_xp_find_filename_edit(hDlg);
+        HWND hCmb = GetDlgItem(hDlg, cmb13);
+        bool focus_in_edit = (hFocus && (hFocus == hEdit || hFocus == hCmb || (hCmb && IsChild(hCmb, hFocus))));
+        bool edit_modified = (hEdit && SendMessageA(hEdit, EM_GETMODIFY, 0, 0) != 0);
+
+        if (focus_in_edit && edit_modified) {
+            return orig ? CallWindowProcA(orig, hDlg, msg, wParam, lParam) : 0;
+        }
+
+        char cur_dir[MAX_PATH] = {0};
+        char sel_path[MAX_PATH] = {0};
+        char edit_raw[MAX_PATH] = {0};
+        char candidate[MAX_PATH] = {0};
+
+        if (SendMessageA(hDlg, CDM_GETFOLDERPATH, (WPARAM)sizeof(cur_dir), (LPARAM)cur_dir) <= 0) {
+            cur_dir[0] = '\0';
+        }
+        if (SendMessageA(hDlg, CDM_GETFILEPATH, (WPARAM)sizeof(sel_path), (LPARAM)sel_path) <= 0) {
+            sel_path[0] = '\0';
+        }
+        int sel_cnt = zp_xp_get_shell_selected_count(hDlg);
+
+        HWND hView = FindWindowExA(hDlg, NULL, "SHELLDLL_DefView", NULL);
+        bool focus_in_view = (hFocus && hView && (hFocus == hView || IsChild(hView, hFocus)));
+        if (focus_in_view && sel_cnt > 0 && sel_path[0] != '\0' && zp_xp_is_existing_dir(sel_path)) {
+            return orig ? CallWindowProcA(orig, hDlg, msg, wParam, lParam) : 0;
+        }
+
+        zp_xp_read_folder_box_text(hDlg, edit_raw, sizeof(edit_raw));
+
+        zp_xp_resolve_folder_candidate(cur_dir, sel_path, sel_cnt, edit_raw, candidate, sizeof(candidate));
+        if (candidate[0] != '\0') {
+            strncpy(ctx->out_path, candidate, sizeof(ctx->out_path) - 1);
+            ctx->out_path[sizeof(ctx->out_path) - 1] = '\0';
+            ctx->accepted = true;
+            PostMessageA(hDlg, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), (LPARAM)GetDlgItem(hDlg, IDCANCEL));
+            return 0;
+        }
+
+        MessageBeep(MB_ICONEXCLAMATION);
+    } else if (msg == WM_NCDESTROY) {
+        if (orig) {
+            SetWindowLongPtrA(hDlg, GWLP_WNDPROC, (LONG_PTR)orig);
+        }
+        RemovePropA(hDlg, ZP_XP_FOLDER_PROP);
+    }
+
+    return orig ? CallWindowProcA(orig, hDlg, msg, wParam, lParam)
+                : DefWindowProcA(hDlg, msg, wParam, lParam);
+}
+
+static UINT_PTR CALLBACK zp_xp_folder_ofn_hook(HWND hdlg, UINT msg, WPARAM wParam, LPARAM lParam) {
+    (void)wParam;
+    if (msg == WM_INITDIALOG && lParam) {
+        OPENFILENAMEA *ofn = (OPENFILENAMEA *)lParam;
+        SetPropA(hdlg, ZP_XP_FOLDER_PROP, (HANDLE)ofn->lCustData);
+        return 1;
+    }
+
+    zp_xp_folder_ctx_t *ctx = (zp_xp_folder_ctx_t *)GetPropA(hdlg, ZP_XP_FOLDER_PROP);
+    if (msg == WM_NOTIFY && lParam && ctx) {
+        OFNOTIFYA *pnm = (OFNOTIFYA *)lParam;
+        HWND hDlg = GetParent(hdlg);
+        if (pnm->hdr.code == CDN_INITDONE) {
+            SetPropA(hDlg, ZP_XP_FOLDER_PROP, (HANDLE)ctx);
+            if (!ctx->orig_proc) {
+                ctx->orig_proc = (WNDPROC)SetWindowLongPtrA(hDlg, GWLP_WNDPROC, (LONG_PTR)zp_xp_folder_dlg_proc);
+            }
+            SendMessageA(hDlg, CDM_SETCONTROLTEXT, IDOK, (LPARAM)(ctx->ok_label ? ctx->ok_label : "Select Folder"));
+            SendMessageA(hDlg, CDM_SETCONTROLTEXT, stc3, (LPARAM)"Folder:");
+            zp_xp_center_dialog(hDlg, ctx->owner);
+
+            char cur_dir[MAX_PATH] = {0};
+            if (SendMessageA(hDlg, CDM_GETFOLDERPATH, (WPARAM)sizeof(cur_dir), (LPARAM)cur_dir) > 0 && cur_dir[0] != '\0') {
+                strncpy(ctx->last_dir, cur_dir, sizeof(ctx->last_dir) - 1);
+                ctx->last_dir[sizeof(ctx->last_dir) - 1] = '\0';
+            } else if (ctx->initial_dir[0] != '\0') {
+                strncpy(ctx->last_dir, ctx->initial_dir, sizeof(ctx->last_dir) - 1);
+                ctx->last_dir[sizeof(ctx->last_dir) - 1] = '\0';
+            }
+
+            char disp[MAX_PATH] = {0};
+            zp_xp_get_dir_display_name(ctx->last_dir, disp, sizeof(disp));
+            zp_xp_set_folder_box_text(hDlg, ctx, disp);
+        } else if (pnm->hdr.code == CDN_FOLDERCHANGE) {
+            char cur_dir[MAX_PATH] = {0};
+            ctx->last_dir[0] = '\0';
+            if (SendMessageA(hDlg, CDM_GETFOLDERPATH, (WPARAM)sizeof(cur_dir), (LPARAM)cur_dir) > 0 && cur_dir[0] != '\0') {
+                strncpy(ctx->last_dir, cur_dir, sizeof(ctx->last_dir) - 1);
+                ctx->last_dir[sizeof(ctx->last_dir) - 1] = '\0';
+            }
+            char disp[MAX_PATH] = {0};
+            zp_xp_get_dir_display_name(ctx->last_dir, disp, sizeof(disp));
+            zp_xp_set_folder_box_text(hDlg, ctx, disp);
+        } else if (pnm->hdr.code == CDN_SELCHANGE) {
+            if (!ctx->updating_text) {
+                char cur_dir[MAX_PATH] = {0};
+                char sel_path[MAX_PATH] = {0};
+                if (SendMessageA(hDlg, CDM_GETFOLDERPATH, (WPARAM)sizeof(cur_dir), (LPARAM)cur_dir) <= 0) {
+                    cur_dir[0] = '\0';
+                }
+                if (SendMessageA(hDlg, CDM_GETFILEPATH, (WPARAM)sizeof(sel_path), (LPARAM)sel_path) <= 0) {
+                    sel_path[0] = '\0';
+                }
+                int sel_cnt = zp_xp_get_shell_selected_count(hDlg);
+                char disp[MAX_PATH] = {0};
+                if (sel_cnt > 0 && zp_xp_is_existing_dir(sel_path)) {
+                    zp_xp_get_dir_display_name(sel_path, disp, sizeof(disp));
+                    zp_xp_set_folder_box_text(hDlg, ctx, disp);
+                } else if (cur_dir[0] != '\0') {
+                    zp_xp_get_dir_display_name(cur_dir, disp, sizeof(disp));
+                    zp_xp_set_folder_box_text(hDlg, ctx, disp);
+                }
+            }
+        } else if (pnm->hdr.code == CDN_FILEOK) {
+            SetWindowLongPtrA(hdlg, DWLP_MSGRESULT, 1);
+            return 1;
+        }
+    } else if (msg == WM_DESTROY) {
+        RemovePropA(hdlg, ZP_XP_FOLDER_PROP);
+    }
+    return 0;
+}
+
+static bool zp_xp_pick_folder_explorer(
+    HWND owner,
+    const char *title,
+    const char *ok_label,
+    const char *initial_dir,
+    char *out_path,
+    size_t out_sz,
+    bool *out_cancelled
+) {
+    if (out_cancelled) *out_cancelled = false;
+    if (!out_path || out_sz == 0) return false;
+
+    zp_xp_folder_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.ok_label = ok_label ? ok_label : "Select Folder";
+    ctx.owner = owner;
+    if (initial_dir && zp_xp_is_existing_dir(initial_dir)) {
+        strncpy(ctx.initial_dir, initial_dir, sizeof(ctx.initial_dir) - 1);
+        ctx.initial_dir[sizeof(ctx.initial_dir) - 1] = '\0';
+        zp_xp_strip_trailing_slash(ctx.initial_dir);
+    }
+
+    char file_buf[MAX_PATH];
+    memset(file_buf, 0, sizeof(file_buf));
+
+    OPENFILENAMEA ofn;
+    memset(&ofn, 0, sizeof(ofn));
+    ofn.lStructSize = sizeof(OPENFILENAMEA);
+    ofn.hwndOwner = owner;
+    ofn.lpstrFilter = "All Files (*.*)\0*.*\0Folders Only\0*.__zp_folders_only__\0\0";
+    ofn.nFilterIndex = 1;
+    ofn.lpstrFile = file_buf;
+    ofn.nMaxFile = (DWORD)sizeof(file_buf);
+    ofn.lpstrInitialDir = (ctx.initial_dir[0] != '\0') ? ctx.initial_dir : NULL;
+    ofn.lpstrTitle = title ? title : "Select Folder";
+    ofn.Flags = OFN_EXPLORER | OFN_ENABLESIZING | OFN_ENABLEHOOK |
+                OFN_HIDEREADONLY | OFN_NOVALIDATE | OFN_DONTADDTORECENT | OFN_NOCHANGEDIR;
+    ofn.lCustData = (LPARAM)&ctx;
+    ofn.lpfnHook = zp_xp_folder_ofn_hook;
+
+    GetOpenFileNameA(&ofn);
+
+    if (ctx.accepted && ctx.out_path[0] != '\0') {
+        strncpy(out_path, ctx.out_path, out_sz - 1);
+        out_path[out_sz - 1] = '\0';
+        return true;
+    }
+
+    if (CommDlgExtendedError() == 0) {
+        if (out_cancelled) *out_cancelled = true;
+    }
+    return false;
+}
+
+static int CALLBACK zp_sh_browse_callback(HWND hwnd, UINT uMsg, LPARAM lParam, LPARAM lpData) {
+    (void)lParam;
+    if (uMsg == BFFM_INITIALIZED && lpData) {
+        const char *init_dir = (const char *)lpData;
+        if (init_dir[0] != '\0') {
+            SendMessageA(hwnd, BFFM_SETSELECTIONA, TRUE, (LPARAM)init_dir);
+        }
+    }
+    return 0;
+}
+
 /* Thread hook to ensure IFileOpenDialog window and explorer controls match current dark/light theme */
 static HHOOK s_hCbtDialogHook = NULL;
 static LRESULT CALLBACK CbtDialogHookProc(int nCode, WPARAM wParam, LPARAM lParam) {
@@ -3084,8 +4183,14 @@ static LRESULT CALLBACK CbtDialogHookProc(int nCode, WPARAM wParam, LPARAM lPara
     return CallNextHookEx(s_hCbtDialogHook, nCode, wParam, lParam);
 }
 
-/* Browse for Zuma Deluxe Folder using modern Windows File Explorer dialog with 'Set Folder' button */
-bool browse_for_zuma_folder(HWND hwnd_owner, char *out_folder, size_t max_len) {
+static bool zp_win32_pick_folder(
+    HWND hwnd_owner,
+    const char *title,
+    const char *ok_label,
+    const char *initial_dir,
+    char *out_folder,
+    size_t max_len
+) {
     if (!out_folder || max_len == 0) return false;
     out_folder[0] = '\0';
 
@@ -3095,26 +4200,64 @@ bool browse_for_zuma_folder(HWND hwnd_owner, char *out_folder, size_t max_len) {
     static const GUID s_IID_IFileOpenDialog  = { 0xd57c7288, 0xd4ad, 0x4768, { 0xbe, 0x02, 0x9d, 0x96, 0x95, 0x32, 0xd9, 0x60 } };
     static const GUID s_IID_IShellItem       = { 0x43826d1e, 0xe718, 0x42ee, { 0xbc, 0x55, 0xa1, 0xe2, 0x61, 0xc3, 0x7b, 0xfe } };
 
-    IFileOpenDialog *pfd = NULL;
+    enum {
+        ZP_FOS_PICKFOLDERS     = 0x20,
+        ZP_FOS_FORCEFILESYSTEM = 0x40,
+        ZP_FOS_PATHMUSTEXIST   = 0x800
+    };
+    typedef struct ZP_IFileOpenDialog ZP_IFileOpenDialog;
+    typedef struct ZP_IFileOpenDialogVtbl {
+        HRESULT (STDMETHODCALLTYPE *QueryInterface)(ZP_IFileOpenDialog *This, REFIID riid, void **ppvObject);
+        ULONG   (STDMETHODCALLTYPE *AddRef)(ZP_IFileOpenDialog *This);
+        ULONG   (STDMETHODCALLTYPE *Release)(ZP_IFileOpenDialog *This);
+        HRESULT (STDMETHODCALLTYPE *Show)(ZP_IFileOpenDialog *This, HWND hwndOwner);
+        void   *SetFileTypes;
+        void   *SetFileTypeIndex;
+        void   *GetFileTypeIndex;
+        void   *Advise;
+        void   *Unadvise;
+        HRESULT (STDMETHODCALLTYPE *SetOptions)(ZP_IFileOpenDialog *This, DWORD fos);
+        HRESULT (STDMETHODCALLTYPE *GetOptions)(ZP_IFileOpenDialog *This, DWORD *pfos);
+        void   *SetDefaultFolder;
+        HRESULT (STDMETHODCALLTYPE *SetFolder)(ZP_IFileOpenDialog *This, IShellItem *psi);
+        void   *GetFolder;
+        void   *GetCurrentSelection;
+        void   *SetFileName;
+        void   *GetFileName;
+        HRESULT (STDMETHODCALLTYPE *SetTitle)(ZP_IFileOpenDialog *This, LPCWSTR pszTitle);
+        HRESULT (STDMETHODCALLTYPE *SetOkButtonLabel)(ZP_IFileOpenDialog *This, LPCWSTR pszText);
+        void   *SetFileNameLabel;
+        HRESULT (STDMETHODCALLTYPE *GetResult)(ZP_IFileOpenDialog *This, IShellItem **ppsi);
+    } ZP_IFileOpenDialogVtbl;
+    struct ZP_IFileOpenDialog {
+        const ZP_IFileOpenDialogVtbl *lpVtbl;
+    };
+
+    ZP_IFileOpenDialog *pfd = NULL;
     HRESULT hr = CoCreateInstance(&s_CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &s_IID_IFileOpenDialog, (void **)&pfd);
     bool picked = false;
 
     if (SUCCEEDED(hr) && pfd) {
         DWORD dwFlags = 0;
         pfd->lpVtbl->GetOptions(pfd, &dwFlags);
-        pfd->lpVtbl->SetOptions(pfd, dwFlags | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-        pfd->lpVtbl->SetTitle(pfd, L"Select Zuma Deluxe Game or Levels Folder");
-        pfd->lpVtbl->SetOkButtonLabel(pfd, L"Set Folder");
+        pfd->lpVtbl->SetOptions(pfd, dwFlags | ZP_FOS_PICKFOLDERS | ZP_FOS_FORCEFILESYSTEM | ZP_FOS_PATHMUSTEXIST);
+
+        wchar_t wtitle[256];
+        wchar_t wok[128];
+        MultiByteToWideChar(CP_ACP, 0, title ? title : "Select Folder", -1, wtitle, 256);
+        MultiByteToWideChar(CP_ACP, 0, ok_label ? ok_label : "Select Folder", -1, wok, 128);
+        pfd->lpVtbl->SetTitle(pfd, wtitle);
+        pfd->lpVtbl->SetOkButtonLabel(pfd, wok);
 
         /* Set initial directory if already configured */
-        if (g_has_zuma_dir && g_zuma_levels_dir[0] != '\0') {
+        if (initial_dir && initial_dir[0] != '\0') {
             typedef HRESULT (WINAPI *PFN_SHCreateItemFromParsingName)(PCWSTR, void*, const GUID*, void**);
             HMODULE hShell = GetModuleHandleA("shell32.dll");
             if (hShell) {
                 PFN_SHCreateItemFromParsingName pfnSHCreate = (PFN_SHCreateItemFromParsingName)GetProcAddress(hShell, "SHCreateItemFromParsingName");
                 if (pfnSHCreate) {
                     wchar_t winit[MAX_PATH];
-                    MultiByteToWideChar(CP_ACP, 0, g_zuma_levels_dir, -1, winit, MAX_PATH);
+                    MultiByteToWideChar(CP_ACP, 0, initial_dir, -1, winit, MAX_PATH);
                     IShellItem *psi_folder = NULL;
                     if (SUCCEEDED(pfnSHCreate(winit, NULL, &s_IID_IShellItem, (void **)&psi_folder)) && psi_folder) {
                         pfd->lpVtbl->SetFolder(pfd, psi_folder);
@@ -3152,12 +4295,69 @@ bool browse_for_zuma_folder(HWND hwnd_owner, char *out_folder, size_t max_len) {
         pfd->lpVtbl->Release(pfd);
     }
 
+    if (!picked && hr != (HRESULT)0x800704C7 && hr != HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
+        /* Tier 2 (Windows XP fallback): Explorer File Manager folder picker via GetOpenFileNameA */
+        bool xp_cancelled = false;
+        picked = zp_xp_pick_folder_explorer(
+            hwnd_owner,
+            title ? title : "Select Folder",
+            ok_label ? ok_label : "Select Folder",
+            initial_dir,
+            out_folder,
+            max_len,
+            &xp_cancelled
+        );
+
+        if (!picked && !xp_cancelled) {
+            /* Tier 3 (Emergency fallback): SHBrowseForFolderA with OleInitialize + edit box */
+            HRESULT hr_ole = OleInitialize(NULL);
+            char disp_name[MAX_PATH] = {0};
+            char browse_init[MAX_PATH] = {0};
+            if (initial_dir && zp_xp_is_existing_dir(initial_dir)) {
+                strncpy(browse_init, initial_dir, sizeof(browse_init) - 1);
+                browse_init[sizeof(browse_init) - 1] = '\0';
+                zp_xp_strip_trailing_slash(browse_init);
+            }
+            BROWSEINFOA bi;
+            memset(&bi, 0, sizeof(bi));
+            bi.hwndOwner      = hwnd_owner;
+            bi.pszDisplayName = disp_name;
+            bi.lpszTitle      = title ? title : "Select Folder";
+            bi.ulFlags        = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
+            bi.lpfn           = zp_sh_browse_callback;
+            bi.lParam         = (LPARAM)(browse_init[0] != '\0' ? browse_init : NULL);
+            PIDLIST_ABSOLUTE pidl = SHBrowseForFolderA(&bi);
+            if (pidl) {
+                if (SHGetPathFromIDListA(pidl, out_folder) && out_folder[0] != '\0') {
+                    picked = true;
+                }
+                CoTaskMemFree(pidl);
+            }
+            if (SUCCEEDED(hr_ole)) {
+                OleUninitialize();
+            }
+        }
+    }
+
     if (SUCCEEDED(hr_co)) {
         CoUninitialize();
     }
     return picked;
 }
-#elif defined(__APPLE__)
+
+/* Browse for Zuma Deluxe Folder using modern Windows File Explorer dialog with 'Set Folder' button */
+bool browse_for_zuma_folder(HWND hwnd_owner, char *out_folder, size_t max_len) {
+    const char *init_dir = (g_has_zuma_dir && g_zuma_levels_dir[0] != '\0') ? g_zuma_levels_dir : NULL;
+    return zp_win32_pick_folder(
+        hwnd_owner,
+        "Select Zuma Deluxe Game or Levels Folder",
+        "Set Folder",
+        init_dir,
+        out_folder,
+        max_len
+    );
+}
+#elif defined(__APPLE__) || defined(__linux__)
 bool browse_for_zuma_folder(HWND hwnd_owner, char *out_folder, size_t max_len) {
     return zp_macos_pick_folder(hwnd_owner, out_folder, max_len);
 }

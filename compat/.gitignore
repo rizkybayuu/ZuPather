@@ -1,0 +1,13 @@
+# Build outputs and local signing artifacts inside compat/
+*/build/
+build/
+*.AppImage
+*.app/
+*.tar.gz
+*.asc
+SHA256SUMS*.txt
+*.zip
+*.o
+*.so
+*.dylib
+*.a

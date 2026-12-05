@@ -646,8 +646,8 @@ bool zupather_clay_layout_settings(
                 }
             }) {
                 CLAY(CLAY_ID("SettingsLblTheme"), { .layout = { .sizing = { CLAY_SIZING_FIXED(52), CLAY_SIZING_FIXED(24) } } }) {}
-                CLAY(CLAY_ID("SettingsComboTheme"), { .layout = { .sizing = { CLAY_SIZING_FIXED(138), CLAY_SIZING_FIXED(24) } } }) {}
-                CLAY(CLAY_ID("SettingsGapWorkRow1"), { .layout = { .sizing = { CLAY_SIZING_FIXED(14), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsComboTheme"), { .layout = { .sizing = { CLAY_SIZING_FIXED(150), CLAY_SIZING_FIXED(24) } } }) {}
+                CLAY(CLAY_ID("SettingsGapWorkRow1"), { .layout = { .sizing = { CLAY_SIZING_FIXED(8), CLAY_SIZING_FIXED(24) } } }) {}
                 CLAY(CLAY_ID("SettingsLblAutoUpdate"), { .layout = { .sizing = { CLAY_SIZING_FIXED(88), CLAY_SIZING_FIXED(24) } } }) {}
                 CLAY(CLAY_ID("SettingsComboAutoUpdate"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
             }
@@ -816,14 +816,15 @@ bool zupather_clay_layout_update_status(
         .layout = {
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIXED((float)total_h) },
-            .padding = { 16, 20, 16, 16 }
+            .padding = { 16, 18, 14, 14 }
         }
     }) {
         CLAY(CLAY_ID("UpdateStatusTopRow"), {
             .layout = {
                 .layoutDirection = CLAY_LEFT_TO_RIGHT,
-                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(40) },
-                .childGap = 16
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(44) },
+                .childGap = 14,
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
             }
         }) {
             CLAY(CLAY_ID("UpdateStatusBadge"), {
@@ -832,7 +833,8 @@ bool zupather_clay_layout_update_status(
             CLAY(CLAY_ID("UpdateStatusTextCol"), {
                 .layout = {
                     .layoutDirection = CLAY_TOP_TO_BOTTOM,
-                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() }
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                    .childGap = 2
                 }
             }) {
                 CLAY(CLAY_ID("UpdateStatusTitle"), {
@@ -847,9 +849,20 @@ bool zupather_clay_layout_update_status(
             CLAY(CLAY_ID("UpdateStatusGapPbar"), {
                 .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(8) } }
             }) {}
-            CLAY(CLAY_ID("UpdateStatusPbar"), {
-                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
-            }) {}
+            CLAY(CLAY_ID("UpdateStatusPbarRow"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) },
+                    .childGap = 14
+                }
+            }) {
+                CLAY(CLAY_ID("UpdateStatusPbarSpacer"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(32), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("UpdateStatusPbar"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+            }
         }
     }
 
@@ -857,11 +870,11 @@ bool zupather_clay_layout_update_status(
 
     #define GET_RECT(id_str, def_x, def_y, def_w, def_h) zpc_clay_get_rect_def(CLAY_ID(id_str), (def_x), (def_y), (def_w), (def_h))
 
-    out_layout->rc_badge = GET_RECT("UpdateStatusBadge", 16, (has_progress ? 16 : 20), 32, 32);
-    out_layout->rc_title = GET_RECT("UpdateStatusTitle", 58, (has_progress ? 14 : 18), width - 78, 20);
-    out_layout->rc_msg = GET_RECT("UpdateStatusMsg", 58, (has_progress ? 36 : 40), width - 78, 20);
+    out_layout->rc_badge = GET_RECT("UpdateStatusBadge", 16, 20, 32, 32);
+    out_layout->rc_title = GET_RECT("UpdateStatusTitle", 62, 15, width - 80, 20);
+    out_layout->rc_msg = GET_RECT("UpdateStatusMsg", 62, 37, width - 80, 20);
     if (has_progress) {
-        out_layout->rc_pbar = GET_RECT("UpdateStatusPbar", 58, 62, width - 78, 18);
+        out_layout->rc_pbar = GET_RECT("UpdateStatusPbar", 62, 66, width - 80, 18);
     }
 
     #undef GET_RECT
@@ -1209,19 +1222,19 @@ bool zupather_clay_layout_about(
 bool zupather_clay_layout_shortcuts(
     int width,
     int top_offset,
-    const int card_row_counts[4],
-    const int badge_widths[4][16],
+    const int card_row_counts[6],
+    const int badge_widths[6][16],
     ZupatherClayShortcutsLayout *out_layout
 ) {
     if (!out_layout) return false;
     memset(out_layout, 0, sizeof(*out_layout));
-    if (width <= 0) width = 900;
+    if (width <= 0) width = 1120;
     if (top_offset < 0) top_offset = 0;
 
-    /* Compute uniform badge width across all cards to eliminate staircase zig-zag */
-    float uniform_bw = 120.0f;
+    /* Compute uniform badge width across all 6 cards to eliminate staircase zig-zag */
+    float uniform_bw = 104.0f;
     if (badge_widths) {
-        for (int c = 0; c < 4; ++c) {
+        for (int c = 0; c < 6; ++c) {
             int cnt = card_row_counts ? card_row_counts[c] : 0;
             if (cnt > 16) cnt = 16;
             for (int r = 0; r < cnt; ++r) {
@@ -1243,7 +1256,7 @@ bool zupather_clay_layout_shortcuts(
         .layout = {
             .layoutDirection = CLAY_TOP_TO_BOTTOM,
             .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
-            .padding = { 18, 18, (uint16_t)(16 + top_offset), 16 },
+            .padding = { 16, 16, (uint16_t)(14 + top_offset), 14 },
             .childGap = 10
         }
     }) {
@@ -1263,7 +1276,7 @@ bool zupather_clay_layout_shortcuts(
             }) {}
         }
 
-        /* Body container: 2 Symmetrical Rows (Top Row & Bottom Row) */
+        /* Body container: 2 Symmetrical Rows of 3 Cards (Top Row & Bottom Row) */
         CLAY(CLAY_ID("ShortcutsBody"), {
             .layout = {
                 .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -1271,16 +1284,17 @@ bool zupather_clay_layout_shortcuts(
                 .childGap = 10
             }
         }) {
-            /* 1. Top Row: Card 0 (General & Canvas) and Card 2 (Curve Path Mode) */
+            /* 1. Top Row: Card 0 (General), Card 2 (Curve), Card 4 (Views & Layers) */
             CLAY(CLAY_ID("ShortcutsRowTop"), {
                 .layout = {
                     .layoutDirection = CLAY_LEFT_TO_RIGHT,
                     .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
-                    .childGap = 14
+                    .childGap = 12
                 }
             }) {
-                for (int pair_idx = 0; pair_idx < 2; ++pair_idx) {
-                    int c = (pair_idx == 0) ? 0 : 2;
+                static const int top_ids[3] = { 0, 2, 4 };
+                for (int pair_idx = 0; pair_idx < 3; ++pair_idx) {
+                    int c = top_ids[pair_idx];
                     CLAY(CLAY_IDI("ShortcutsCard", c), {
                         .layout = {
                             .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -1321,7 +1335,7 @@ bool zupather_clay_layout_shortcuts(
                                         .layoutDirection = CLAY_LEFT_TO_RIGHT,
                                         .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) },
                                         .padding = { 6, 6, 1, 1 },
-                                        .childGap = 8,
+                                        .childGap = 6,
                                         .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
                                     }
                                 }) {
@@ -1338,16 +1352,17 @@ bool zupather_clay_layout_shortcuts(
                 }
             }
 
-            /* 2. Bottom Row: Card 1 (Viewport & Selection) and Card 3 (Overlays, Elements & Layout) */
+            /* 2. Bottom Row: Card 1 (Viewport), Card 3 (Overlays & Elements), Card 5 (Variants) */
             CLAY(CLAY_ID("ShortcutsRowBottom"), {
                 .layout = {
                     .layoutDirection = CLAY_LEFT_TO_RIGHT,
                     .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
-                    .childGap = 14
+                    .childGap = 12
                 }
             }) {
-                for (int pair_idx = 0; pair_idx < 2; ++pair_idx) {
-                    int c = (pair_idx == 0) ? 1 : 3;
+                static const int bot_ids[3] = { 1, 3, 5 };
+                for (int pair_idx = 0; pair_idx < 3; ++pair_idx) {
+                    int c = bot_ids[pair_idx];
                     CLAY(CLAY_IDI("ShortcutsCard", c), {
                         .layout = {
                             .layoutDirection = CLAY_TOP_TO_BOTTOM,
@@ -1388,7 +1403,7 @@ bool zupather_clay_layout_shortcuts(
                                         .layoutDirection = CLAY_LEFT_TO_RIGHT,
                                         .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) },
                                         .padding = { 6, 6, 1, 1 },
-                                        .childGap = 8,
+                                        .childGap = 6,
                                         .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
                                     }
                                 }) {
@@ -1433,7 +1448,7 @@ bool zupather_clay_layout_shortcuts(
     out_layout->rc_title = GET_SC_RECT(CLAY_ID("ShortcutsTitle"));
     out_layout->rc_subtitle = GET_SC_RECT(CLAY_ID("ShortcutsSubtitle"));
 
-    for (int c = 0; c < 4; ++c) {
+    for (int c = 0; c < 6; ++c) {
         out_layout->rc_card[c] = GET_SC_RECT(CLAY_IDI("ShortcutsCard", c));
         out_layout->rc_card_hdr[c] = GET_SC_RECT(CLAY_IDI("ShortcutsCardHdr", c));
         out_layout->rc_card_title[c] = GET_SC_RECT(CLAY_IDI("ShortcutsCardTitle", c));
@@ -1457,7 +1472,7 @@ bool zupather_clay_layout_shortcuts(
     out_layout->rc_footer_hint = GET_SC_RECT(CLAY_ID("ShortcutsFooterHint"));
     out_layout->rc_btn_close = GET_SC_RECT(CLAY_ID("ShortcutsBtnClose"));
     out_layout->dialog_width = width;
-    out_layout->dialog_height = out_layout->rc_footer_bar.bottom + 16;
+    out_layout->dialog_height = out_layout->rc_footer_bar.bottom + 14;
 
     #undef GET_SC_RECT
     return true;
@@ -1635,6 +1650,1535 @@ bool zupather_clay_layout_guide(
         out_layout->rc_content = (RECT){ 0, header_h + 1, p_width, p_height };
     }
 
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative New Canvas Modal Layout via Clay                              */
+/* ========================================================================= */
+bool zupather_clay_layout_new_canvas(
+    int width,
+    ZupatherClayNewCanvasLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 460;
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, 900);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("NewCanvasRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIT(0) },
+            .padding = CLAY_PADDING_ALL(20),
+            .childGap = 12
+        }
+    }) {
+        CLAY(CLAY_ID("NewCanvasHeader"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 4
+            }
+        }) {
+            CLAY(CLAY_ID("NewCanvasTitle"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+            }) {}
+            CLAY(CLAY_ID("NewCanvasSub"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+            }) {}
+        }
+
+        CLAY(CLAY_ID("NewCanvasRow1"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 12
+            }
+        }) {
+            CLAY(CLAY_ID("NewCanvasColName"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                    .childGap = 5
+                }
+            }) {
+                CLAY(CLAY_ID("NewCanvasLblName"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("NewCanvasEditName"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) } }
+                }) {}
+            }
+
+            CLAY(CLAY_ID("NewCanvasColTitle"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                    .childGap = 5
+                }
+            }) {
+                CLAY(CLAY_ID("NewCanvasLblTitle"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("NewCanvasEditTitle"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) } }
+                }) {}
+            }
+        }
+
+        CLAY(CLAY_ID("NewCanvasRowDim"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 5
+            }
+        }) {
+            CLAY(CLAY_ID("NewCanvasLblDim"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+            }) {}
+            CLAY(CLAY_ID("NewCanvasDimInputs"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) },
+                    .childGap = 8,
+                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                }
+            }) {
+                CLAY(CLAY_ID("NewCanvasEditW"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(110), CLAY_SIZING_FIXED(28) } }
+                }) {}
+                CLAY(CLAY_ID("NewCanvasLblX"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(28) } }
+                }) {}
+                CLAY(CLAY_ID("NewCanvasEditH"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(110), CLAY_SIZING_FIXED(28) } }
+                }) {}
+            }
+        }
+
+        CLAY(CLAY_ID("NewCanvasRowImg"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 5
+            }
+        }) {
+            CLAY(CLAY_ID("NewCanvasLblImg"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+            }) {}
+            CLAY(CLAY_ID("NewCanvasImgInputs"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) },
+                    .childGap = 8,
+                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                }
+            }) {
+                CLAY(CLAY_ID("NewCanvasEditImg"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) } }
+                }) {}
+                CLAY(CLAY_ID("NewCanvasBtnBrowse"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(84), CLAY_SIZING_FIXED(28) } }
+                }) {}
+                CLAY(CLAY_ID("NewCanvasBtnClear"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(60), CLAY_SIZING_FIXED(28) } }
+                }) {}
+            }
+        }
+
+        CLAY(CLAY_ID("NewCanvasFooter"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .padding = { 0, 0, 6, 0 },
+                .childGap = 10,
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            CLAY(CLAY_ID("NewCanvasFooterSpacer"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(1) } }
+            }) {}
+            CLAY(CLAY_ID("NewCanvasBtnCreate"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(132), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("NewCanvasBtnCancel"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(86), CLAY_SIZING_FIXED(30) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_RECT(id_literal) zpc_clay_get_rect(CLAY_ID(id_literal))
+    RECT rc_root = GET_RECT("NewCanvasRoot");
+    out_layout->rc_title      = GET_RECT("NewCanvasTitle");
+    out_layout->rc_subtitle   = GET_RECT("NewCanvasSub");
+    out_layout->rc_lbl_name   = GET_RECT("NewCanvasLblName");
+    out_layout->rc_edit_name  = GET_RECT("NewCanvasEditName");
+    out_layout->rc_lbl_title  = GET_RECT("NewCanvasLblTitle");
+    out_layout->rc_edit_title = GET_RECT("NewCanvasEditTitle");
+    out_layout->rc_lbl_dim    = GET_RECT("NewCanvasLblDim");
+    out_layout->rc_edit_w     = GET_RECT("NewCanvasEditW");
+    out_layout->rc_lbl_x      = GET_RECT("NewCanvasLblX");
+    out_layout->rc_edit_h     = GET_RECT("NewCanvasEditH");
+    out_layout->rc_lbl_img    = GET_RECT("NewCanvasLblImg");
+    out_layout->rc_edit_img   = GET_RECT("NewCanvasEditImg");
+    out_layout->rc_btn_browse = GET_RECT("NewCanvasBtnBrowse");
+    out_layout->rc_btn_clear  = GET_RECT("NewCanvasBtnClear");
+    out_layout->rc_btn_create = GET_RECT("NewCanvasBtnCreate");
+    out_layout->rc_btn_cancel = GET_RECT("NewCanvasBtnCancel");
+    #undef GET_RECT
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = (rc_root.bottom > 0) ? rc_root.bottom : (out_layout->rc_btn_cancel.bottom + 20);
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative Open Canvas Modal Layout via Clay                             */
+/* ========================================================================= */
+bool zupather_clay_layout_open_canvas(
+    int width,
+    int height,
+    ZupatherClayOpenCanvasLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 680;
+    if (height <= 0) height = 420;
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, height);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("OpenCanvasRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIXED((float)height) },
+            .padding = CLAY_PADDING_ALL(20),
+            .childGap = 12
+        }
+    }) {
+        CLAY(CLAY_ID("OpenCanvasHeader"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 4
+            }
+        }) {
+            CLAY(CLAY_ID("OpenCanvasTitle"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+            }) {}
+            CLAY(CLAY_ID("OpenCanvasSub"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+            }) {}
+        }
+
+        CLAY(CLAY_ID("OpenCanvasBody"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() },
+                .childGap = 14
+            }
+        }) {
+            CLAY(CLAY_ID("OpenCanvasLeftCol"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_FIXED(310), CLAY_SIZING_GROW() },
+                    .childGap = 6
+                }
+            }) {
+                CLAY(CLAY_ID("OpenCanvasLblList"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("OpenCanvasList"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() } }
+                }) {}
+            }
+
+            CLAY(CLAY_ID("OpenCanvasRightCol"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() },
+                    .childGap = 6
+                }
+            }) {
+                CLAY(CLAY_ID("OpenCanvasLblDetails"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("OpenCanvasCard"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_GROW() } }
+                }) {}
+            }
+        }
+
+        CLAY(CLAY_ID("OpenCanvasFooter"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(30) },
+                .childGap = 10,
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            CLAY(CLAY_ID("OpenCanvasBtnSelect"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(144), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("OpenCanvasBtnRename"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(84), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("OpenCanvasBtnDelete"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(84), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("OpenCanvasBtnRefresh"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(84), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("OpenCanvasSpacer"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(1) } }
+            }) {}
+            CLAY(CLAY_ID("OpenCanvasBtnCancel"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(86), CLAY_SIZING_FIXED(30) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_RECT(id_literal) zpc_clay_get_rect(CLAY_ID(id_literal))
+    out_layout->rc_title       = GET_RECT("OpenCanvasTitle");
+    out_layout->rc_subtitle    = GET_RECT("OpenCanvasSub");
+    out_layout->rc_lbl_list    = GET_RECT("OpenCanvasLblList");
+    out_layout->rc_list        = GET_RECT("OpenCanvasList");
+    out_layout->rc_lbl_details = GET_RECT("OpenCanvasLblDetails");
+    out_layout->rc_card        = GET_RECT("OpenCanvasCard");
+    out_layout->rc_btn_select  = GET_RECT("OpenCanvasBtnSelect");
+    out_layout->rc_btn_rename  = GET_RECT("OpenCanvasBtnRename");
+    out_layout->rc_btn_delete  = GET_RECT("OpenCanvasBtnDelete");
+    out_layout->rc_btn_refresh = GET_RECT("OpenCanvasBtnRefresh");
+    out_layout->rc_btn_cancel  = GET_RECT("OpenCanvasBtnCancel");
+    #undef GET_RECT
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = height;
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative Progress Modal Layout via Clay                                */
+/* ========================================================================= */
+bool zupather_clay_layout_progress_modal(
+    int width,
+    ZupatherClayProgressLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 448;
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, 400);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("ProgressRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIT(0) },
+            .padding = CLAY_PADDING_ALL(20),
+            .childGap = 8
+        }
+    }) {
+        CLAY(CLAY_ID("ProgressTitle"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+        }) {}
+        CLAY(CLAY_ID("ProgressStatus"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(30) } }
+        }) {}
+        CLAY(CLAY_ID("ProgressBar"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+        }) {}
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_RECT(id_literal) zpc_clay_get_rect(CLAY_ID(id_literal))
+    RECT rc_root = GET_RECT("ProgressRoot");
+    out_layout->rc_title  = GET_RECT("ProgressTitle");
+    out_layout->rc_status = GET_RECT("ProgressStatus");
+    out_layout->rc_bar    = GET_RECT("ProgressBar");
+    #undef GET_RECT
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = (rc_root.bottom > 0) ? rc_root.bottom : (out_layout->rc_bar.bottom + 20);
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative Manage Level Variants Modal Layout via Clay                   */
+/* ========================================================================= */
+bool zupather_clay_layout_manage_variants(
+    int width,
+    ZupatherClayManageVariantsLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 480;
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, 700);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("ManageVarRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIT(0) },
+            .padding = CLAY_PADDING_ALL(20),
+            .childGap = 10
+        }
+    }) {
+        CLAY(CLAY_ID("ManageVarHeader"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 4
+            }
+        }) {
+            CLAY(CLAY_ID("ManageVarHdr"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+            }) {}
+            CLAY(CLAY_ID("ManageVarSub"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(32) } }
+            }) {}
+        }
+
+        CLAY(CLAY_ID("ManageVarList"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(128) } }
+        }) {}
+
+        CLAY(CLAY_ID("ManageVarFormRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 10,
+                .childAlignment = { .y = CLAY_ALIGN_Y_BOTTOM }
+            }
+        }) {
+            CLAY(CLAY_ID("ManageVarColId"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_FIXED(150), CLAY_SIZING_FIT(0) },
+                    .childGap = 4
+                }
+            }) {
+                CLAY(CLAY_ID("ManageVarLblId"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+                }) {}
+                CLAY(CLAY_ID("ManageVarEditId"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) } }
+                }) {}
+            }
+
+            CLAY(CLAY_ID("ManageVarColDisp"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                    .childGap = 4
+                }
+            }) {
+                CLAY(CLAY_ID("ManageVarLblDisp"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+                }) {}
+                CLAY(CLAY_ID("ManageVarEditDisp"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) } }
+                }) {}
+            }
+
+            CLAY(CLAY_ID("ManageVarBtnAdd"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(94), CLAY_SIZING_FIXED(28) } }
+            }) {}
+        }
+
+        CLAY(CLAY_ID("ManageVarFooter"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .padding = { 0, 0, 4, 0 },
+                .childGap = 10,
+                .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            CLAY(CLAY_ID("ManageVarBtnDel"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(136), CLAY_SIZING_FIXED(30) } }
+            }) {}
+            CLAY(CLAY_ID("ManageVarSpacer"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(1) } }
+            }) {}
+            CLAY(CLAY_ID("ManageVarBtnClose"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(94), CLAY_SIZING_FIXED(30) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_RECT(id_literal) zpc_clay_get_rect(CLAY_ID(id_literal))
+    RECT rc_root = GET_RECT("ManageVarRoot");
+    out_layout->rc_hdr       = GET_RECT("ManageVarHdr");
+    out_layout->rc_sub       = GET_RECT("ManageVarSub");
+    out_layout->rc_list      = GET_RECT("ManageVarList");
+    out_layout->rc_lbl_id    = GET_RECT("ManageVarLblId");
+    out_layout->rc_edit_id   = GET_RECT("ManageVarEditId");
+    out_layout->rc_lbl_disp  = GET_RECT("ManageVarLblDisp");
+    out_layout->rc_edit_disp = GET_RECT("ManageVarEditDisp");
+    out_layout->rc_btn_add   = GET_RECT("ManageVarBtnAdd");
+    out_layout->rc_btn_del   = GET_RECT("ManageVarBtnDel");
+    out_layout->rc_btn_close = GET_RECT("ManageVarBtnClose");
+    #undef GET_RECT
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = (rc_root.bottom > 0) ? rc_root.bottom : (out_layout->rc_btn_close.bottom + 20);
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative Confirm / Multi-Choice Modal Layout via Clay                  */
+/* ========================================================================= */
+bool zupather_clay_layout_confirm(
+    int width,
+    int hdr_h,
+    int body_h,
+    bool show_checkboxes,
+    bool has_btn3,
+    int btn_w,
+    int btn_h,
+    ZupatherClayConfirmLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = has_btn3 ? 580 : 560;
+    if (btn_w <= 0) btn_w = 100;
+    if (btn_h <= 0) btn_h = 28;
+    if (hdr_h < 26) hdr_h = 26;
+    if (body_h < 18) body_h = 18;
+
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, 900);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("ConfirmRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIT(0) },
+            .padding = CLAY_PADDING_ALL(20)
+        }
+    }) {
+        CLAY(CLAY_ID("ConfirmContentRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 16
+            }
+        }) {
+            CLAY(CLAY_ID("ConfirmBadge"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(38), CLAY_SIZING_FIXED(38) } }
+            }) {}
+
+            CLAY(CLAY_ID("ConfirmTextCol"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) }
+                }
+            }) {
+                CLAY(CLAY_ID("ConfirmHeader"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)hdr_h) } }
+                }) {}
+                CLAY(CLAY_ID("ConfirmGapHB"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(8) } }
+                }) {}
+                CLAY(CLAY_ID("ConfirmBody"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)body_h) } }
+                }) {}
+                if (show_checkboxes) {
+                    CLAY(CLAY_ID("ConfirmGapBChk"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(14) } }
+                    }) {}
+                    CLAY(CLAY_ID("ConfirmChkSession"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                    }) {}
+                    CLAY(CLAY_ID("ConfirmGapChkIn"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(4) } }
+                    }) {}
+                    CLAY(CLAY_ID("ConfirmChkPerm"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                    }) {}
+                }
+            }
+        }
+
+        CLAY(CLAY_ID("ConfirmGapBtns"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+        }) {}
+
+        CLAY(CLAY_ID("ConfirmBtnRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)btn_h) },
+                .childAlignment = { .x = CLAY_ALIGN_X_RIGHT, .y = CLAY_ALIGN_Y_CENTER },
+                .childGap = 10
+            }
+        }) {
+            CLAY(CLAY_ID("ConfirmBtn1"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED((float)btn_w), CLAY_SIZING_FIXED((float)btn_h) } }
+            }) {}
+            CLAY(CLAY_ID("ConfirmBtn2"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED((float)btn_w), CLAY_SIZING_FIXED((float)btn_h) } }
+            }) {}
+            if (has_btn3) {
+                CLAY(CLAY_ID("ConfirmBtn3"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED((float)btn_w), CLAY_SIZING_FIXED((float)btn_h) } }
+                }) {}
+            }
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_RECT(id_literal) zpc_clay_get_rect(CLAY_ID(id_literal))
+    RECT rc_root = GET_RECT("ConfirmRoot");
+    out_layout->rc_badge  = GET_RECT("ConfirmBadge");
+    out_layout->rc_header = GET_RECT("ConfirmHeader");
+    out_layout->rc_body   = GET_RECT("ConfirmBody");
+    if (show_checkboxes) {
+        out_layout->rc_chk_session = GET_RECT("ConfirmChkSession");
+        out_layout->rc_chk_perm    = GET_RECT("ConfirmChkPerm");
+    }
+    out_layout->rc_btn1 = GET_RECT("ConfirmBtn1");
+    out_layout->rc_btn2 = GET_RECT("ConfirmBtn2");
+    if (has_btn3) {
+        out_layout->rc_btn3 = GET_RECT("ConfirmBtn3");
+    }
+    #undef GET_RECT
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = (rc_root.bottom > 0) ? rc_root.bottom : (out_layout->rc_btn1.bottom + 20);
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative Save Canvas Modal Layout via Clay                             */
+/* ========================================================================= */
+bool zupather_clay_layout_save_canvas(
+    int width,
+    ZupatherClaySaveCanvasLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 480;
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, 900);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("SaveCanvasRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIT(0) },
+            .padding = { 24, 24, 16, 22 }
+        }
+    }) {
+        CLAY(CLAY_ID("SaveCanvasHdrRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) },
+                .childGap = 8
+            }
+        }) {
+            CLAY(CLAY_ID("SaveCanvasTitle"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+            }) {}
+            CLAY(CLAY_ID("SaveCanvasRam"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(196), CLAY_SIZING_FIXED(22) } }
+            }) {}
+        }
+
+        CLAY(CLAY_ID("SaveCanvasSub"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasGapStrip"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(4) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasStrip"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(86) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasGapDetail"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(4) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasDetail"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasGapName"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(6) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasNameRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 16
+            }
+        }) {
+            CLAY(CLAY_ID("SaveCanvasNameCol"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_FIXED(196), CLAY_SIZING_FIT(0) },
+                    .childGap = 2
+                }
+            }) {
+                CLAY(CLAY_ID("SaveCanvasLblName"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("SaveCanvasEditName"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(26) } }
+                }) {}
+            }
+
+            CLAY(CLAY_ID("SaveCanvasTitleCol"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                    .childGap = 2
+                }
+            }) {
+                CLAY(CLAY_ID("SaveCanvasLblTitle"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("SaveCanvasEditTitle"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(26) } }
+                }) {}
+            }
+        }
+
+        CLAY(CLAY_ID("SaveCanvasGapDim"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(8) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasDim"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasGapOpt"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(6) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasOptCol"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 4
+            }
+        }) {
+            CLAY(CLAY_ID("SaveCanvasLblOpt"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+            }) {}
+            CLAY(CLAY_ID("SaveCanvasOptControls"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                    .childGap = 8,
+                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                }
+            }) {
+                CLAY(CLAY_ID("SaveCanvasChkOrig"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(160), CLAY_SIZING_FIXED(24) } }
+                }) {}
+                CLAY(CLAY_ID("SaveCanvasComboFmt"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(100), CLAY_SIZING_FIXED(24) } }
+                }) {}
+            }
+        }
+
+        CLAY(CLAY_ID("SaveCanvasGapDiff"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(10) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasDiffRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 16
+            }
+        }) {
+            CLAY(CLAY_ID("SaveCanvasDiffCol"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_FIXED(196), CLAY_SIZING_FIT(0) },
+                    .childGap = 4
+                }
+            }) {
+                CLAY(CLAY_ID("SaveCanvasLblDiff"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("SaveCanvasComboDiff"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(26) } }
+                }) {}
+            }
+
+            CLAY(CLAY_ID("SaveCanvasProgCol"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                    .childGap = 4
+                }
+            }) {
+                CLAY(CLAY_ID("SaveCanvasLblProg"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("SaveCanvasLblProgVal"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(26) } }
+                }) {}
+            }
+        }
+
+        CLAY(CLAY_ID("SaveCanvasGapFooter"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+        }) {}
+
+        CLAY(CLAY_ID("SaveCanvasFooter"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) },
+                .childGap = 12,
+                .childAlignment = { .x = CLAY_ALIGN_X_RIGHT, .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            CLAY(CLAY_ID("SaveCanvasBtnSave"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(124), CLAY_SIZING_FIXED(28) } }
+            }) {}
+            CLAY(CLAY_ID("SaveCanvasBtnCancel"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(84), CLAY_SIZING_FIXED(28) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_RECT(id_literal) zpc_clay_get_rect(CLAY_ID(id_literal))
+    RECT rc_root = GET_RECT("SaveCanvasRoot");
+    out_layout->rc_title        = GET_RECT("SaveCanvasTitle");
+    out_layout->rc_ram          = GET_RECT("SaveCanvasRam");
+    out_layout->rc_subtitle     = GET_RECT("SaveCanvasSub");
+    out_layout->rc_strip        = GET_RECT("SaveCanvasStrip");
+    out_layout->rc_detail       = GET_RECT("SaveCanvasDetail");
+    out_layout->rc_lbl_name     = GET_RECT("SaveCanvasLblName");
+    out_layout->rc_edit_name    = GET_RECT("SaveCanvasEditName");
+    out_layout->rc_lbl_title    = GET_RECT("SaveCanvasLblTitle");
+    out_layout->rc_edit_title   = GET_RECT("SaveCanvasEditTitle");
+    out_layout->rc_dim          = GET_RECT("SaveCanvasDim");
+    out_layout->rc_lbl_opt      = GET_RECT("SaveCanvasLblOpt");
+    out_layout->rc_chk_orig     = GET_RECT("SaveCanvasChkOrig");
+    out_layout->rc_combo_fmt    = GET_RECT("SaveCanvasComboFmt");
+    out_layout->rc_lbl_orig_ext = out_layout->rc_combo_fmt;
+    out_layout->rc_lbl_orig_ext.right = out_layout->rc_lbl_orig_ext.left + 150;
+    out_layout->rc_lbl_diff     = GET_RECT("SaveCanvasLblDiff");
+    out_layout->rc_combo_diff   = GET_RECT("SaveCanvasComboDiff");
+    out_layout->rc_lbl_prog     = GET_RECT("SaveCanvasLblProg");
+    out_layout->rc_lbl_prog_val = GET_RECT("SaveCanvasLblProgVal");
+    out_layout->rc_btn_save     = GET_RECT("SaveCanvasBtnSave");
+    out_layout->rc_btn_cancel   = GET_RECT("SaveCanvasBtnCancel");
+    #undef GET_RECT
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = (rc_root.bottom > 0) ? rc_root.bottom : (out_layout->rc_btn_cancel.bottom + 22);
+    return true;
+}
+
+/* ========================================================================= */
+/* Declarative Rename Modal Layout via Clay                                  */
+/* ========================================================================= */
+bool zupather_clay_layout_rename_dialog(
+    int width,
+    bool has_cur_id_row,
+    bool has_second_field,
+    bool has_note,
+    int ok_btn_w,
+    int cancel_btn_w,
+    int btn_h,
+    ZupatherClayRenameLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 460;
+    if (ok_btn_w <= 0) ok_btn_w = 100;
+    if (cancel_btn_w <= 0) cancel_btn_w = 80;
+    if (btn_h <= 0) btn_h = 28;
+
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, 900);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("RenameRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIT(0) },
+            .padding = { 24, 24, 16, 20 }
+        }
+    }) {
+        CLAY(CLAY_ID("RenameTitle"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+        }) {}
+        CLAY(CLAY_ID("RenameGapSub"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(2) } }
+        }) {}
+        CLAY(CLAY_ID("RenameSubtitle"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+        }) {}
+
+        if (has_cur_id_row) {
+            CLAY(CLAY_ID("RenameGapCur"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(6) } }
+            }) {}
+            CLAY(CLAY_ID("RenameCurRow"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) },
+                    .childGap = 6
+                }
+            }) {
+                CLAY(CLAY_ID("RenameCurLbl"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(106), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("RenameCurVal"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+            }
+            CLAY(CLAY_ID("RenameGapCurField"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(10) } }
+            }) {}
+        } else {
+            CLAY(CLAY_ID("RenameGapField"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(12) } }
+            }) {}
+        }
+
+        CLAY(CLAY_ID("RenameField1Col"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 4
+            }
+        }) {
+            CLAY(CLAY_ID("RenameLbl1"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+            }) {}
+            CLAY(CLAY_ID("RenameEdit1"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(26) } }
+            }) {}
+        }
+
+        if (has_second_field) {
+            CLAY(CLAY_ID("RenameGapF2"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(10) } }
+            }) {}
+            CLAY(CLAY_ID("RenameField2Col"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                    .childGap = 4
+                }
+            }) {
+                CLAY(CLAY_ID("RenameLbl2"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                }) {}
+                CLAY(CLAY_ID("RenameEdit2"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(26) } }
+                }) {}
+            }
+        }
+
+        if (has_note) {
+            CLAY(CLAY_ID("RenameGapNote"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(12) } }
+            }) {}
+            CLAY(CLAY_ID("RenameNote"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(38) } }
+            }) {}
+        }
+
+        CLAY(CLAY_ID("RenameGapBtns"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+        }) {}
+
+        CLAY(CLAY_ID("RenameFooter"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)btn_h) },
+                .childGap = 10,
+                .childAlignment = { .x = CLAY_ALIGN_X_RIGHT, .y = CLAY_ALIGN_Y_CENTER }
+            }
+        }) {
+            CLAY(CLAY_ID("RenameBtnOk"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED((float)ok_btn_w), CLAY_SIZING_FIXED((float)btn_h) } }
+            }) {}
+            CLAY(CLAY_ID("RenameBtnCancel"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED((float)cancel_btn_w), CLAY_SIZING_FIXED((float)btn_h) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_RECT(id_literal) zpc_clay_get_rect(CLAY_ID(id_literal))
+    RECT rc_root = GET_RECT("RenameRoot");
+    out_layout->rc_title    = GET_RECT("RenameTitle");
+    out_layout->rc_subtitle = GET_RECT("RenameSubtitle");
+    if (has_cur_id_row) {
+        out_layout->rc_cur_id_lbl = GET_RECT("RenameCurLbl");
+        out_layout->rc_cur_id_val = GET_RECT("RenameCurVal");
+    }
+    out_layout->rc_lbl1     = GET_RECT("RenameLbl1");
+    out_layout->rc_edit1    = GET_RECT("RenameEdit1");
+    if (has_second_field) {
+        out_layout->rc_lbl2  = GET_RECT("RenameLbl2");
+        out_layout->rc_edit2 = GET_RECT("RenameEdit2");
+    }
+    if (has_note) {
+        out_layout->rc_note  = GET_RECT("RenameNote");
+    }
+    out_layout->rc_btn_ok     = GET_RECT("RenameBtnOk");
+    out_layout->rc_btn_cancel = GET_RECT("RenameBtnCancel");
+    #undef GET_RECT
+
+    out_layout->dialog_width = width;
+    out_layout->dialog_height = (rc_root.bottom > 0) ? rc_root.bottom : (out_layout->rc_btn_cancel.bottom + 20);
+    return true;
+}
+
+bool zupather_clay_layout_overlay_tools(
+    int width,
+    int work_h,
+    bool is_collapsed,
+    int variant_count,
+    bool has_replace_ctrl,
+    bool has_ba_ctrl,
+    bool has_prio_ctrl,
+    bool has_blend_ctrl,
+    bool has_var_ctrl,
+    ZupatherClayOverlayToolsLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 268;
+    int p_width = is_collapsed ? 180 : width;
+    int n_vars = (variant_count < 0) ? 0 : (variant_count > CLAY_OV_MAX_VAR_ROWS ? CLAY_OV_MAX_VAR_ROWS : variant_count);
+
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(p_width, 2048);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("OvToolsRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)p_width), CLAY_SIZING_FIT() },
+            .padding = { 0, 0, 0, is_collapsed ? 0 : 8 }
+        }
+    }) {
+        if (is_collapsed) {
+            CLAY(CLAY_ID("OvHeader"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(26) },
+                    .padding = { 8, 4, 0, 0 },
+                    .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                    .childGap = 2
+                }
+            }) {
+                CLAY(CLAY_ID("OvTitle"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(26) } }
+                }) {}
+                CLAY(CLAY_ID("OvHint"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(30), CLAY_SIZING_FIXED(26) } }
+                }) {}
+                CLAY(CLAY_ID("OvChev"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(26) } }
+                }) {}
+            }
+        } else {
+            CLAY(CLAY_ID("OvHeader"), {
+                .layout = {
+                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                    .padding = { 8, 4, 4, 4 },
+                    .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                    .childGap = 2
+                }
+            }) {
+                CLAY(CLAY_ID("OvTitle"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+                }) {}
+                CLAY(CLAY_ID("OvHint"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(88), CLAY_SIZING_FIXED(16) } }
+                }) {}
+                CLAY(CLAY_ID("OvChev"), {
+                    .layout = { .sizing = { CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(16) } }
+                }) {}
+            }
+
+            CLAY(CLAY_ID("OvBody"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                    .padding = { 8, 8, 2, 0 },
+                    .childGap = 0
+                }
+            }) {
+                CLAY(CLAY_ID("OvViewsGroup"), {
+                    .layout = {
+                        .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                        .childGap = 0
+                    }
+                }) {
+                    /* Dedicated Top Views Category */
+                    CLAY(CLAY_ID("OvViewsHdr"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                    }) {}
+                    CLAY(CLAY_ID("OvViewCutout"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                    }) {}
+                    CLAY(CLAY_ID("OvViewSprite"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                    }) {}
+                    CLAY(CLAY_ID("OvViewBgAlpha"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                    }) {}
+                    CLAY(CLAY_ID("OvViewAnimateMedia"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                    }) {}
+
+                    if (n_vars > 0) {
+                        CLAY(CLAY_ID("OvVarToggleGapTop"), {
+                            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(4) } }
+                        }) {}
+                        CLAY(CLAY_ID("OvVarToggleBtn"), {
+                            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                        }) {}
+                        CLAY(CLAY_ID("OvVarToggleGapBot"), {
+                            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(4) } }
+                        }) {}
+                        for (int vi = 0; vi < n_vars; ++vi) {
+                            CLAY(CLAY_IDI("OvVarItem", vi), {
+                                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                            }) {}
+                        }
+                    }
+
+                    CLAY(CLAY_ID("OvViewsSep"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(10) } }
+                    }) {}
+                }
+
+                CLAY(CLAY_ID("OvToolsGroup"), {
+                    .layout = {
+                        .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                        .childGap = 4
+                    }
+                }) {
+                    /* Row 1: + Background Alpha */
+                    CLAY(CLAY_ID("OvBtnBgAlpha"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                    }) {}
+
+                    /* Row 2: + Sprite | + Cutout */
+                    CLAY(CLAY_ID("OvRow2"), {
+                        .layout = {
+                            .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) },
+                            .childGap = 6
+                        }
+                    }) {
+                        CLAY(CLAY_ID("OvBtnSprite"), {
+                            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                        }) {}
+                        CLAY(CLAY_ID("OvBtnCutout"), {
+                            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                        }) {}
+                    }
+
+                    /* Optional Row: Replace Image... for Selected Cutout / Sprite / BgAlpha */
+                    if (has_replace_ctrl) {
+                        CLAY(CLAY_ID("OvBtnReplaceImg"), {
+                            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                        }) {}
+                    }
+
+                    /* Row 3: Dynamic context button + Priority / Vx Vy controls */
+                    CLAY(CLAY_ID("OvRow3"), {
+                        .layout = {
+                            .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) },
+                            .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                            .childGap = 6
+                        }
+                    }) {
+                        CLAY(CLAY_ID("OvBtnVariable"), {
+                            .layout = { .sizing = { CLAY_SIZING_FIXED(112), CLAY_SIZING_FIXED(22) } }
+                        }) {}
+                        if (has_prio_ctrl) {
+                            CLAY(CLAY_ID("OvPrioLbl"), {
+                                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                            CLAY(CLAY_ID("OvPrioEdit"), {
+                                .layout = { .sizing = { CLAY_SIZING_FIXED(56), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                        } else if (has_ba_ctrl) {
+                            CLAY(CLAY_ID("OvVxLbl"), {
+                                .layout = { .sizing = { CLAY_SIZING_FIXED(24), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                            CLAY(CLAY_ID("OvVxBox"), {
+                                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                            CLAY(CLAY_ID("OvVyLbl"), {
+                                .layout = { .sizing = { CLAY_SIZING_FIXED(24), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                            CLAY(CLAY_ID("OvVyBox"), {
+                                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                        }
+                    }
+
+                    /* Row 4 (Sprite only): Blend Mode popup button + Opacity 0..100% slider */
+                    if (has_blend_ctrl) {
+                        CLAY(CLAY_ID("OvRowBlend"), {
+                            .layout = {
+                                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) },
+                                .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                                .childGap = 6
+                            }
+                        }) {
+                            CLAY(CLAY_ID("OvBlendLbl"), {
+                                .layout = { .sizing = { CLAY_SIZING_FIXED(56), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                            CLAY(CLAY_ID("OvBlendBtn"), {
+                                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                        }
+
+                        CLAY(CLAY_ID("OvRowOpacity"), {
+                            .layout = {
+                                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) },
+                                .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                                .childGap = 6
+                            }
+                        }) {
+                            CLAY(CLAY_ID("OvOpacityLbl"), {
+                                .layout = { .sizing = { CLAY_SIZING_FIXED(56), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                            CLAY(CLAY_ID("OvOpacitySlider"), {
+                                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                            CLAY(CLAY_ID("OvOpacityVal"), {
+                                .layout = { .sizing = { CLAY_SIZING_FIXED(56), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                        }
+                    }
+
+                    /* Row 5 (Selected / placing overlay item only): Variant popup button */
+                    if (has_var_ctrl) {
+                        CLAY(CLAY_ID("OvRowVar"), {
+                            .layout = {
+                                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) },
+                                .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                                .childGap = 6
+                            }
+                        }) {
+                            CLAY(CLAY_ID("OvVarLbl"), {
+                                .layout = { .sizing = { CLAY_SIZING_FIXED(56), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                            CLAY(CLAY_ID("OvVarBtn"), {
+                                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                            }) {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    #define GET_RECT(id_literal) zpc_clay_get_rect(CLAY_ID(id_literal))
+    RECT rc_root = GET_RECT("OvToolsRoot");
+    out_layout->rc_header = GET_RECT("OvHeader");
+    out_layout->rc_title  = GET_RECT("OvTitle");
+    out_layout->rc_hint   = GET_RECT("OvHint");
+    out_layout->rc_chev   = GET_RECT("OvChev");
+    if (!is_collapsed) {
+        out_layout->rc_views_hdr    = GET_RECT("OvViewsHdr");
+        out_layout->rc_view_cutout        = GET_RECT("OvViewCutout");
+        out_layout->rc_view_sprite        = GET_RECT("OvViewSprite");
+        out_layout->rc_view_bgalpha       = GET_RECT("OvViewBgAlpha");
+        out_layout->rc_view_animate_media = GET_RECT("OvViewAnimateMedia");
+        out_layout->variant_row_count = n_vars;
+        if (n_vars > 0) {
+            out_layout->rc_var_toggle_btn = GET_RECT("OvVarToggleBtn");
+            for (int vi = 0; vi < n_vars; ++vi) {
+                out_layout->rc_var_rows[vi] = zpc_clay_get_rect(CLAY_IDI("OvVarItem", vi));
+            }
+        }
+        out_layout->rc_views_sep    = GET_RECT("OvViewsSep");
+        out_layout->rc_btn_bgalpha  = GET_RECT("OvBtnBgAlpha");
+        out_layout->rc_btn_sprite   = GET_RECT("OvBtnSprite");
+        out_layout->rc_btn_cutout   = GET_RECT("OvBtnCutout");
+        if (has_replace_ctrl) {
+            out_layout->rc_btn_replace_img = GET_RECT("OvBtnReplaceImg");
+        }
+        out_layout->rc_btn_variable = GET_RECT("OvBtnVariable");
+        if (has_prio_ctrl) {
+            out_layout->rc_prio_lbl  = GET_RECT("OvPrioLbl");
+            out_layout->rc_prio_edit = GET_RECT("OvPrioEdit");
+        } else if (has_ba_ctrl) {
+            out_layout->rc_vx_lbl = GET_RECT("OvVxLbl");
+            out_layout->rc_vx_box = GET_RECT("OvVxBox");
+            out_layout->rc_vy_lbl = GET_RECT("OvVyLbl");
+            out_layout->rc_vy_box = GET_RECT("OvVyBox");
+        }
+        if (has_blend_ctrl) {
+            out_layout->rc_blend_lbl      = GET_RECT("OvBlendLbl");
+            out_layout->rc_blend_btn      = GET_RECT("OvBlendBtn");
+            out_layout->rc_opacity_lbl    = GET_RECT("OvOpacityLbl");
+            out_layout->rc_opacity_slider = GET_RECT("OvOpacitySlider");
+            out_layout->rc_opacity_val    = GET_RECT("OvOpacityVal");
+        }
+        if (has_var_ctrl) {
+            out_layout->rc_var_lbl = GET_RECT("OvVarLbl");
+            out_layout->rc_var_btn = GET_RECT("OvVarBtn");
+        }
+    }
+    #undef GET_RECT
+
+    int content_h = is_collapsed ? 26 : ((rc_root.bottom > 26) ? rc_root.bottom : 180);
+    int max_avail_h = (work_h > 26) ? (work_h - 16) : 26;
+    if (max_avail_h < 26) max_avail_h = 26;
+    int p_height = is_collapsed ? 26 : ((content_h > max_avail_h) ? max_avail_h : content_h);
+    if (p_height < 26) p_height = 26;
+
+    out_layout->content_height = content_h;
+    out_layout->panel_width    = p_width;
+    out_layout->panel_height   = p_height;
+    return true;
+}
+
+bool zupather_clay_layout_curve_diff(
+    int width,
+    int top_y,
+    int sub_note_h,
+    bool has_sync_btn,
+    ZupatherClayCurveDiffLayout *out_layout
+) {
+    if (!out_layout) return false;
+    memset(out_layout, 0, sizeof(*out_layout));
+
+    if (width <= 0) width = 268;
+    if (top_y < 0) top_y = 0;
+    if (sub_note_h < 16) sub_note_h = 16;
+
+    if (!s_clay_initialized) {
+        zupather_clay_init();
+    }
+    zupather_clay_set_dimensions(width, 4096);
+
+    Clay_BeginLayout();
+
+    CLAY(CLAY_ID("DiffRoot"), {
+        .layout = {
+            .layoutDirection = CLAY_TOP_TO_BOTTOM,
+            .sizing = { CLAY_SIZING_FIXED((float)width), CLAY_SIZING_FIT() },
+            .padding = { 8, 8, (uint16_t)top_y, 10 },
+            .childGap = 4
+        }
+    }) {
+        CLAY(CLAY_ID("DiffEnableRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) },
+                .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                .childGap = 4
+            }
+        }) {
+            CLAY(CLAY_ID("DiffEnableChk"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(16), CLAY_SIZING_FIXED(22) } }
+            }) {}
+            CLAY(CLAY_ID("DiffEnableBadge"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+            }) {}
+        }
+
+        CLAY(CLAY_ID("DiffSubNote"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED((float)sub_note_h) } }
+        }) {}
+
+        CLAY(CLAY_ID("DiffTrackRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) },
+                .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                .childGap = 4
+            }
+        }) {
+            CLAY(CLAY_ID("DiffTrackLbl"), {
+                .layout = { .sizing = { CLAY_SIZING_FIXED(92), CLAY_SIZING_FIXED(18) } }
+            }) {}
+            CLAY(CLAY_ID("DiffTrackVal"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+            }) {}
+        }
+
+        CLAY(CLAY_ID("DiffPresetHdr"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+        }) {}
+
+        CLAY(CLAY_ID("DiffPresetRow"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) },
+                .childGap = 4
+            }
+        }) {
+            for (int k = 0; k < 4; ++k) {
+                CLAY(CLAY_IDI("DiffPresetBtn", k), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                }) {}
+            }
+        }
+
+        CLAY(CLAY_ID("DiffSepAttr"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(6) } }
+        }) {}
+
+        CLAY(CLAY_ID("DiffAttrHdr"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+        }) {}
+
+        CLAY(CLAY_ID("DiffAttrGroup"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .childGap = 2
+            }
+        }) {
+            for (int i = 0; i < CLAY_CURVE_DIFF_ROW_COUNT; ++i) {
+                CLAY(CLAY_IDI("DiffRow", i), {
+                    .layout = {
+                        .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) },
+                        .childAlignment = { .x = CLAY_ALIGN_X_LEFT, .y = CLAY_ALIGN_Y_CENTER },
+                        .childGap = 4
+                    }
+                }) {
+                    CLAY(CLAY_IDI("DiffLbl", i), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+                    }) {}
+                    CLAY(CLAY_IDI("DiffVal", i), {
+                        .layout = { .sizing = { CLAY_SIZING_FIXED(72), CLAY_SIZING_FIXED(22) } }
+                    }) {}
+                }
+            }
+        }
+
+        CLAY(CLAY_ID("DiffSepFlags"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(6) } }
+        }) {}
+
+        CLAY(CLAY_ID("DiffFlagsHdr"), {
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+        }) {}
+
+        CLAY(CLAY_ID("DiffFlagsCol"), {
+            .layout = {
+                .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT() },
+                .childGap = 4
+            }
+        }) {
+            for (int f = 0; f < CLAY_CURVE_DIFF_FLAG_COUNT; ++f) {
+                CLAY(CLAY_IDI("DiffFlag", f), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
+                }) {}
+            }
+        }
+
+        if (has_sync_btn) {
+            CLAY(CLAY_ID("DiffBtnSync"), {
+                .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(22) } }
+            }) {}
+        }
+    }
+
+    Clay_EndLayout(0);
+
+    RECT rc_root = zpc_clay_get_rect(CLAY_ID("DiffRoot"));
+    out_layout->rc_enable_row   = zpc_clay_get_rect(CLAY_ID("DiffEnableRow"));
+    out_layout->rc_enable_chk   = zpc_clay_get_rect(CLAY_ID("DiffEnableChk"));
+    out_layout->rc_enable_badge = zpc_clay_get_rect(CLAY_ID("DiffEnableBadge"));
+    out_layout->rc_sub_note     = zpc_clay_get_rect(CLAY_ID("DiffSubNote"));
+    out_layout->rc_track_lbl    = zpc_clay_get_rect(CLAY_ID("DiffTrackLbl"));
+    out_layout->rc_track_val    = zpc_clay_get_rect(CLAY_ID("DiffTrackVal"));
+    out_layout->rc_preset_hdr   = zpc_clay_get_rect(CLAY_ID("DiffPresetHdr"));
+    for (int k = 0; k < 4; ++k) {
+        out_layout->rc_presets[k] = zpc_clay_get_rect(CLAY_IDI("DiffPresetBtn", k));
+    }
+    out_layout->rc_sep_attr = zpc_clay_get_rect(CLAY_ID("DiffSepAttr"));
+    out_layout->rc_attr_hdr = zpc_clay_get_rect(CLAY_ID("DiffAttrHdr"));
+    for (int i = 0; i < CLAY_CURVE_DIFF_ROW_COUNT; ++i) {
+        out_layout->rc_row_full[i] = zpc_clay_get_rect(CLAY_IDI("DiffRow", i));
+        out_layout->rc_row_lbl[i]  = zpc_clay_get_rect(CLAY_IDI("DiffLbl", i));
+        out_layout->rc_row_val[i]  = zpc_clay_get_rect(CLAY_IDI("DiffVal", i));
+    }
+    out_layout->rc_sep_flags = zpc_clay_get_rect(CLAY_ID("DiffSepFlags"));
+    out_layout->rc_flags_hdr = zpc_clay_get_rect(CLAY_ID("DiffFlagsHdr"));
+    for (int f = 0; f < CLAY_CURVE_DIFF_FLAG_COUNT; ++f) {
+        out_layout->rc_flags[f] = zpc_clay_get_rect(CLAY_IDI("DiffFlag", f));
+    }
+    if (has_sync_btn) {
+        out_layout->rc_btn_sync = zpc_clay_get_rect(CLAY_ID("DiffBtnSync"));
+    }
+    out_layout->content_height = (rc_root.bottom > top_y + 60) ? rc_root.bottom : (top_y + 520);
     return true;
 }
 

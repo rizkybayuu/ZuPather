@@ -133,6 +133,64 @@ typedef struct {
     bool resampled_dirty;
 } PathCache;
 
+/* Zuma's Revenge CURV embedded CurveDesc metadata (version 7..15) */
+typedef struct {
+    int32_t start_distance;
+    int32_t unk_54;
+    int32_t ball_repeat;
+    int32_t max_single;
+    int32_t num_colors;
+    float   speed;
+    int32_t danger_distance;
+    float   accel_rate;
+    float   max_speed;
+    int32_t score_target;
+    int32_t skull_rotation;
+    int32_t last_skull_rotation; /* Memory-only UI helper (0..359) restored when toggling Fixed ON */
+    int32_t zuma_back;
+    int32_t zuma_slow;
+    float   slow_factor;
+    int32_t max_clump_size;
+    int32_t num_powerups;
+    int32_t powerup_freq[14];
+    int32_t powerup_max_num[14];
+    int32_t global_powerup_freq;
+    uint8_t draw_curve;     /* Byte 0 (+0x110, v>=7): 1 in 202/202 retail .dat */
+    uint8_t draw_tunnels;   /* Byte 1 (+0x10c, v>=7): 1 in 202/202 retail .dat */
+    uint8_t destroy_all;    /* Byte 2 (+0x10d, v>=7): 1 = Must clear all balls after ZUMA! (retail 202/202); 0 = Auto-explode on ZUMA! */
+    uint8_t draw_pit;       /* Byte 3 (+0x10e, v>8):  1 = Draw skull pit (retail 198/202); 0 = Hide skull (City4-2, Coast10-2) */
+    uint8_t die_at_end;     /* Byte 4 (+0x10f, v>9):  1 = Lose life at skull pit (retail 202/202); 0 = Invincible */
+    uint8_t small_ver;      /* Header byte at offset 8 (CurveData+0x111, v>=8): 0 or 1 in retail .dat */
+} ZrCurveParams;
+
+typedef enum {
+    ZR_DIFF_PRESET_CUSTOM = -1,
+    ZR_DIFF_PRESET_EASY   = 0,
+    ZR_DIFF_PRESET_NORMAL = 1,
+    ZR_DIFF_PRESET_HARD   = 2,
+    ZR_DIFF_PRESET_IRON   = 3
+} ZrDiffPreset;
+
+void zr_curve_params_init_defaults(ZrCurveParams *p);
+void zr_curve_params_set_powerup_tier(ZrCurveParams *p, int tier);
+int  zr_curve_params_get_powerup_tier(const ZrCurveParams *p);
+void zr_curve_params_apply_preset(ZrCurveParams *p, ZrDiffPreset preset);
+ZrDiffPreset zr_curve_params_detect_preset(const ZrCurveParams *p);
+
+/* Convert between Zuma's Revenge CurveDesc skull_rotation (CCW + 180 deg offset; 180 = upright, -1 = auto)
+ * and ZuPather / Zuma Deluxe skullrot (CW degrees from upright; 0 = upright, -1 = auto). */
+static inline int32_t zr_skull_rot_to_zp(int32_t zr_deg) {
+    if (zr_deg < 0) return -1;
+    int m = ((int)(zr_deg % 360) + 360) % 360;
+    return (int32_t)((180 - m + 360) % 360);
+}
+
+static inline int32_t zp_skull_rot_to_zr(int32_t zp_deg) {
+    if (zp_deg < 0) return -1;
+    int m = ((int)(zp_deg % 360) + 360) % 360;
+    return (int32_t)((180 - m + 360) % 360);
+}
+
 /* Complete Bezier path definition */
 typedef struct {
     char name[64];          /* Curve identifier (e.g. "coaster", "curve2") */
@@ -141,6 +199,10 @@ typedef struct {
     int node_capacity;
     bool is_closed;
     int skullrot;           /* Skull rotation in degrees (-1 = auto from path end tangent) */
+
+    /* Optional Zuma's Revenge CURV metadata (preserved across import/export/undo/.zupath) */
+    bool has_zr_params;
+    ZrCurveParams zr_params;
 
     /* Monotonic ID generator for nodes */
     uint32_t next_node_id;
@@ -271,6 +333,25 @@ bool bezier_path_export_dat(
     const char *out_filepath
 );
 
+bool bezier_path_export_zr_dat(
+    BezierPath *path,
+    const char *out_filepath
+);
+
+bool bezier_paths_export_zr_dat_chained(
+    BezierPath *paths,
+    int path_count,
+    const char *out_filepath
+);
+
+bool bezier_path_import_dat_full(
+    BezierPath *path,
+    const char *in_filepath,
+    float alpha, /* 0.0 = uniform */
+    bool *out_is_zr,
+    DatImportError *out_error
+);
+
 bool bezier_path_import_dat_ex(
     BezierPath *path,
     const char *in_filepath,
@@ -282,6 +363,22 @@ bool bezier_path_import_dat(
     BezierPath *path,
     const char *in_filepath,
     float alpha /* 0.0 = uniform */
+);
+
+/* File I/O: Zuma Curve Editor Text Path (.txt) */
+bool bezier_path_import_zce_txt(
+    BezierPath *path,
+    const char *in_filepath,
+    float alpha,
+    bool *out_is_zr,
+    DatImportError *out_error
+);
+
+bool bezier_paths_export_zce_txt(
+    BezierPath *paths,
+    int path_count,
+    const char *out_filepath,
+    bool as_zr
 );
 
 /* File I/O: ZuPather Sidecar (.zupath) */

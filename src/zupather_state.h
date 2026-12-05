@@ -9,10 +9,8 @@
 #include <commdlg.h>
 #include <shlobj.h>
 #include <shellapi.h>
-#include <dwmapi.h>
-#include <uxtheme.h>
-#elif defined(__APPLE__)
-#include "compat/win32_macos_shim.h"
+#elif defined(__APPLE__) || defined(__linux__)
+#include "compat/common/win32_posix_shim.h"
 #endif
 #include <stdio.h>
 #include <stdlib.h>
@@ -121,6 +119,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_MENU_FILE_NEW          201
 #define ID_MENU_FILE_OPEN         202
 #define ID_MENU_FILE_SAVE         203
+#define ID_MENU_FILE_CLOSE        209
 #define ID_MENU_FILE_EXIT         204
 #define ID_MENU_SET_ZUMA_FOLDER   205
 #define ID_MENU_FILE_MANAGE_LEVELS 206
@@ -152,6 +151,17 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_MENU_VIEW_RESET        304
 #define ID_MENU_VIEW_FIT          305
 #define ID_MENU_VIEW_GRID         306
+#define ID_MENU_VIEW_CURVE        353
+#define ID_MENU_VIEW_SKULL        354
+#define ID_MENU_VIEW_CUTOUT       355
+#define ID_MENU_VIEW_SPRITE       356
+#define ID_MENU_VIEW_VAR_TOGGLE   357
+#define ID_MENU_VIEW_FROG         359
+#define ID_MENU_VIEW_COIN         360
+#define ID_MENU_VIEW_BGALPHA      361
+#define ID_MENU_VIEW_ROLLING_BALLS 362
+#define ID_MENU_VIEW_ANIMATE_MEDIA 363
+#define ID_MENU_VIEW_COLORBLIND   364
 #define ID_MENU_THEME_LIGHT       307
 #define ID_MENU_THEME_DARK        308
 #define ID_MENU_THEME_TOGGLE      309
@@ -184,6 +194,8 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_OVERLAY_SET_VARIABLE   333
 #define ID_MENU_CANVAS_MODE       334
 #define ID_MENU_LEVEL_PREVIEW     335
+#define ID_OVERLAY_REPLACE_IMAGE  337
+#define ID_MENU_CANVAS_MANAGE_VARIANTS 339
 #define ID_MENU_SELECT_ALL        ID_MENU_CURVE_SELECT_ALL
 #define ID_MENU_INVERT_SEL        ID_MENU_CURVE_INVERT_SEL
 
@@ -232,7 +244,11 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_EDIT_DEV_TREASUREFREQ  440
 #define ID_EDIT_DEV_PARTIME       441
 #define ID_EDIT_PREVIEW_BALL_SPEED 442
+#define ID_EDIT_OVERLAY_OPACITY   446
+#define ID_EDIT_ZR_DIFF_BASE      460
 #define ID_BLEND_MODE_BASE        2100
+#define ID_ELEM_VAR_BASE          2200
+#define ID_MENU_VIEW_VAR_BASE     2300
 
 /* New Canvas Modal Control IDs */
 #define ID_DLG_EDIT_NAME          501
@@ -328,11 +344,11 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 
 #define RIGHT_PANEL_WIDTH         254
 #define TOOLBAR_NEEDED_WIDTH      620
-#define ZUPATHER_VERSION_STR      "v0.5.3"
+#define ZUPATHER_VERSION_STR      "v0.6"
 #define ZUPATHER_GITHUB_REPO_URL  "https://github.com/rizkybayuu/ZuPather"
 #define ZUPATHER_GITHUB_API_URL   "https://api.github.com/repos/rizkybayuu/ZuPather/releases/latest"
 #define ZUPATHER_GITLAB_REPO_URL  "https://gitlab.com/rizkybayuu/ZuPather"
-#define ZUPATHER_GITLAB_API_URL   "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuPather/releases?per_page=1"
+#define ZUPATHER_GITLAB_API_URL   "https://gitlab.com/api/v4/projects/rizkybayuu%2FZuPather/releases?per_page=5"
 #define ZUPATHER_KOFI_URL         "https://ko-fi.com/rizkybayuu_/tip"
 
 /* Auto-Update Mode */
@@ -355,6 +371,7 @@ extern AutoUpdateMode g_auto_update_mode;
 #define IDR_SPRITE_COIN             108
 #define IDR_SPRITE_SKULL            109
 #define IDR_SPRITE_BALL_BASE        110
+#define IDR_SPRITE_COLORBLIND_SYM   122
 
 /* Font Face Names */
 #define FONT_PRIMARY_NAME   "Atkinson Hyperlegible"
@@ -368,6 +385,7 @@ typedef struct MenuItemVisual {
     HMENU hsubmenu;
     bool is_separator;
     bool is_bold;
+    bool is_top_bar;
 } MenuItemVisual;
 
 /* Theme Definition */
@@ -410,6 +428,7 @@ typedef struct {
     int x;
     int y;
     int dist1;
+    char when_expr[128];
     bool selected;
 } TreasurePoint;
 
@@ -417,6 +436,14 @@ typedef struct {
 #define MAX_CUTOUTS 16
 #define MAX_SPRITES 16
 #define MAX_BG_ALPHAS 16
+#define MAX_LEVEL_VARIANTS 16
+
+typedef struct {
+    char id[64];
+    char dispname[64];
+    char thumbnail[128];
+    char image[128];
+} LevelVariantDef;
 
 typedef struct {
     int x;                          /* Top-Left X coordinate on canvas */
@@ -424,8 +451,9 @@ typedef struct {
     int pri;                        /* Layer priority (unused for Zuma BackgroundAlpha) */
     int vx;                         /* Horizontal animation velocity (-1, 0, 1) */
     int vy;                         /* Vertical animation velocity (-1, 0, 1) */
-    char image_name[64];            /* Image basename without extension (e.g. "bgalpha", "water") */
+    char image_name[128];           /* Image basename or relative path (e.g. "bgalpha", "../shared/quake") */
     char source_filepath[MAX_PATH]; /* Original source image file on disk */
+    char when_expr[128];            /* ZuCompleluxe v0.8.1+ ExtraVar conditional expression */
     CanvasImage img;                /* Loaded image asset */
     bool has_img;
     HBITMAP hbm_mask_light;         /* 12.5% black mask */
@@ -446,8 +474,9 @@ typedef struct {
     int y;                          /* Top-Left Y coordinate on canvas */
     int pri;                        /* Rendering layer priority (default 1, min 0, max 99) */
     int xml_order;                  /* Unified XML declaration order shared across Cutout & Sprite */
-    char image_name[64];            /* Image basename without extension (e.g. "tunnel01") */
+    char image_name[128];           /* Image basename or relative path (e.g. "tunnel01", "../shared/tunnel") */
     char source_filepath[MAX_PATH]; /* Original source image file on disk */
+    char when_expr[128];            /* ZuCompleluxe v0.8.1+ ExtraVar conditional expression */
     CanvasImage img;                /* Loaded image asset */
     bool has_img;
     HBITMAP hbm_mask_light;         /* Transformed mask: White transparent, Black 25% black */
@@ -469,24 +498,32 @@ typedef struct {
     int y;                          /* Top-Left Y coordinate on canvas */
     int pri;                        /* Rendering layer priority (default 1, min 0, max 99) */
     int xml_order;                  /* Unified XML declaration order shared across Cutout & Sprite */
-    char image_name[64];            /* Image basename without extension (e.g. "sprite01") */
+    char image_name[128];           /* Image basename or relative path (e.g. "sprite01", "../spiral/overlay1") */
     char source_filepath[MAX_PATH]; /* Original source image file on disk */
+    char when_expr[128];            /* ZuCompleluxe v0.8.1+ ExtraVar conditional expression */
     CanvasImage img;                /* Loaded image asset */
     bool has_img;
     int  blend_mode;                /* Zuma Deluxe / ZuCompleluxe Blend Mode (0..32, default 0 Normal) */
+    float opacity;                  /* Overlay opacity [0.0f .. 1.0f] (<0.0f treated as 1.0f opaque) */
     bool selected;
 } LevelSprite;
 
 /* Vector Curve Path State */
 #define MAX_PATHS 16
-/* Curve Sub-modes: Draw (Geometry), Priority, Tunnel (Unhittable), Clamp (Rolling density / Teleport) */
+/* Curve Sub-modes: Draw (Geometry), Priority, Tunnel (Unhittable), Clamp (Rolling density / Teleport), Diff (ZR Path Difficulty) */
 typedef enum {
     CURVE_SUBMODE_DRAW = 0,
     CURVE_SUBMODE_PRIORITY = 1,
     CURVE_SUBMODE_TUNNEL = 2,
     CURVE_SUBMODE_CLAMP = 3,
+    CURVE_SUBMODE_DIFF = 4,
+    CURVE_SUBMODE_COUNT = 5,
     CURVE_SUBMODE_VARIABLE = 1 /* Legacy alias */
 } CurveSubMode;
+
+static inline bool is_curve_span_brush_submode(CurveSubMode m) {
+    return m == CURVE_SUBMODE_PRIORITY || m == CURVE_SUBMODE_TUNNEL || m == CURVE_SUBMODE_CLAMP;
+}
 
 typedef enum {
     PEN_DRAG_NONE = 0,
@@ -622,12 +659,62 @@ extern int           g_hovered_sprite_idx;
 extern int           g_selected_sprite_idx;
 extern int           g_pending_sprite_pri;
 extern int           g_pending_sprite_blend_mode;
+extern float         g_pending_sprite_opacity;
 extern int           g_pending_sprite_xml_order;
 extern CanvasImage   g_default_sprite_img;
 extern bool          g_has_default_sprite_img;
 extern CanvasImage   g_pending_sprite_img;
 extern bool          g_has_pending_sprite_img;
 extern char          g_pending_sprite_filepath[MAX_PATH];
+extern char          g_pending_cutout_when[128];
+extern char          g_pending_sprite_when[128];
+extern char          g_pending_bgalpha_when[128];
+extern char          g_pending_coin_when[128];
+
+/* Async Deferred Modal Dispatch Messages */
+#define WM_DEFER_OPEN_CANVAS (WM_USER + 105)
+
+/* Level Variant Metadata & Preview Filter (ZuCompleluxe v0.8.1+ ExtraSkin) */
+extern LevelVariantDef g_level_variants[MAX_LEVEL_VARIANTS];
+extern int           g_level_variant_count;
+extern char          g_hidden_preview_vars[MAX_LEVEL_VARIANTS * 2][64];
+extern int           g_hidden_preview_var_count;
+
+bool zupather_is_var_default(const char *var_id);
+bool zupather_match_when(const char *when_expr, const char *active_var);
+int  zupather_find_or_add_variant(const char *id, const char *dispname, const char *thumbnail, const char *image);
+bool zupather_variant_exists(const char *var_id);
+void zupather_prune_variant_from_when(char *when_expr, size_t cap, const char *removed_id);
+bool zupather_remove_variant_at(int idx);
+void zupather_register_variants_from_when(const char *when_expr);
+void zupather_parse_vars_attr(const char *vars_attr);
+int  zupather_collect_variant_ids(char out_ids[][64], int max_ids);
+bool zupather_is_variant_visible(const char *var_id);
+void zupather_set_variant_visible(const char *var_id, bool visible);
+void zupather_toggle_variant_visible(const char *var_id);
+void zupather_set_all_variants_visible(bool visible);
+bool zupather_variants_toggle_should_show(void);
+bool zupather_toggle_all_variants_visible(void);
+bool zupather_should_render_when(const char *when_expr);
+void zupather_reset_variants_state(void);
+bool zupather_is_frog_visible(void);
+bool zupather_is_coin_visible(int idx);
+bool zupather_is_cutout_visible(int idx);
+bool zupather_is_sprite_visible(int idx);
+bool zupather_is_bgalpha_visible(int idx);
+void zupather_deselect_hidden_objects(void);
+bool zupather_is_custom_asset_path(const char *path);
+bool zupather_paths_equal(const char *a, const char *b);
+bool zupather_resolve_zuma_custom_path(
+    const char *zuma_levels_dir,
+    const char *base_dir_or_id,
+    const char *raw_path,
+    bool prefer_underscore,
+    const char *const *exts,
+    int ext_count,
+    char *out_abs,
+    size_t out_sz
+);
 
 extern bool          g_mode_canvas;
 extern CanvasFitMode g_canvas_fit_mode;
@@ -645,6 +732,7 @@ extern bool          g_level_preview_stored_state;
 extern float         g_preview_anim_distance;
 extern float         g_preview_ball_speed;
 extern DWORD         g_preview_elapsed_ms;
+extern DWORD         g_coin_anim_elapsed_ms;
 extern bool          g_in_preview_ball_speed_update;
 void sync_level_preview_state(void);
 void toggle_level_preview(HWND hwnd);
@@ -676,6 +764,17 @@ typedef enum {
 extern MapAttrHoverItem g_hud_map_attr_hover;
 extern int              g_hud_map_attr_hover_y;
 const char *get_map_attr_hover_status(MapAttrHoverItem item);
+
+typedef struct {
+    bool active;
+    bool anchor_below;
+    char title[96];
+    char tag[96];
+    char desc[384];
+    int anchor_y;
+    RECT panel_rc;
+} HudHoverTooltip;
+extern HudHoverTooltip g_hud_tool_tooltip;
 
 extern bool          g_mode_element;
 extern bool          g_mode_overlay;
@@ -721,6 +820,19 @@ extern uint8_t      g_var_hover_tun;
 extern uint8_t      g_var_hover_prio;
 extern float        g_var_hover_clamp;
 extern bool         g_is_dragging_clamp_slider;
+
+/* Zuma's Revenge Path Difficulty Submode Staging & Helpers */
+extern ZrCurveParams g_zr_staging_params;
+extern bool          g_zr_staging_enabled;
+ZrCurveParams *get_active_zr_params(bool **out_has_flag, int *out_path_idx);
+void step_zr_diff_field(int field_idx, int dir, bool shift_held);
+void apply_zr_diff_preset_active(ZrDiffPreset preset);
+void toggle_zr_diff_enabled_active(void);
+void toggle_zr_skull_rot_fixed_active(void);
+void toggle_zr_diff_flag_active(int flag_idx);
+void sync_zr_diff_to_all_paths(void);
+bool set_zr_diff_field_from_text(int field_idx, const char *text, bool capture_undo);
+void format_zr_diff_field_value(const ZrCurveParams *zr, int field_idx, char *out, size_t out_sz);
 
 extern int          g_hovered_curve_seg_path;
 extern int          g_hovered_curve_seg_idx;
@@ -770,6 +882,11 @@ extern HWND g_edit_h;
 extern HWND g_btn_apply_size;
 extern HWND g_edit_prio;
 extern bool g_in_prio_update;
+extern HWND g_edit_overlay_opacity;
+extern bool g_in_opacity_update;
+extern bool g_is_dragging_opacity_slider;
+void apply_selected_overlay_opacity(float opacity_01, bool capture_undo);
+void sync_overlay_opacity_edit_box(float opacity_01);
 extern HWND g_edit_clamp_dist;
 extern bool g_in_clamp_dist_update;
 void sync_clamp_dist_edit_box(void);
@@ -877,12 +994,21 @@ extern int         g_preview_ball_color_count;
 extern CanvasImage g_ball_imgs[MAX_PREVIEW_BALL_COLORS];
 extern bool        g_has_ball_imgs[MAX_PREVIEW_BALL_COLORS];
 extern int         g_ball_rows[MAX_PREVIEW_BALL_COLORS];
+extern int         g_ball_cb_indices[MAX_PREVIEW_BALL_COLORS];
 extern CanvasImage g_skull_img;
 extern bool        g_has_skull_img;
+#define COLORBLIND_SYMBOL_COUNT 12
+extern CanvasImage g_cb_symbol_imgs[COLORBLIND_SYMBOL_COUNT];
+extern bool        g_has_cb_symbol_imgs[COLORBLIND_SYMBOL_COUNT];
+void load_colorblind_symbols(void);
+void free_colorblind_symbols(void);
+int  get_preview_ball_cb_index(int color_idx);
 
 bool is_forbidden_zuma_level_id(const char *name);
 void format_xml_float(char *out, size_t out_sz, double val);
 bool render_zupather_level_thumbnail_to_file(const char *dest_jpg_path);
+bool render_zupather_level_thumbnail_for_variant(const char *dest_jpg_path, const char *variant_id);
+bool render_zupather_level_thumbnail_for_variant(const char *dest_jpg_path, const char *variant_id);
 
 extern CanvasHandleType g_hovered_canvas_handle;
 extern CanvasHandleType g_drag_canvas_handle;
@@ -906,6 +1032,7 @@ extern HWND g_edit_preview_title;
 extern bool  g_map_has_skullrot;
 extern float g_map_skullrot;
 extern bool  g_map_is_space;
+extern char  g_map_custom_dir[128];
 
 /* Developer Attributes (Testing Kit) */
 extern bool  g_dev_has_drawcurve;
@@ -932,6 +1059,8 @@ extern HWND  g_edit_dev_bgcolor;
 extern HWND  g_edit_dev_huerot;
 extern HWND  g_edit_dev_treasurefreq;
 extern HWND  g_edit_dev_partime;
+extern HWND  g_edit_zr_diff[14];
+extern bool  g_in_zr_diff_edit_update;
 
 void reset_map_and_dev_attributes(void);
 
@@ -945,6 +1074,16 @@ extern int  g_undo_limit;
 void invalidate_hud_cache(void);
 
 extern bool  g_show_grid;
+extern bool  g_show_curve;
+extern bool  g_show_skull;
+extern bool  g_show_frog;
+extern bool  g_show_coin;
+extern bool  g_show_cutout;
+extern bool  g_show_sprite;
+extern bool  g_show_bgalpha;
+extern bool  g_show_rolling_balls;
+extern bool  g_animate_media;
+extern bool  g_colorblind_mode;
 extern float g_zoom;
 extern float g_pan_x;
 extern float g_pan_y;
@@ -956,6 +1095,8 @@ extern float g_canvas_mouse_y;
 extern bool  g_mouse_inside_canvas;
 
 /* Functions in zupather_state.c */
+bool zp_is_win10_dark_mode_supported(void);
+bool zp_is_winxp_or_older(void);
 bool is_system_dark_mode(void);
 void apply_theme_preference(HWND hwnd, AppThemePreference pref);
 const ThemeColors *get_theme(void);
@@ -980,6 +1121,7 @@ bool overlay_shift_selected_z_order(HWND hwnd, int delta);
 void free_pending_cutout(void);
 void free_pending_sprite(void);
 void free_pending_bgalpha(void);
+bool trigger_replace_selected_overlay_image(HWND hwnd);
 void generate_cutout_masks_internal(
     HBITMAP src_hbm, int w, int h,
     HBITMAP *out_hbm_light, HDC *out_hdc_light,
@@ -1148,6 +1290,28 @@ void reload_all_game_assets(void);
 
 void load_zuma_config(void);
 void save_zuma_config(void);
+extern bool g_win_placement_loaded;
+extern int  g_win_normal_x;
+extern int  g_win_normal_y;
+extern int  g_win_normal_w;
+extern int  g_win_normal_h;
+extern bool g_win_maximized;
+void capture_main_window_placement(HWND hwnd);
+
+/* Persistent Shared Selection & Scroll State ([UIState] in canvas/zupathconf.inf) */
+extern char g_ui_open_canvas_sel[128];
+extern int  g_ui_open_canvas_scroll;
+extern char g_ui_mapmgr_zuma_sel[128];
+extern int  g_ui_mapmgr_zuma_scroll;
+extern char g_ui_mapmgr_canvas_sel[128];
+extern int  g_ui_mapmgr_canvas_scroll;
+extern int  g_ui_mapmgr_focused_pane;
+extern char g_ui_save_asset_sel[64];
+extern int  g_ui_save_asset_scroll_x;
+extern char g_ui_variants_sel[64];
+extern int  g_ui_variants_scroll;
+HRESULT zp_dwm_set_window_attribute(HWND hwnd, DWORD attr, LPCVOID val, DWORD cb);
+HRESULT zp_set_window_theme(HWND hwnd, LPCWSTR subApp, LPCWSTR subId);
 
 /* Dismissed Warning Prompts (Session & Permanent) */
 extern bool g_suppress_warn_teleport_session;
@@ -1166,6 +1330,12 @@ extern bool g_suppress_warn_extreme_curve_session;
 extern bool g_suppress_warn_extreme_curve_perm;
 extern bool g_suppress_warn_priority_session;
 extern bool g_suppress_warn_priority_perm;
+extern bool g_suppress_warn_extravar_session;
+extern bool g_suppress_warn_extravar_perm;
+extern bool g_suppress_warn_colorblind_session;
+extern bool g_suppress_warn_colorblind_perm;
+extern bool g_suppress_warn_zrdiff_session;
+extern bool g_suppress_warn_zrdiff_perm;
 
 bool is_warning_suppressed_teleport(void);
 bool is_warning_suppressed_clump_trap(void);
@@ -1175,6 +1345,9 @@ bool is_warning_suppressed_path_limit(void);
 bool is_warning_suppressed_webp(void);
 bool is_warning_suppressed_extreme_curve(void);
 bool is_warning_suppressed_priority(void);
+bool is_warning_suppressed_extravar(void);
+bool is_warning_suppressed_colorblind(void);
+bool is_warning_suppressed_zrdiff(void);
 
 void reset_session_warnings(void);
 void reset_all_warnings(void);
@@ -1185,13 +1358,15 @@ extern bool g_has_splash_img;
 void load_splash_image(void);
 void free_splash_image(void);
 void draw_github_svg_logo(HDC hdc, int dest_x, int dest_y, int dest_size, COLORREF color);
+void draw_gitlab_svg_logo(HDC hdc, int dest_x, int dest_y, int dest_size, COLORREF color);
 
 /* Splash Screen Hit-testing (Shared for Workspace when !g_has_canvas) */
 extern RECT g_splash_rc_github;
+extern RECT g_splash_rc_gitlab;
 extern RECT g_splash_rc_new;
 extern RECT g_splash_rc_open;
 extern RECT g_splash_rc_map;
-extern int g_splash_hover_item; /* 0=none, 1=github, 2=new, 3=open, 4=map */
+extern int g_splash_hover_item; /* 0=none, 1=github, 2=new, 3=open, 4=map, 5=gitlab */
 
 /* ============================================================================
  * Application Error Logging & Crash Handling

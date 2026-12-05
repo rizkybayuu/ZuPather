@@ -266,24 +266,25 @@ echo  Building ZuPather.exe (Unified Modular Codebase) ...
 echo -------------------------------------------------------
 
 del /f /q "ZuPather.exe" >nul 2>&1
+if not exist ".build" mkdir ".build" >nul 2>&1
 
 if "!COMPILER_TYPE!"=="MSVC" (
     echo [COMPILING] via MSVC Clang/CL...
     call "!VCVARS_BAT!" >nul 2>&1
     set "RES_OBJ="
-    del /f /q "res\zupather.res" >nul 2>&1
+    del /f /q ".build\zupather.res" >nul 2>&1
     if exist "res\zupather.rc" (
-        rc.exe /nologo /fo res\zupather.res res\zupather.rc >nul 2>&1
-        if exist "res\zupather.res" (
-            set "RES_OBJ=res\zupather.res"
-            echo [RESOURCE] Embedded res\zupather.res (assets\media\ZUpather.ico)
+        rc.exe /nologo /fo .build\zupather.res res\zupather.rc >nul 2>&1
+        if exist ".build\zupather.res" (
+            set "RES_OBJ=.build\zupather.res"
+            echo [RESOURCE] Embedded .build\zupather.res (assets\media\ZUpather.ico)
         )
     )
-    cl /O2 /Fe:ZuPather.exe src\zupather_ui.c src\zupather_state.c src\undo_redo.c src\level_io.c src\dialog_modals.c src\layout_editor.c src\hud_overlay.c src\canvas_render.c src\image_loader.c src\bezier_path.c src\svg_path.c src\level_progression.c src\ai_psd_path.c src\ui\zupather_clay.c !RES_OBJ! user32.lib gdi32.lib comdlg32.lib comctl32.lib msimg32.lib windowscodecs.lib ole32.lib shell32.lib uxtheme.lib dwmapi.lib mfplat.lib mfreadwrite.lib mfuuid.lib winmm.lib /link /SUBSYSTEM:WINDOWS
+    cl /O2 /Fo:.build\ /I. /Isrc /Fe:ZuPather.exe src\zupather_ui.c src\zupather_state.c src\zupather_error_report.c src\undo_redo.c src\level_io.c src\dialog_modals.c src\layout_editor.c src\hud_overlay.c src\canvas_render.c src\image_loader.c src\bezier_path.c src\svg_path.c src\level_progression.c src\ai_psd_path.c src\ui\zupather_clay.c !RES_OBJ! user32.lib gdi32.lib comdlg32.lib comctl32.lib msimg32.lib windowscodecs.lib ole32.lib shell32.lib mfuuid.lib winmm.lib wininet.lib ws2_32.lib advapi32.lib /link /SUBSYSTEM:WINDOWS
 ) else (
     echo [COMPILING] via GCC: "!COMPILER_BIN!"
     set "RES_OBJ="
-    del /f /q "res\zupather.res.o" >nul 2>&1
+    del /f /q ".build\zupather_res.o" >nul 2>&1
     if exist "res\zupather.rc" (
         set "WINDRES_BIN=windres.exe"
         for %%F in ("!COMPILER_BIN!") do (
@@ -291,10 +292,10 @@ if "!COMPILER_TYPE!"=="MSVC" (
             set "PATH=%%~dpF;!PATH!"
         )
         echo [RESOURCE] Compiling res\zupather.rc via "!WINDRES_BIN!"...
-        "!WINDRES_BIN!" -i res\zupather.rc -O coff -o res\zupather.res.o --include-dir="%~dp0"
-        if exist "res\zupather.res.o" (
-            set "RES_OBJ=res\zupather.res.o"
-            echo [RESOURCE] Successfully embedded res\zupather.res.o (from assets\media\ZUpather.ico)
+        "!WINDRES_BIN!" -i res\zupather.rc -O coff -o .build\zupather_res.o --include-dir="%~dp0"
+        if exist ".build\zupather_res.o" (
+            set "RES_OBJ=.build\zupather_res.o"
+            echo [RESOURCE] Successfully embedded .build\zupather_res.o (from assets\media\ZUpather.ico)
         ) else (
             echo [ERROR] Failed to compile icon resource res\zupather.rc!
             echo [ERROR] Please verify assets\media\ZUpather.ico exists.
@@ -304,7 +305,16 @@ if "!COMPILER_TYPE!"=="MSVC" (
             exit /b 1
         )
     )
-    "!COMPILER_BIN!" -O2 -s -static -static-libgcc -mwindows -o "ZuPather.exe" src\zupather_ui.c src\zupather_state.c src\undo_redo.c src\level_io.c src\dialog_modals.c src\layout_editor.c src\hud_overlay.c src\canvas_render.c src\image_loader.c src\bezier_path.c src\svg_path.c src\level_progression.c src\ai_psd_path.c src\ui\zupather_clay.c !RES_OBJ! -lwindowscodecs -lole32 -lshell32 -lmfplat -lmfreadwrite -lmfuuid -Wl,-Bstatic -lwebpmux -lwebpdemux -lwebp -lsharpyuv -lzstd -lz -Wl,-Bdynamic -lmsimg32 -lgdi32 -lcomdlg32 -lcomctl32 -luxtheme -ldwmapi -ladvapi32 -lwinmm -lwininet -lm
+    echo [BEARSSL] Building embedded TLS 1.2 library for Windows XP SP3 fallback...
+    set "BEARSSL_OBJ_DIR=.build\bearssl"
+    if not exist "!BEARSSL_OBJ_DIR!" mkdir "!BEARSSL_OBJ_DIR!"
+    set "BEARSSL_OBJS="
+    for /r "third_party\bearssl\src" %%f in (*.c) do (
+        set "OBJ_NAME=!BEARSSL_OBJ_DIR!\%%~nf.o"
+        "!COMPILER_BIN!" -O2 -march=i686 -mno-sse -mno-sse2 -mstackrealign -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 -DBR_SSE2=0 -DBR_AES_X86NI=0 -DBR_RDRAND=0 -DBR_USE_WIN32_RAND=1 -DBR_USE_WIN32_TIME=1 -Ithird_party\bearssl\inc -Ithird_party\bearssl\src -c "%%f" -o "!OBJ_NAME!"
+        set "BEARSSL_OBJS=!BEARSSL_OBJS! "!OBJ_NAME!""
+    )
+    "!COMPILER_BIN!" -O2 -static -static-libgcc -mwindows -march=i686 -mno-sse -mno-sse2 -mstackrealign -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 -Wl,--major-os-version=5,--minor-os-version=1,--major-subsystem-version=5,--minor-subsystem-version=1 -Wl,--build-id,--nxcompat,--dynamicbase -I. -Isrc -Icompat\windows -Ithird_party\bearssl\inc -Ithird_party\bearssl\src -o "ZuPather.exe" compat\windows\win32_xp_compat.c compat\windows\win32_tls12_http.c src\zupather_ui.c src\zupather_state.c src\zupather_error_report.c src\undo_redo.c src\level_io.c src\dialog_modals.c src\layout_editor.c src\hud_overlay.c src\canvas_render.c src\image_loader.c src\bezier_path.c src\svg_path.c src\level_progression.c src\ai_psd_path.c src\ui\zupather_clay.c !BEARSSL_OBJS! !RES_OBJ! -lwindowscodecs -lole32 -lshell32 -lmfuuid -Wl,-Bstatic -lwebpmux -lwebpdemux -lwebp -lsharpyuv -lzstd -lz -Wl,-Bstatic -lmsimg32 -lgdi32 -lcomdlg32 -lcomctl32 -ladvapi32 -lwinmm -lwininet -lws2_32 -lm
 )
 
 if !ERRORLEVEL! neq 0 (

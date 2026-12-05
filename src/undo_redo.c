@@ -35,6 +35,8 @@ typedef struct {
     CurveSpan  *spans;
     bool        is_closed;
     int         skullrot;
+    bool        has_zr_params;
+    ZrCurveParams zr_params;
     uint32_t    next_node_id;
 } UndoPathSnapshot;
 
@@ -46,22 +48,25 @@ typedef struct {
     int  pri;
     int  xml_order;
     int  blend_mode;
-    char image_name[64];
+    char image_name[128];
     char source_filepath[MAX_PATH];
+    char when_expr[128];
     bool selected;
 } UndoCutoutSnapshot;
 
 typedef struct {
-    int  x;
-    int  y;
-    int  w;
-    int  h;
-    int  pri;
-    int  xml_order;
-    int  blend_mode;
-    char image_name[64];
-    char source_filepath[MAX_PATH];
-    bool selected;
+    int   x;
+    int   y;
+    int   w;
+    int   h;
+    int   pri;
+    int   xml_order;
+    int   blend_mode;
+    float opacity;
+    char  image_name[128];
+    char  source_filepath[MAX_PATH];
+    char  when_expr[128];
+    bool  selected;
 } UndoSpriteSnapshot;
 
 typedef struct {
@@ -72,13 +77,15 @@ typedef struct {
     int  pri;
     int  vx;
     int  vy;
-    char image_name[64];
+    char image_name[128];
     char source_filepath[MAX_PATH];
+    char when_expr[128];
     bool selected;
 } UndoBgAlphaSnapshot;
 
 typedef struct {
     char action_name[64];
+    uint64_t serial;
 
     /* Canvas Configuration */
     bool has_canvas;
@@ -121,6 +128,8 @@ typedef struct {
     int  selected_bgalpha_idx;
     int  overlay_active_tab;
     int  overlay_current_prio;
+    int  level_variant_count;
+    LevelVariantDef level_variants[MAX_LEVEL_VARIANTS];
 
     /* Bezier Paths */
     int  path_count;
@@ -133,6 +142,9 @@ static UndoMemorySnapshot s_stack[MAX_UNDO_STACK];
 static int  s_undo_count = 0;
 static int  s_current_idx = -1;
 static bool s_is_performing_undo_redo = false;
+static uint64_t s_next_serial = 1;
+static uint64_t s_saved_serial = 0;
+static bool     s_manual_dirty = false;
 
 /* Helper to free dynamically allocated buffers in a snapshot */
 static void free_snapshot_memory(UndoMemorySnapshot *snap) {
@@ -154,6 +166,7 @@ static void free_snapshot_memory(UndoMemorySnapshot *snap) {
 static void capture_current_state(UndoMemorySnapshot *snap, const char *action_name) {
     memset(snap, 0, sizeof(UndoMemorySnapshot));
     strncpy(snap->action_name, action_name ? action_name : "Action", sizeof(snap->action_name) - 1);
+    snap->serial = s_next_serial++;
 
     /* 1. Canvas settings */
     snap->has_canvas = g_has_canvas;
@@ -201,6 +214,7 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
         snap->cutouts[i].selected = g_cutouts[i].selected;
         strncpy(snap->cutouts[i].image_name, g_cutouts[i].image_name, sizeof(snap->cutouts[i].image_name) - 1);
         strncpy(snap->cutouts[i].source_filepath, g_cutouts[i].source_filepath, sizeof(snap->cutouts[i].source_filepath) - 1);
+        strncpy(snap->cutouts[i].when_expr, g_cutouts[i].when_expr, sizeof(snap->cutouts[i].when_expr) - 1);
     }
 
     /* 6. Sprites */
@@ -213,9 +227,11 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
         snap->sprites[i].pri = g_sprites[i].pri;
         snap->sprites[i].xml_order = g_sprites[i].xml_order;
         snap->sprites[i].blend_mode = g_sprites[i].blend_mode;
+        snap->sprites[i].opacity = g_sprites[i].opacity;
         snap->sprites[i].selected = g_sprites[i].selected;
         strncpy(snap->sprites[i].image_name, g_sprites[i].image_name, sizeof(snap->sprites[i].image_name) - 1);
         strncpy(snap->sprites[i].source_filepath, g_sprites[i].source_filepath, sizeof(snap->sprites[i].source_filepath) - 1);
+        strncpy(snap->sprites[i].when_expr, g_sprites[i].when_expr, sizeof(snap->sprites[i].when_expr) - 1);
     }
 
     /* 7. Background Alphas */
@@ -231,6 +247,7 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
         snap->bg_alphas[i].selected = g_bg_alphas[i].selected;
         strncpy(snap->bg_alphas[i].image_name, g_bg_alphas[i].image_name, sizeof(snap->bg_alphas[i].image_name) - 1);
         strncpy(snap->bg_alphas[i].source_filepath, g_bg_alphas[i].source_filepath, sizeof(snap->bg_alphas[i].source_filepath) - 1);
+        strncpy(snap->bg_alphas[i].when_expr, g_bg_alphas[i].when_expr, sizeof(snap->bg_alphas[i].when_expr) - 1);
     }
 
     /* Overlay Editor State */
@@ -239,6 +256,10 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
     snap->selected_bgalpha_idx = g_selected_bgalpha_idx;
     snap->overlay_active_tab   = g_overlay_active_tab;
     snap->overlay_current_prio = g_overlay_current_prio;
+    snap->level_variant_count  = g_level_variant_count;
+    for (int i = 0; i < g_level_variant_count && i < MAX_LEVEL_VARIANTS; ++i) {
+        snap->level_variants[i] = g_level_variants[i];
+    }
 
     /* 8. Bezier Paths and Nodes (Deep Copy) */
     snap->path_count = g_path_count;
@@ -250,6 +271,8 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
         strncpy(ups->name, bp->name, sizeof(ups->name) - 1);
         ups->is_closed = bp->is_closed;
         ups->skullrot = bp->skullrot;
+        ups->has_zr_params = bp->has_zr_params;
+        ups->zr_params = bp->zr_params;
         ups->next_node_id = bp->next_node_id;
 
         ups->node_count = bp->node_count;
@@ -385,6 +408,7 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
         co->selected = snap->cutouts[i].selected;
         strncpy(co->image_name, snap->cutouts[i].image_name, sizeof(co->image_name) - 1);
         strncpy(co->source_filepath, snap->cutouts[i].source_filepath, sizeof(co->source_filepath) - 1);
+        strncpy(co->when_expr, snap->cutouts[i].when_expr, sizeof(co->when_expr) - 1);
         if (co->source_filepath[0] && GetFileAttributesA(co->source_filepath) != INVALID_FILE_ATTRIBUTES) {
             if (image_load_from_file(co->source_filepath, &co->img)) co->has_img = true;
         } else if (g_canvas_folder[0]) {
@@ -409,9 +433,11 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
         sp->pri = snap->sprites[i].pri;
         sp->xml_order = snap->sprites[i].xml_order;
         sp->blend_mode = snap->sprites[i].blend_mode;
+        sp->opacity = snap->sprites[i].opacity;
         sp->selected = snap->sprites[i].selected;
         strncpy(sp->image_name, snap->sprites[i].image_name, sizeof(sp->image_name) - 1);
         strncpy(sp->source_filepath, snap->sprites[i].source_filepath, sizeof(sp->source_filepath) - 1);
+        strncpy(sp->when_expr, snap->sprites[i].when_expr, sizeof(sp->when_expr) - 1);
         if (sp->source_filepath[0] && GetFileAttributesA(sp->source_filepath) != INVALID_FILE_ATTRIBUTES) {
             if (image_load_from_file(sp->source_filepath, &sp->img)) sp->has_img = true;
         } else if (g_canvas_folder[0]) {
@@ -438,6 +464,7 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
         ba->selected = snap->bg_alphas[i].selected;
         strncpy(ba->image_name, snap->bg_alphas[i].image_name, sizeof(ba->image_name) - 1);
         strncpy(ba->source_filepath, snap->bg_alphas[i].source_filepath, sizeof(ba->source_filepath) - 1);
+        strncpy(ba->when_expr, snap->bg_alphas[i].when_expr, sizeof(ba->when_expr) - 1);
         if (ba->source_filepath[0] && GetFileAttributesA(ba->source_filepath) != INVALID_FILE_ATTRIBUTES) {
             if (image_load_from_file(ba->source_filepath, &ba->img)) ba->has_img = true;
         } else if (g_canvas_folder[0]) {
@@ -458,6 +485,10 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
 
     g_overlay_active_tab = snap->overlay_active_tab;
     g_overlay_current_prio = snap->overlay_current_prio;
+    g_level_variant_count = snap->level_variant_count;
+    for (int i = 0; i < snap->level_variant_count && i < MAX_LEVEL_VARIANTS; ++i) {
+        g_level_variants[i] = snap->level_variants[i];
+    }
     g_selected_cutout_idx = (snap->cutout_count > 0 && snap->selected_cutout_idx >= 0 && snap->selected_cutout_idx < snap->cutout_count) ? snap->selected_cutout_idx : (snap->cutout_count > 0 ? 0 : -1);
     g_selected_sprite_idx = (snap->sprite_count > 0 && snap->selected_sprite_idx >= 0 && snap->selected_sprite_idx < snap->sprite_count) ? snap->selected_sprite_idx : (snap->sprite_count > 0 ? 0 : -1);
     g_selected_bgalpha_idx = (snap->bg_alpha_count > 0 && snap->selected_bgalpha_idx >= 0 && snap->selected_bgalpha_idx < snap->bg_alpha_count) ? snap->selected_bgalpha_idx : (snap->bg_alpha_count > 0 ? 0 : -1);
@@ -496,6 +527,8 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
         bezier_path_init(dst, src->name);
         dst->is_closed = src->is_closed;
         dst->skullrot = src->skullrot;
+        dst->has_zr_params = src->has_zr_params;
+        dst->zr_params = src->zr_params;
         dst->next_node_id = src->next_node_id;
 
         if (src->node_count > 0 && src->nodes) {
@@ -559,13 +592,46 @@ void undo_reset(void) {
     }
     s_undo_count = 0;
     s_current_idx = -1;
+    s_saved_serial = 0;
+    s_manual_dirty = false;
     g_picked_up_cutout = false;
     g_picked_up_sprite = false;
     g_picked_up_bgalpha = false;
     g_picked_up_coin = false;
 
+    update_window_title();
     if (g_hwnd_main && IsWindow(g_hwnd_main)) {
         undo_redo_update_menu(g_hwnd_main);
+    }
+}
+
+bool undo_is_dirty(void) {
+    if (!g_has_canvas) return false;
+    if (s_manual_dirty) return true;
+    if (s_current_idx >= 0 && s_current_idx < s_undo_count) {
+        return (s_saved_serial == 0 || s_stack[s_current_idx].serial != s_saved_serial);
+    }
+    return false;
+}
+
+void undo_mark_saved(void) {
+    s_manual_dirty = false;
+    if (s_current_idx >= 0 && s_current_idx < s_undo_count) {
+        s_saved_serial = s_stack[s_current_idx].serial;
+    } else if (g_has_canvas) {
+        undo_ensure_baseline();
+        if (s_current_idx >= 0 && s_current_idx < s_undo_count) {
+            s_saved_serial = s_stack[s_current_idx].serial;
+        }
+    }
+    update_window_title();
+}
+
+void undo_mark_dirty(void) {
+    if (!g_has_canvas) return;
+    if (!s_manual_dirty) {
+        s_manual_dirty = true;
+        update_window_title();
     }
 }
 
@@ -575,6 +641,10 @@ void undo_ensure_baseline(void) {
         capture_current_state(&s_stack[0], "Initial State");
         s_undo_count = 1;
         s_current_idx = 0;
+        if (s_saved_serial == 0) {
+            s_saved_serial = s_stack[0].serial;
+        }
+        update_window_title();
         if (g_hwnd_main && IsWindow(g_hwnd_main)) {
             undo_redo_update_menu(g_hwnd_main);
         }
@@ -611,7 +681,9 @@ void undo_snapshot_capture(const char *action_name) {
     capture_current_state(&s_stack[s_undo_count], action_name);
     s_current_idx = s_undo_count;
     s_undo_count++;
+    s_manual_dirty = false;
 
+    update_window_title();
     if (g_hwnd_main && IsWindow(g_hwnd_main)) {
         undo_redo_update_menu(g_hwnd_main);
     }
@@ -644,9 +716,11 @@ bool undo_perform(HWND hwnd_main) {
 
     s_is_performing_undo_redo = true;
     s_current_idx--;
+    s_manual_dirty = false;
     restore_state(&s_stack[s_current_idx], hwnd_main);
     s_is_performing_undo_redo = false;
 
+    update_window_title();
     undo_redo_update_menu(hwnd_main);
     return true;
 }
@@ -656,9 +730,11 @@ bool undo_redo_perform(HWND hwnd_main) {
 
     s_is_performing_undo_redo = true;
     s_current_idx++;
+    s_manual_dirty = false;
     restore_state(&s_stack[s_current_idx], hwnd_main);
     s_is_performing_undo_redo = false;
 
+    update_window_title();
     undo_redo_update_menu(hwnd_main);
     return true;
 }
@@ -718,9 +794,11 @@ bool undo_jump_to_index(int target_idx, HWND hwnd_main) {
 
     s_is_performing_undo_redo = true;
     s_current_idx = target_idx;
+    s_manual_dirty = false;
     restore_state(&s_stack[s_current_idx], hwnd_main);
     s_is_performing_undo_redo = false;
 
+    update_window_title();
     undo_redo_update_menu(hwnd_main);
     return true;
 }

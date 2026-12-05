@@ -5,9 +5,17 @@
 # Build Outputs & Compiled Executables
 ZuPather.exe
 *.exe
+*.AppImage
+*.tar.gz
+*.app/
+.build/
+build/
+build_bearssl/
+dist/
 *.o
 *.obj
 *.res.o
+*.res
 *.dll
 *.lib
 *.a

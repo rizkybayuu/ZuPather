@@ -1,0 +1,198 @@
+stages:
+  - build
+  - sign
+  - verify
+
+# Official SignPath Foundation code-signing component (activates once SIGNPATH_ORGANIZATION_ID and SIGNPATH_API_TOKEN are set)
+include:
+  - component: gitlab.com/signpath/components/submit-signing-request@1.0.0
+    rules:
+      - if: '$SIGNPATH_ORGANIZATION_ID && $SIGNPATH_API_TOKEN'
+    inputs:
+      stage: sign
+      job_name: sign_windows_signpath
+      organization_id: '$SIGNPATH_ORGANIZATION_ID'
+      project_slug: 'zupather'
+      signing_policy_slug: 'release-signing'
+      gitlab_artifact_job_name: 'build_windows'
+      gitlab_artifact_path: 'dist/windows/ZuPather.exe'
+      output_artifact_path: 'dist/windows-signed/ZuPather.exe'
+      api_token_var_name: 'SIGNPATH_API_TOKEN'
+
+build_windows:
+  stage: build
+  image: fedora:41
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+  script:
+    - |
+      dnf install -y --setopt=install_weak_deps=False \
+        cmake make python3 \
+        mingw32-gcc mingw32-winpthreads-static mingw32-zlib-static mingw32-libwebp mingw32-zstd
+    - mkdir -p dist/windows
+    - |
+      i686-w64-mingw32-cmake -S . -B .ci_build_win32 \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_EXE_LINKER_FLAGS="-static -static-libgcc"
+    - cmake --build .ci_build_win32 --parallel
+    - test -f .ci_build_win32/ZuPather.exe
+    - |
+      python3 - .ci_build_win32/ZuPather.exe <<'PYEOF'
+      import struct, sys
+
+      ALLOWED = {
+          "kernel32.dll", "user32.dll", "gdi32.dll", "comctl32.dll",
+          "shell32.dll", "ole32.dll", "advapi32.dll", "wininet.dll",
+          "msvcrt.dll", "version.dll", "winmm.dll", "comdlg32.dll",
+          "oleaut32.dll", "msimg32.dll", "ws2_32.dll", "crypt32.dll",
+      }
+
+      def rva_to_off(sections, rva):
+          for vaddr, vsize, rptr, rsize in sections:
+              span = max(vsize, rsize)
+              if vaddr <= rva < vaddr + span:
+                  return rva - vaddr + rptr
+          return None
+
+      def read_cstr(data, off):
+          if off is None or off < 0 or off >= len(data):
+              return ""
+          end = data.find(b"\x00", off)
+          if end < 0:
+              end = len(data)
+          return data[off:end].decode("ascii", errors="replace")
+
+      path = sys.argv[1]
+      with open(path, "rb") as f:
+          data = f.read()
+      e_lfanew = struct.unpack_from("<I", data, 0x3C)[0]
+      assert data[e_lfanew:e_lfanew + 4] == b"PE\x00\x00"
+      machine = struct.unpack_from("<H", data, e_lfanew + 4)[0]
+      num_sec = struct.unpack_from("<H", data, e_lfanew + 6)[0]
+      opt_size = struct.unpack_from("<H", data, e_lfanew + 20)[0]
+      opt_off = e_lfanew + 24
+      magic = struct.unpack_from("<H", data, opt_off)[0]
+      os_maj, os_min = struct.unpack_from("<HH", data, opt_off + 40)
+      sub_maj, sub_min = struct.unpack_from("<HH", data, opt_off + 48)
+      assert machine == 0x014C and magic == 0x010B, f"Expected 32-bit x86 PE, got machine=0x{machine:x} magic=0x{magic:x}"
+      assert (os_maj, os_min) == (5, 1) and (sub_maj, sub_min) == (5, 1), f"Expected WinXP SP3 os/sub 5.1, got os={os_maj}.{os_min} sub={sub_maj}.{sub_min}"
+      dd_off = opt_off + 96
+      imp_rva, imp_size = struct.unpack_from("<II", data, dd_off + 8)
+      sec_off = opt_off + opt_size
+      sections = []
+      for i in range(num_sec):
+          off = sec_off + i * 40
+          vsize, vaddr, rsize, rptr = struct.unpack_from("<IIII", data, off + 8)
+          sections.append((vaddr, vsize, rptr, rsize))
+      imp_off = rva_to_off(sections, imp_rva)
+      imports = []
+      pos = imp_off
+      while pos is not None and pos + 20 <= len(data):
+          orig_ft, ts, fwd, name_rva, ft = struct.unpack_from("<IIIII", data, pos)
+          if orig_ft == 0 and name_rva == 0 and ft == 0:
+              break
+          dll_name = read_cstr(data, rva_to_off(sections, name_rva)).lower()
+          if dll_name:
+              imports.append(dll_name)
+          pos += 20
+      bad = [d for d in imports if d not in ALLOWED]
+      if bad:
+          print(f"FAIL {path}: non-WinXP or non-system DLL imports: {bad} (all={imports})")
+          sys.exit(1)
+      print(f"PASS {path}: x86 WinXP SP3 (os=5.1 sub=5.1), {len(imports)} Windows system imports ({', '.join(imports)})")
+      PYEOF
+    - cp -f .ci_build_win32/ZuPather.exe dist/windows/ZuPather.exe
+    - |
+      python3 - <<'PYEOF'
+      import os, zipfile
+      tag = os.environ.get("CI_COMMIT_TAG") or "v0.6"
+      out_zip = f"dist/windows/ZuPather-{tag}-windows.zip"
+      with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+          zf.write("dist/windows/ZuPather.exe", "ZuPather.exe")
+          for doc in ("README.md", "CHANGELOG.md", "LICENSE.md", "SECURITY.md"):
+              zf.write(doc, doc)
+      print(f"Packaged {out_zip}")
+      PYEOF
+    - (cd dist/windows && sha256sum ZuPather-*-windows.zip ZuPather.exe > SHA256SUMS-windows.txt)
+  artifacts:
+    expire_in: 14 days
+    paths:
+      - dist/windows/
+
+build_linux:
+  stage: build
+  image: ubuntu:24.04
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+  script:
+    - |
+      export DEBIAN_FRONTEND=noninteractive
+      apt-get update && apt-get install -y --no-install-recommends \
+        build-essential cmake pkg-config ca-certificates curl python3 squashfs-tools \
+        libgtk-3-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev \
+        libfontconfig1-dev libwebp-dev libzstd-dev zlib1g-dev
+    - bash compat/linux/build_linux.sh
+    - mkdir -p dist/linux
+    - PKG_TAG="${CI_COMMIT_TAG:-v0.6}"
+    - cp -f compat/linux/build/ZuPather-*-linux.tar.gz "dist/linux/ZuPather-${PKG_TAG}-linux.tar.gz"
+  artifacts:
+    expire_in: 14 days
+    paths:
+      - dist/linux/
+
+sign_linux:
+  stage: sign
+  image: alpine:3.20
+  needs:
+    - job: build_linux
+      artifacts: true
+  id_tokens:
+    SIGSTORE_ID_TOKEN:
+      aud: sigstore
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+  script:
+    - apk add --no-cache bash coreutils gnupg cosign
+    - |
+      if [ -n "${GPG_PRIVATE_KEY:-}" ]; then
+        printf '%s' "$GPG_PRIVATE_KEY" | base64 -d | gpg --batch --import
+      fi
+    - bash compat/linux/sign_linux_artifacts.sh dist/linux
+  artifacts:
+    expire_in: 30 days
+    paths:
+      - dist/linux/
+
+verify_artifacts:
+  stage: verify
+  image: alpine:3.20
+  needs:
+    - job: build_windows
+      artifacts: true
+    - job: sign_linux
+      artifacts: true
+    - job: sign_windows_signpath
+      artifacts: true
+      optional: true
+  rules:
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+  script:
+    - apk add --no-cache bash coreutils cosign
+    - (cd dist/windows && sha256sum -c SHA256SUMS-windows.txt)
+    - (cd dist/linux && sha256sum -c SHA256SUMS.txt)
+    - |
+      if [ -f dist/windows-signed/ZuPather.exe ]; then
+        echo "[OK] Signed Windows binary present: $(stat -c%s dist/windows-signed/ZuPather.exe) bytes"
+      else
+        echo "[INFO] Unsigned Windows build only (configure SIGNPATH_ORGANIZATION_ID + SIGNPATH_API_TOKEN to activate SignPath signing)."
+      fi

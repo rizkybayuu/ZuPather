@@ -262,3 +262,40 @@ Holding `Shift` activates 8-directional ($0^\circ, 45^\circ, 90^\circ, 135^\circ
   - This translucent glass effect prevents the badge from obstructing the user's view of the background image and tracks while drawing or inspecting curves.
 - **Theme Synchronization**:
   - Switching between Light Mode and Dark Mode immediately repaints all active toolbar toggle buttons (including the Curve tool button) without color caching or state sticking.
+
+---
+
+## 8. Zuma's Revenge (`CURV v3..v15`) & Zuma Curve Editor (`.txt`) Interoperability
+
+ZuPather v0.6 extends path import/export to support **Zuma's Revenge** binary curve files (`CURV` versions `3` through `15`) and **GScienceStudio `ZumaCurveEditor`** plain-text curves (`.txt`), including full bidirectional round-tripping of clump dynamics (`-1.00..+1.00`), Ball Traps (`0 px` repeated points), and native warp teleportation jumps (`+1.00`).
+
+### 8.1 Zuma's Revenge Binary Header & Payload (`CURV v3..v15`)
+1. **Version & Profile Header**:
+   - `4B` magic `"CURV"`, `int32 version` (`3..15`).
+   - If `version >= 8`: `uint8 small_ver` (`0x1` on shipped retail files).
+   - If `version >= 7`: embedded `CurveDesc` gameplay metadata (speed, danger distance [including negative suppressors such as `-100` in Boss 2], slow factor, score target, `skull_rotation` in ZR CCW + 180 deg convention where `180` = upright and `-1` = auto-tangent — converted bijectively via `(180 - deg) mod 360` to ZuPather/ZD clockwise `skullrot` and overriding Zuma Deluxe `Map Attribute -> Skull Rotation` whenever `has_zr_params` is active, 14 powerup `(freq, max_num)` pairs, and 5 boolean bytes: `draw_curve` [`+0x110`, v>=7], `draw_tunnels` [`+0x10c`, v>=7], `destroy_all` [`+0x10d`, v>=7], `draw_pit` [`+0x10e`, v>8], and `die_at_end` [`+0x10f`, v>9] — all defaulting to `1` in shipped retail `.dat` files except `draw_pit = 0` on shared-skull secondary curves such as `City4-2` and `Coast10-2`; exposed in the `Diff` HUD as 3 default-OFF modifiers: **Auto-Destroy**, **Hide Skull Pit**, and **Invincible**, plus keyboard/mousewheel-editable attribute boxes and a `[ ] Skull Angle` Auto/Fixed checkbox).
+   - If `version >= 3`: `uint8 no_edit`, `uint8 has_tunnels`.
+2. **PopCap Editor Control Points**:
+   - `int32 edit_ver`, `int32 edit_size` followed by `int32 cp_count` and `cp_count` 10-byte records `(float x, float y, uint8 flags1, uint8 flags2)`.
+   - `flags1 & 0x02` marks a native warp-out breakpoint slicing the spline into disconnected sub-segments.
+   - *(Interop Tolerance)*: Third-party tools such as `ZumaCurveEditor` write ASCII text into the edit blob without binary CP records; ZuPather validates `cp_count <= 65536` and `edit_size == 4 + 10 * cp_count` before reading PopCap CPs and reconstructs sub-splines from the authoritative waypoint array.
+3. **Runtime Waypoint Stream (`wp_count`)**:
+   - `int32 wp_count`.
+   - For `version >= 4`, every waypoint `0 .. wp_count-1` begins with `[uint8 flags, uint8 prio (if has_tunnels || version >= 15)]` (index `0` always sets `flags |= 0x02` keyframe) followed by either:
+     - **Warp / Keyframe (`flags & 0x02 != 0`)**: absolute `float x, float y` teleport destination (`is_teleport_bridge = true` for `i > 0`).
+     - **Relative Delta (`flags & 0x02 == 0`)**: signed centi-pixel offsets `int8 dx, dy` divided by `100.0` (`~+/-1.27 px` per step).
+   - `flags & 0x01` indicates `in_tunnel`.
+4. **Strict Zero-Trailing-Bytes Export Rule (`CURV v15`)**:
+   - Exported Zuma's Revenge `.dat` files target `CURV v15` with `has_tunnels = 1` and write **no trailing data** after the `wp_count` waypoint array (unlike Zuma Deluxe's optional `ZPV1` footer), ensuring compatibility with readers that parse until `Position < Length`.
+
+### 8.2 `ZumaCurveEditor` Text Path Format (`.txt`)
+- Lines beginning with `#` are comments; blank lines separate sections.
+- Game profile line: `"zd"` (`640x480`, no powerup table) or `"zr"` (`800x600`, includes powerup frequency/max lines).
+- Fifteen `'z'`-prefixed metadata lines (`z<value>`); `destroyall`, `hide`, and `invincible` booleans (`zTrue` / `zFalse`) map inversely to `destroy_all == 0`, `draw_pit == 0`, and `die_at_end == 0`.
+- Path body starts with `<float x> <float y> <tunnel> <prio>` followed by centi-pixel integer delta lines `<int dx> <int dy> <tunnel> <prio>`.
+- A `"======="` line acts as an instantaneous warp portal bridge: the immediately following line uses absolute `<float x> <float y> <tunnel> <prio>` coordinates, resuming integer delta encoding afterward.
+
+### 8.3 Clump, Ball Trap & Teleportation Mapping
+- **Tight / Loose Clump (`-0.994..+0.994`)**: Converted into `pixel_spacing = clamp_to_pixel_spacing(clamp_val)`, adjusting physical waypoint density while preserving visual tangential speed (`32` waypoints = 1 ball diameter); inferred back on import from `(1.0 px / median_step)` clamped spacing. Because Zuma's Revenge (`WayPointMgr::LoadCurve` / `CurveData::Load`) decodes signed 8-bit `int8_t dx, dy` centi-pixel deltas (`max +-1.27 px` per axis per waypoint, treating gaps `> 5.0 px` as discontinuities) and prohibits trailing `ZPV1` float32 data, continuous loose Clump in Zuma's Revenge is natively capped at `~40.64 px` orthogonal (`~57.47 px` on `45 deg` diagonals). Wider spacings (`>= 40.7 px`, e.g. `128`, `256`, `1000 px`) require `ZuCompleluxe v0.6.2+` (`zumapathattr.dll` + `ZPV1` trailer) and clamp to `~40.6 - 57.5 px` in Zuma's Revenge and Vanilla Zuma Deluxe.
+- **Ball Trap (`-1.00`)**: Emits `0 px` repeated points (`dx = 0, dy = 0`) matching trap duration, detected and reconstructed into `-1.0f` clamp spans on import.
+- **Teleportation (`+1.00`)**: Supported natively in Zuma's Revenge across any distance via `flags |= 0x02` absolute `float32 (x, y)` keyframes in `CURV v15` `.dat` or `"======="` warp bridges in `.txt`, both for intra-curve `+1.00` portals and multi-track **Chain as Warp** exports (vs **Separate Tracks** `[name]-1..N`).
