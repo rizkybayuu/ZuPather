@@ -4,6 +4,7 @@
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 & *ZuCompleluxe* Multi-Curve Framework  
 > **Project Scope:** High-Precision Vector Path Editor, Asset Composer & Direct-to-Engine Exporter  
 > **Core Language:** Pure C (C11 / Win32 GDI & Linux GTK3/Cairo)  
+> **Website:** [GitHub Pages](https://rizkybayuu.github.io/projects/ZuPather) | [GitLab Pages](https://rizkybayuu.gitlab.io/projects/ZuPather)  
 > **Changelog:** [CHANGELOG.md](CHANGELOG.md)  
 > **Security & Signing Policy:** [SECURITY.md](SECURITY.md)  
 > **License:** [LICENSE.md](LICENSE.md) (GNU GPLv3)
