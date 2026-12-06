@@ -5,6 +5,18 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1.1] - 2026-12-06
+
+### Fixed
+- **Linux `AppImage` `GLIBC_2.43` Compatibility & Automated CI GLIBC Ceiling Gate (`.github/workflows/build.yml`, `.gitlab-ci.yml`)**:
+  - Pinned Linux AppImage CI builds across both GitHub Actions (`container: ubuntu:22.04`) and GitLab CI (`image: ubuntu:22.04`) to `ubuntu:22.04` (`GLIBC <= 2.35`), eliminating `GLIBC_2.43 not found` startup failures on Void Linux (`glibc 2.41`), Ubuntu 22.04/24.04, Debian 12/13, Mint, and SteamOS.
+  - Added an automated `objdump -p` GLIBC symbol ceiling gate in both CI pipelines that fails the build if any symbol newer than `GLIBC_2.35` is linked.
+
+### Changed
+- **Uniform `ZuCompleluxe`-Standard Release Packaging & CI Gate Workflow (`.github/workflows/build.yml`, `.gitlab-ci.yml`, `compat/linux/build_linux.sh`, `scripts/extract_release_meta.py`, `README.md`, `SECURITY.md`, `docs/SIGNING_AND_TRUST.md`)**:
+  - Standardized release package naming across Windows and Linux to `ZuPather-<tag>-windows-x86-32bit.zip` and `ZuPather-<tag>-linux-x86_64-64bit.tar.gz` paired with `SHA256SUMS.txt`, detached GPG `.asc` signatures, and `KEYS.asc`.
+  - Aligned GitHub Actions and GitLab CI as pure build, PE/GLIBC audit, and artifact verification gates matching `ZuCompleluxe` prior to GPG-signed and VirusTotal-verified dual-host release publishing.
+
 ## [0.6.1] - 2026-12-05
 
 ### Added

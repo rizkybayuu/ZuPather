@@ -27,7 +27,7 @@ mkdir -p "$BUILD_DIR"
 
 VERSION_TAG="$(grep -E '#define[[:space:]]+ZUPATHER_VERSION_STR' "$REPO_ROOT/src/zupather_state.h" | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '\r\n')"
 if [ -z "$VERSION_TAG" ]; then
-    VERSION_TAG="v0.6"
+    VERSION_TAG="v0.6.1.1"
 fi
 
 echo "=== [ZuPather Linux Build] Version: $VERSION_TAG ==="
@@ -258,7 +258,7 @@ gcc -O2 -s -Wl,-z,relro,-z,now "$BUILD_DIR/AppRun.c" -o "$APPDIR/AppRun"
 rm -f "$BUILD_DIR/AppRun.c"
 chmod 0755 "$APPDIR/AppRun"
 
-mksquashfs "$APPDIR" "$SQUASH" -root-owned -noappend -no-xattrs -comp gzip -noI -noId -noD -noF -noX -b 131072 >/dev/null
+mksquashfs "$APPDIR" "$SQUASH" -root-owned -noappend -no-xattrs -comp zstd -Xcompression-level 12 -b 256K >/dev/null
 cat "$RUNTIME_BIN" "$SQUASH" > "$OUT_APPIMAGE"
 chmod 0755 "$OUT_APPIMAGE"
 rm -f "$SQUASH"
@@ -273,10 +273,10 @@ rm -f "$SQUASH"
 echo "=== [ZuPather Linux Build] Packaged AppImage: $OUT_APPIMAGE ($(du -h "$OUT_APPIMAGE" | awk '{print $1}')) ==="
 
 ZP_VER="$(sed -n 's/^[[:space:]]*#[[:space:]]*define[[:space:]]\+ZUPATHER_VERSION_STR[[:space:]]\+"\(v[^"]*\)".*/\1/p' "$REPO_ROOT/src/zupather_state.h" | head -n1 | tr -d '\r')"
-[ -n "$ZP_VER" ] || ZP_VER="v0.6.1"
+[ -n "$ZP_VER" ] || ZP_VER="v0.6.1.1"
 
 mkdir -p "$REPO_BUILD_DIR"
-rm -rf "$REPO_BUILD_DIR/ZuPather-linux" "$REPO_BUILD_DIR"/ZuPather-*-linux.tar.gz* "$REPO_BUILD_DIR/SHA256SUMS.txt"*
+rm -rf "$REPO_BUILD_DIR/ZuPather-linux" "$REPO_BUILD_DIR"/ZuPather-*-linux*.tar.gz* "$REPO_BUILD_DIR/SHA256SUMS.txt"*
 if [ "$BUILD_DIR" != "$REPO_BUILD_DIR" ]; then
     cp -f "$OUT_APPIMAGE" "$REPO_BUILD_DIR/ZuPather.AppImage.tmp"
     mv -f "$REPO_BUILD_DIR/ZuPather.AppImage.tmp" "$REPO_BUILD_DIR/ZuPather.AppImage"
@@ -294,7 +294,7 @@ if [ -n "${HOME:-}" ] && [ -w "$HOME" ]; then
 fi
 
 TAR_STAGE="$BUILD_DIR/tar_stage"
-OUT_TAR="$REPO_BUILD_DIR/ZuPather-${ZP_VER}-linux.tar.gz"
+OUT_TAR="$REPO_BUILD_DIR/ZuPather-${ZP_VER}-linux-x86_64-64bit.tar.gz"
 rm -rf "$TAR_STAGE"
 mkdir -p "$TAR_STAGE"
 cp -f "$OUT_APPIMAGE" "$TAR_STAGE/ZuPather.AppImage"

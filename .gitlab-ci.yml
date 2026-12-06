@@ -2,7 +2,6 @@ stages:
   - build
   - sign
   - verify
-  - deploy
 
 # Official SignPath Foundation code-signing component (activates once SIGNPATH_ORGANIZATION_ID and SIGNPATH_API_TOKEN are set)
 include:
@@ -168,15 +167,15 @@ build_windows:
     - |
       python3 - <<'PYEOF'
       import os, zipfile
-      tag = os.environ.get("CI_COMMIT_TAG") or "v0.6.1"
-      out_zip = f"dist/windows/ZuPather-{tag}-windows.zip"
+      tag = os.environ.get("CI_COMMIT_TAG") or "v0.6.1.1"
+      out_zip = f"dist/windows/ZuPather-{tag}-windows-x86-32bit.zip"
       with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
           zf.write("dist/windows/ZuPather.exe", "ZuPather.exe")
           for doc in ("README.md", "CHANGELOG.md", "LICENSE.md", "SECURITY.md"):
               zf.write(doc, doc)
       print(f"Packaged {out_zip}")
       PYEOF
-    - (cd dist/windows && sha256sum ZuPather-*-windows.zip ZuPather.exe > SHA256SUMS-windows.txt)
+    - (cd dist/windows && sha256sum ZuPather-*-windows-x86-32bit.zip ZuPather.exe > SHA256SUMS-windows.txt)
   artifacts:
     expire_in: 14 days
     paths:
@@ -184,7 +183,7 @@ build_windows:
 
 build_linux:
   stage: build
-  image: ubuntu:24.04
+  image: ubuntu:22.04
   rules:
     - if: '$CI_COMMIT_TAG'
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
@@ -194,13 +193,32 @@ build_linux:
     - |
       export DEBIAN_FRONTEND=noninteractive
       apt-get update && apt-get install -y --no-install-recommends \
-        build-essential cmake pkg-config ca-certificates curl python3 squashfs-tools \
+        build-essential cmake pkg-config ca-certificates curl python3 squashfs-tools binutils \
         libgtk-3-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev \
         libfontconfig1-dev libwebp-dev libzstd-dev zlib1g-dev
     - bash compat/linux/build_linux.sh
+    - |
+      python3 - <<'PYEOF'
+      import os, re, shutil, subprocess, tempfile
+      tmp = tempfile.mkdtemp(prefix="zp_glibc_")
+      try:
+          app = os.path.abspath("compat/linux/build/ZuPather.AppImage")
+          subprocess.run([app, "--appimage-extract"], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
+          inner = os.path.join(tmp, "squashfs-root", "usr", "bin", "ZuPather")
+          out = subprocess.check_output(["objdump", "-p", inner], text=True)
+          vers = sorted({tuple(int(x) for x in m.group(1).split(".")) for m in re.finditer(r"GLIBC_(\d+\.\d+(?:\.\d+)?)", out)})
+          max_ver = vers[-1] if vers else (0, 0)
+          print("Detected GLIBC versions:", [".".join(map(str, v)) for v in vers])
+          assert max_ver <= (2, 35), f"GLIBC ceiling exceeded: max={max_ver} > (2, 35)"
+          print("PASS GLIBC ceiling check: max=GLIBC_" + ".".join(map(str, max_ver)))
+      finally:
+          shutil.rmtree(tmp, ignore_errors=True)
+      PYEOF
     - mkdir -p dist/linux
-    - PKG_TAG="${CI_COMMIT_TAG:-v0.6.1}"
-    - cp -f compat/linux/build/ZuPather-*-linux.tar.gz "dist/linux/ZuPather-${PKG_TAG}-linux.tar.gz"
+    - PKG_TAG="${CI_COMMIT_TAG:-v0.6.1.1}"
+    - cp -f compat/linux/build/ZuPather-*-linux-x86_64-64bit.tar.gz "dist/linux/ZuPather-${PKG_TAG}-linux-x86_64-64bit.tar.gz"
+    - cp -f compat/linux/build/ZuPather.AppImage dist/linux/ZuPather.AppImage
+    - chmod 0755 dist/linux/ZuPather.AppImage
   artifacts:
     expire_in: 14 days
     paths:
@@ -256,125 +274,3 @@ verify_artifacts:
       else
         echo "[INFO] Unsigned Windows build only (configure SIGNPATH_ORGANIZATION_ID + SIGNPATH_API_TOKEN to activate SignPath signing)."
       fi
-
-publish_gitlab_release:
-  stage: deploy
-  image: python:3.12-alpine
-  needs:
-    - job: build_windows
-      artifacts: true
-    - job: sign_linux
-      artifacts: true
-    - job: sign_windows_signpath
-      artifacts: true
-      optional: true
-    - job: verify_artifacts
-      artifacts: false
-  rules:
-    - if: '$CI_COMMIT_TAG'
-  script:
-    - |
-      python3 - <<'PYEOF'
-      import glob, hashlib, json, os, shutil, subprocess, urllib.error, urllib.parse, urllib.request, zipfile
-
-      tag = os.environ["CI_COMMIT_TAG"]
-      title = subprocess.check_output(["python3", "scripts/extract_release_meta.py", tag, "--body-out", "/tmp/gl_notes.md"], text=True).strip()
-      with open("/tmp/gl_notes.md", "r", encoding="utf-8") as f:
-          desc = f.read()
-
-      win_zip = f"dist/windows/ZuPather-{tag}-windows.zip"
-      signed_exe = "dist/windows-signed/ZuPather.exe"
-      if os.path.isfile(signed_exe):
-          os.makedirs("dist/windows", exist_ok=True)
-          with zipfile.ZipFile(win_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
-              zf.write(signed_exe, "ZuPather.exe")
-              for doc in ("README.md", "CHANGELOG.md", "LICENSE.md", "SECURITY.md"):
-                  if os.path.isfile(doc):
-                      zf.write(doc, doc)
-          print(f"Re-packaged signed {win_zip}")
-
-      os.makedirs("dist/release", exist_ok=True)
-      linux_tgz = f"dist/linux/ZuPather-{tag}-linux.tar.gz"
-      stage_files = []
-      for src in (win_zip, linux_tgz):
-          if os.path.isfile(src):
-              dst = os.path.join("dist/release", os.path.basename(src))
-              shutil.copy2(src, dst)
-              stage_files.append(dst)
-
-      sums_lines = []
-      for fp in stage_files:
-          h = hashlib.sha256(open(fp, "rb").read()).hexdigest()
-          sums_lines.append(f"{h}  {os.path.basename(fp)}")
-      sums_path = "dist/release/SHA256SUMS.txt"
-      with open(sums_path, "w", encoding="utf-8") as f:
-          f.write("\n".join(sums_lines) + "\n")
-
-      upload_paths = list(stage_files) + [sums_path]
-      if os.path.isfile("KEYS.asc"):
-          shutil.copy2("KEYS.asc", "dist/release/KEYS.asc")
-          upload_paths.append("dist/release/KEYS.asc")
-      for pat in ("dist/linux/*.asc", "dist/linux/*.sigstore.json"):
-          for extra in sorted(glob.glob(pat)):
-              bn = os.path.basename(extra)
-              if bn == "KEYS.asc" or bn.startswith("SHA256SUMS"):
-                  continue
-              dst = os.path.join("dist/release", bn)
-              shutil.copy2(extra, dst)
-              if dst not in upload_paths:
-                  upload_paths.append(dst)
-
-      api_url = os.environ["CI_API_V4_URL"]
-      proj_id = os.environ["CI_PROJECT_ID"]
-      job_tok = os.environ.get("CI_JOB_TOKEN", "")
-      pat_tok = os.environ.get("GITLAB_RELEASE_TOKEN", "")
-      auth_hdr = {"PRIVATE-TOKEN": pat_tok} if pat_tok else {"JOB-TOKEN": job_tok}
-
-      links = []
-      for fp in upload_paths:
-          fname = os.path.basename(fp)
-          pkg_url = f"{api_url}/projects/{proj_id}/packages/generic/zupather/{urllib.parse.quote(tag, safe='')}/{urllib.parse.quote(fname, safe='')}"
-          with open(fp, "rb") as f:
-              data = f.read()
-          up_req = urllib.request.Request(pkg_url, data=data, headers=auth_hdr, method="PUT")
-          with urllib.request.urlopen(up_req, timeout=120) as resp:
-              print("Uploaded package:", fname, resp.status)
-          link_type = "package" if (fname.endswith(".zip") or fname.endswith(".tar.gz")) else "other"
-          links.append({
-              "name": fname,
-              "url": pkg_url,
-              "direct_asset_path": f"/{fname}",
-              "link_type": link_type,
-          })
-
-      hdrs = dict(auth_hdr)
-      hdrs["Content-Type"] = "application/json"
-      create_url = f"{api_url}/projects/{proj_id}/releases"
-      cpayload = json.dumps({
-          "name": title,
-          "tag_name": tag,
-          "description": desc,
-          "assets": {"links": links},
-      }).encode("utf-8")
-      creq = urllib.request.Request(create_url, data=cpayload, headers=hdrs, method="POST")
-      try:
-          with urllib.request.urlopen(creq, timeout=30) as resp:
-              print("Created GitLab release:", resp.status, title, "with", len(links), "assets")
-      except urllib.error.HTTPError as e:
-          if e.code == 409:
-              rel_url = f"{api_url}/projects/{proj_id}/releases/{urllib.parse.quote(tag, safe='')}"
-              payload = json.dumps({"name": title, "description": desc}).encode("utf-8")
-              req = urllib.request.Request(rel_url, data=payload, headers=hdrs, method="PUT")
-              with urllib.request.urlopen(req, timeout=30) as resp:
-                  print("Updated GitLab release:", resp.status, title)
-              existing_req = urllib.request.Request(f"{rel_url}/assets/links", headers=auth_hdr)
-              with urllib.request.urlopen(existing_req, timeout=30) as r:
-                  existing_urls = {lk.get("url") for lk in json.loads(r.read().decode("utf-8"))}
-              for lk in links:
-                  if lk["url"] not in existing_urls:
-                      lreq = urllib.request.Request(f"{rel_url}/assets/links", data=json.dumps(lk).encode("utf-8"), headers=hdrs, method="POST")
-                      with urllib.request.urlopen(lreq, timeout=30) as lr:
-                          print("Linked asset:", lk["name"], lr.status)
-          else:
-              raise
-      PYEOF

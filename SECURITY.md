@@ -10,8 +10,8 @@ Official release binaries built from public source (`https://github.com/rizkybay
 
 | Platform | Artifact(s) | Signing Authority / Mechanism | Verification Details |
 | :--- | :--- | :--- | :--- |
-| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-<tag>-windows.zip` (`ZuPather.exe` standalone zero-dependency C11 vector path & level composer) | **SignPath Foundation** (HSM Authenticode via automated CI) | Subject / Issuer: `SignPath Foundation`; compiled reproducibly from clean-room C11 sources with statically linked `libwebp`, `libzstd`, `zlib`, and `BearSSL`. |
-| **Linux** (`x86_64`) | `ZuPather-<tag>-linux.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **Sigstore `cosign`** (keyless CI OIDC `.sigstore.json`) + **GPG2** detached signature (`.asc`) | Verified against public CI OIDC identity and `SHA256SUMS.txt`. |
+| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-<tag>-windows-x86-32bit.zip` (`ZuPather.exe` standalone zero-dependency C11 vector path & level composer) | **SignPath Foundation** (HSM Authenticode via automated CI) | Subject / Issuer: `SignPath Foundation`; compiled reproducibly from clean-room C11 sources with statically linked `libwebp`, `libzstd`, `zlib`, and `BearSSL`. |
+| **Linux** (`x86_64`) | `ZuPather-<tag>-linux-x86_64-64bit.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **Sigstore `cosign`** (keyless CI OIDC `.sigstore.json`) + **GPG2** detached signature (`.asc`) | Verified against public CI OIDC identity and `SHA256SUMS.txt`. |
 
 ### Build Provenance
 

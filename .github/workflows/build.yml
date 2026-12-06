@@ -195,38 +195,72 @@ jobs:
           print(f"PASS {path}: x86 WinXP SP3 (os=5.1 sub=5.1), {len(imports)} Windows system imports ({', '.join(imports)})")
           PYEOF
 
+      - name: Package & Upload Binary Artifact (MinGW)
+        run: |
+          VER_TAG="$(sed -n 's/^[[:space:]]*#[[:space:]]*define[[:space:]]\+ZUPATHER_VERSION_STR[[:space:]]\+"\(v[^"]*\)".*/\1/p' src/zupather_state.h | head -n1 | tr -d '\r')"
+          PKG_TAG="${GITHUB_REF_NAME:-$VER_TAG}"
+          if [[ ! "$PKG_TAG" == v* ]]; then PKG_TAG="$VER_TAG"; fi
+          mkdir -p ci-win-stage ci-win-dist
+          cp .ci_build_win32/ZuPather.exe ci-win-stage/ZuPather.exe
+          for doc in README.md CHANGELOG.md LICENSE.md SECURITY.md; do
+            [ -f "$doc" ] && cp "$doc" ci-win-stage/
+          done
+          (cd ci-win-stage && zip -r -9 "../ci-win-dist/ZuPather-${PKG_TAG}-windows-x86-32bit.zip" .)
+          cp .ci_build_win32/ZuPather.exe ci-win-dist/ZuPather.exe
       - name: Upload Binary Artifact (MinGW)
         uses: actions/upload-artifact@v4
         with:
           name: ZuPather-MinGW-x86
-          path: .ci_build_win32/ZuPather.exe
+          path: |
+            ci-win-dist/ZuPather.exe
+            ci-win-dist/ZuPather-*-windows-x86-32bit.zip
 
   build-linux:
-    name: Linux - GTK3/Cairo AppImage (x86_64)
+    name: Linux - GTK3/Cairo AppImage (x86_64, ubuntu:22.04 GLIBC <= 2.35)
     runs-on: ubuntu-latest
+    container: ubuntu:22.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Install Linux Dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake pkg-config ca-certificates curl python3 squashfs-tools \
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update && apt-get install -y --no-install-recommends \
+            build-essential cmake pkg-config ca-certificates curl python3 squashfs-tools binutils \
             libgtk-3-dev libcairo2-dev libpango1.0-dev libgdk-pixbuf-2.0-dev \
             libfontconfig1-dev libwebp-dev libzstd-dev zlib1g-dev
 
-      - name: Build Standalone ZuPather.AppImage
+      - name: Build Standalone ZuPather.AppImage & Verify GLIBC <= 2.35
         run: |
           bash compat/linux/build_linux.sh
           test -f compat/linux/build/ZuPather.AppImage
           chmod 0755 compat/linux/build/ZuPather.AppImage
+          ls -lh compat/linux/build/ZuPather-*-linux-x86_64-64bit.tar.gz
+          python3 - <<'PYEOF'
+          import os, re, shutil, subprocess, sys, tempfile
+          tmp = tempfile.mkdtemp(prefix="zp_glibc_")
+          try:
+              app = os.path.abspath("compat/linux/build/ZuPather.AppImage")
+              subprocess.run([app, "--appimage-extract"], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
+              inner = os.path.join(tmp, "squashfs-root", "usr", "bin", "ZuPather")
+              out = subprocess.check_output(["objdump", "-p", inner], text=True)
+              vers = sorted({tuple(int(x) for x in m.group(1).split(".")) for m in re.finditer(r"GLIBC_(\d+\.\d+(?:\.\d+)?)", out)})
+              max_ver = vers[-1] if vers else (0, 0)
+              print("Detected GLIBC versions:", [".".join(map(str, v)) for v in vers])
+              assert max_ver <= (2, 35), f"GLIBC ceiling exceeded: max={max_ver} > (2, 35)"
+              print("PASS GLIBC ceiling check: max=GLIBC_" + ".".join(map(str, max_ver)))
+          finally:
+              shutil.rmtree(tmp, ignore_errors=True)
+          PYEOF
 
       - name: Upload Linux AppImage Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ZuPather-Linux-AppImage
-          path: compat/linux/build/ZuPather.AppImage
+          name: ZuPather-Linux-x86_64
+          path: |
+            compat/linux/build/ZuPather.AppImage
+            compat/linux/build/ZuPather-*-linux-x86_64-64bit.tar.gz
 
   sign-windows-signpath:
     name: Sign Windows Binary (SignPath Foundation)
@@ -250,74 +284,3 @@ jobs:
         with:
           name: ZuPather-MinGW-x86-Signed
           path: signed-windows/ZuPather.exe
-
-  publish-release:
-    name: Publish Release Packages
-    needs: [build-windows-msvc, build-windows-mingw, build-linux, sign-windows-signpath]
-    if: >-
-      always() &&
-      startsWith(github.ref, 'refs/tags/v') &&
-      needs.build-windows-msvc.result == 'success' &&
-      needs.build-windows-mingw.result == 'success' &&
-      needs.build-linux.result == 'success' &&
-      (needs.sign-windows-signpath.result == 'success' || needs.sign-windows-signpath.result == 'skipped')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      id-token: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download Signed Windows Artifact (if available)
-        if: needs.sign-windows-signpath.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: ZuPather-MinGW-x86-Signed
-          path: artifact-windows
-
-      - name: Download Unsigned Windows Artifact (fallback)
-        if: needs.sign-windows-signpath.result != 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: ZuPather-MinGW-x86
-          path: artifact-windows
-
-      - name: Download Linux AppImage Artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: ZuPather-Linux-AppImage
-          path: artifact-linux
-
-      - name: Prepare & Checksum Release Packages
-        run: |
-          mkdir -p dist win-stage linux-stage
-          cp artifact-windows/ZuPather.exe win-stage/
-          cp README.md CHANGELOG.md LICENSE.md SECURITY.md win-stage/
-          (cd win-stage && zip -r "../dist/ZuPather-${{ github.ref_name }}-windows.zip" ZuPather.exe README.md CHANGELOG.md LICENSE.md SECURITY.md)
-          cp artifact-linux/ZuPather.AppImage linux-stage/
-          chmod 0755 linux-stage/ZuPather.AppImage
-          cp README.md CHANGELOG.md LICENSE.md SECURITY.md linux-stage/
-          tar --owner=0 --group=0 -C linux-stage -czf "dist/ZuPather-${{ github.ref_name }}-linux.tar.gz" ZuPather.AppImage README.md CHANGELOG.md LICENSE.md SECURITY.md
-          cp KEYS.asc dist/
-          cd dist
-          sha256sum "ZuPather-${{ github.ref_name }}-windows.zip" "ZuPather-${{ github.ref_name }}-linux.tar.gz" > SHA256SUMS.txt
-          sha256sum -c SHA256SUMS.txt
-
-      - name: Extract Canonical Release Title & Notes
-        id: meta
-        run: |
-          RELEASE_TITLE="$(python3 scripts/extract_release_meta.py "${{ github.ref_name }}" --title-out dist/RELEASE_TITLE.txt --body-out dist/RELEASE_NOTES.md)"
-          echo "release_title=${RELEASE_TITLE}" >> "$GITHUB_OUTPUT"
-
-      - name: Upload Assets to GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: ${{ steps.meta.outputs.release_title }}
-          body_path: dist/RELEASE_NOTES.md
-          files: |
-            dist/ZuPather-*-windows.zip
-            dist/ZuPather-*-linux.tar.gz
-            dist/SHA256SUMS.txt
-            dist/KEYS.asc
-          generate_release_notes: false

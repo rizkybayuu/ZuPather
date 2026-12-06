@@ -46,9 +46,9 @@ Submit every signed release `.exe` at **Microsoft Security Intelligence**: <http
 
 ---
 
-## 3. Linux Trust (`ZuPather-<tag>-linux.tar.gz`, `ZuPather.AppImage`, `SHA256SUMS`, GPG2, Sigstore `cosign` & Flathub)
+## 3. Linux Trust (`ZuPather-<tag>-linux-x86_64-64bit.tar.gz`, `ZuPather.AppImage`, `SHA256SUMS`, GPG2, Sigstore `cosign` & Flathub)
 
-1. Generate `ZuPather.AppImage`, `ZuPather-<tag>-linux.tar.gz`, checksums, GPG2 `.asc` detached signatures, and optional Sigstore bundles in `compat/linux/build/`:
+1. Generate `ZuPather.AppImage`, `ZuPather-<tag>-linux-x86_64-64bit.tar.gz`, checksums, GPG2 `.asc` detached signatures, and optional Sigstore bundles in `compat/linux/build/`:
    ```bash
    bash compat/linux/build_linux.sh
    ```
@@ -57,10 +57,10 @@ Submit every signed release `.exe` at **Microsoft Security Intelligence**: <http
    sha256sum -c SHA256SUMS.txt
    gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
    cosign verify-blob \
-     --bundle ZuPather-v0.6.1-linux.tar.gz.sigstore.json \
+     --bundle ZuPather-v0.6.1.1-linux-x86_64-64bit.tar.gz.sigstore.json \
      --certificate-oidc-issuer https://gitlab.com \
      --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" \
-     ZuPather-v0.6.1-linux.tar.gz
+     ZuPather-v0.6.1.1-linux-x86_64-64bit.tar.gz
    ```
 3. Optional **Free Official Linux Store**: submit a **Flatpak** manifest referencing the public source repository to **Flathub** (<https://flathub.org/>) so desktop software centers (GNOME Software / KDE Discover) install verified signed builds automatically.
 

@@ -7,6 +7,7 @@ import re
 import sys
 
 RELEASE_SUBTITLES = {
+    "0.6.1.1": "Portable GLIBC 2.35 Linux AppImage, Automated GLIBC CI Gate & Uniform Release Packaging",
     "0.6.1": "3D Rolling Balls, Uncapped Streaming WebP Export, Conflict-Free Shortcuts & Complete Views Settings",
     "0.6": "ExtraSkin Variants, Native Linux AppImage, WinXP TLS 1.2 & ZR Path Difficulty",
     "0.5.3": "Async WebP Engine, SSE2 Direct Blitter & BallSpeed Decade Control",
