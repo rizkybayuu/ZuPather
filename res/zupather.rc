@@ -23,8 +23,8 @@
 122 RCDATA "assets/media/_baSymbol.jpg"
 
 1 VERSIONINFO
-FILEVERSION 0,6,1,1
-PRODUCTVERSION 0,6,1,1
+FILEVERSION 0,6,1,2
+PRODUCTVERSION 0,6,1,2
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -37,12 +37,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Rizky Bayuu"
             VALUE "FileDescription", "ZuPather"
-            VALUE "FileVersion", "0.6.1.1"
+            VALUE "FileVersion", "0.6.1.2"
             VALUE "InternalName", "ZuPather"
             VALUE "LegalCopyright", "Copyright (C) 2026 Rizky Bayuu. GPLv3 License."
             VALUE "OriginalFilename", "ZuPather.exe"
             VALUE "ProductName", "ZuPather"
-            VALUE "ProductVersion", "0.6.1.1"
+            VALUE "ProductVersion", "0.6.1.2"
         END
     END
     BLOCK "VarFileInfo"

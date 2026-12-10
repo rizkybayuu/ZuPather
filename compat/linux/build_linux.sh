@@ -27,7 +27,7 @@ mkdir -p "$BUILD_DIR"
 
 VERSION_TAG="$(grep -E '#define[[:space:]]+ZUPATHER_VERSION_STR' "$REPO_ROOT/src/zupather_state.h" | sed -E 's/.*"([^"]+)".*/\1/' | tr -d '\r\n')"
 if [ -z "$VERSION_TAG" ]; then
-    VERSION_TAG="v0.6.1.1"
+    VERSION_TAG="v0.6.1.2"
 fi
 
 echo "=== [ZuPather Linux Build] Version: $VERSION_TAG ==="
@@ -273,7 +273,7 @@ rm -f "$SQUASH"
 echo "=== [ZuPather Linux Build] Packaged AppImage: $OUT_APPIMAGE ($(du -h "$OUT_APPIMAGE" | awk '{print $1}')) ==="
 
 ZP_VER="$(sed -n 's/^[[:space:]]*#[[:space:]]*define[[:space:]]\+ZUPATHER_VERSION_STR[[:space:]]\+"\(v[^"]*\)".*/\1/p' "$REPO_ROOT/src/zupather_state.h" | head -n1 | tr -d '\r')"
-[ -n "$ZP_VER" ] || ZP_VER="v0.6.1.1"
+[ -n "$ZP_VER" ] || ZP_VER="v0.6.1.2"
 
 mkdir -p "$REPO_BUILD_DIR"
 rm -rf "$REPO_BUILD_DIR/ZuPather-linux" "$REPO_BUILD_DIR"/ZuPather-*-linux*.tar.gz* "$REPO_BUILD_DIR/SHA256SUMS.txt"*

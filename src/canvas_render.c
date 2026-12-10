@@ -3550,17 +3550,21 @@ static int collect_merged_preview_skulls(MergedPreviewSkull *skulls, int max_sku
         float skull_angle;
         if (bp->has_zr_params) {
             if (bp->zr_params.skull_rotation >= 0) {
-                skull_angle = (float)zr_skull_rot_to_zp(bp->zr_params.skull_rotation) * ((float)M_PI / 180.0f);
+                /* ZR skull_rotation (CCW + 180 deg) -> ZD CCW degrees -> negate for CW draw_rotated_image_fast */
+                skull_angle = -(float)zr_skull_rot_to_zp(bp->zr_params.skull_rotation) * ((float)M_PI / 180.0f);
             } else {
                 /* ZR Auto (-1): align skull mouth with incoming track tangent (overrides ZD skullrot) */
                 skull_angle = end_angle + (float)(M_PI / 2.0);
             }
         } else if (g_map_has_skullrot) {
-            skull_angle = g_map_skullrot * ((float)M_PI / 180.0f);
+            /* Zuma Deluxe / ZuCompleluxe skullrot is CCW degrees (Sexy::Graphics::DrawImageRotated);
+             * negate for draw_rotated_image_fast which rotates CW for positive radians. */
+            skull_angle = -g_map_skullrot * ((float)M_PI / 180.0f);
         } else if (bp->skullrot >= 0) {
-            skull_angle = (float)bp->skullrot * ((float)M_PI / 180.0f);
+            skull_angle = -(float)bp->skullrot * ((float)M_PI / 180.0f);
         } else {
-            /* Default (when inactive): align skull mouth with incoming track tangent (+90 deg CW offset) */
+            /* Default (when inactive): align skull mouth with incoming track tangent
+             * (ZD WayPointMgr::CalcPerp rot_CCW = -end_angle - PI/2 -> CW = end_angle + PI/2) */
             skull_angle = end_angle + (float)(M_PI / 2.0);
         }
 

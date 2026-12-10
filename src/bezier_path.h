@@ -178,17 +178,17 @@ void zr_curve_params_apply_preset(ZrCurveParams *p, ZrDiffPreset preset);
 ZrDiffPreset zr_curve_params_detect_preset(const ZrCurveParams *p);
 
 /* Convert between Zuma's Revenge CurveDesc skull_rotation (CCW + 180 deg offset; 180 = upright, -1 = auto)
- * and ZuPather / Zuma Deluxe skullrot (CW degrees from upright; 0 = upright, -1 = auto). */
+ * and ZuPather / Zuma Deluxe skullrot (CCW degrees from upright; 0 = upright, -1 = auto). */
 static inline int32_t zr_skull_rot_to_zp(int32_t zr_deg) {
     if (zr_deg < 0) return -1;
     int m = ((int)(zr_deg % 360) + 360) % 360;
-    return (int32_t)((180 - m + 360) % 360);
+    return (int32_t)((m + 180) % 360);
 }
 
 static inline int32_t zp_skull_rot_to_zr(int32_t zp_deg) {
     if (zp_deg < 0) return -1;
     int m = ((int)(zp_deg % 360) + 360) % 360;
-    return (int32_t)((180 - m + 360) % 360);
+    return (int32_t)((m + 180) % 360);
 }
 
 /* Complete Bezier path definition */

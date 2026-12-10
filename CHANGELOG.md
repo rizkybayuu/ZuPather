@@ -5,6 +5,13 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1.2] - 2026-12-10
+
+### Fixed
+- **Skull Rotation Renderer Direction & ZD <-> ZR Angle Parity (`src/canvas_render.c`, `src/bezier_path.h`, `docs/ZUMA_CURV_PATH_SPECIFICATION.md`)**:
+  - Fixed reversed fixed-angle skull rotation in `collect_merged_preview_skulls()` (live preview, exported map thumbnails, and curve edit mode) by negating explicit Zuma Deluxe (`skullrot`) and Zuma's Revenge (`skull_rotation`) angles before passing them to the clockwise `draw_rotated_image_fast()` blitter, matching PopCap `Sexy::Graphics::DrawImageRotated` counter-clockwise (CCW) screen rotation across vanilla Zuma Deluxe (`Zuma.exe`), `ZuCompleluxe`, and Zuma's Revenge.
+  - Corrected `zr_skull_rot_to_zp()` and `zp_skull_rot_to_zr()` from `(180 - deg) mod 360` to `(deg + 180) mod 360` since both Zuma Deluxe (`0 deg` = upright) and Zuma's Revenge (`180 deg` = upright) use CCW rotation differing only by a 180-degree offset, while preserving auto-tangent (`-1`) alignment (`end_angle + PI/2`) and rolling ball rotation unchanged.
+
 ## [0.6.1.1] - 2026-12-06
 
 ### Fixed

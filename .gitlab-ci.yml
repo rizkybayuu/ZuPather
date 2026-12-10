@@ -167,7 +167,7 @@ build_windows:
     - |
       python3 - <<'PYEOF'
       import os, zipfile
-      tag = os.environ.get("CI_COMMIT_TAG") or "v0.6.1.1"
+      tag = os.environ.get("CI_COMMIT_TAG") or "v0.6.1.2"
       out_zip = f"dist/windows/ZuPather-{tag}-windows-x86-32bit.zip"
       with zipfile.ZipFile(out_zip, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
           zf.write("dist/windows/ZuPather.exe", "ZuPather.exe")
@@ -215,7 +215,7 @@ build_linux:
           shutil.rmtree(tmp, ignore_errors=True)
       PYEOF
     - mkdir -p dist/linux
-    - PKG_TAG="${CI_COMMIT_TAG:-v0.6.1.1}"
+    - PKG_TAG="${CI_COMMIT_TAG:-v0.6.1.2}"
     - cp -f compat/linux/build/ZuPather-*-linux-x86_64-64bit.tar.gz "dist/linux/ZuPather-${PKG_TAG}-linux-x86_64-64bit.tar.gz"
     - cp -f compat/linux/build/ZuPather.AppImage dist/linux/ZuPather.AppImage
     - chmod 0755 dist/linux/ZuPather.AppImage
