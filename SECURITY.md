@@ -28,6 +28,7 @@ Official release binaries built from public source (`https://github.com/rizkybay
 - **License**: **GNU General Public License v3.0 (GPLv3)** (see [`LICENSE.md`](LICENSE.md)).
 - **No Proprietary Third-Party Binaries**: Neither the repository nor any release package contains retail commercial executables, game `.pak` archives, audio tracks, or proprietary SDKs.
 - **No Credential Harvesting / Telemetry**: Binaries contain zero telemetry, zero advertising SDKs, and never read external application credentials from system stores. Network access is strictly limited to user-initiated release update checks against official GitHub/GitLab API endpoints and user-triggered browser links.
+- **Privacy Policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
 ## Reporting a Vulnerability
 
