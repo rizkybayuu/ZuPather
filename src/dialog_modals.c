@@ -19017,7 +19017,11 @@ static const ShortcutEntry s_sc_card_entries[6][16] = {
         { "New Canvas Project",        K_CTRL "N" },
         { "Open Project / Import",     K_CTRL "O" },
         { "Save Canvas Project",       K_CTRL "S" },
+#if defined(__APPLE__)
+        { "Close Active Canvas",       "Ctrl + Q" },
+#else
         { "Close Active Canvas",       K_CTRL "Q" },
+#endif
         { "Undo Last Action",          K_CTRL "Z" },
         { "Redo Action",               K_CTRL "Y" },
         { "Settings & Preferences",    K_CTRL "," },

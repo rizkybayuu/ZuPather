@@ -26,6 +26,7 @@ typedef struct {
     UINT     flags;
     UINT_PTR id;
     char     text[128];
+    char     shortcut[64];
     HMENU    subMenu;
 } ZP_MenuItem;
 
@@ -59,6 +60,7 @@ struct ZP_HWND__ {
     /* Top-level Cocoa binding */
     NSWindow   *nsWindow;
     NSView     *nsView;
+    NSView     *menuBarView;
     HDC         hdcMem;
     HBITMAP     hbmpMem;
 
@@ -96,6 +98,21 @@ static POINT g_cursor_pos = { 0, 0 };
 static HACCEL g_active_accel = NULL;
 static BOOL s_has_pending_key_msg = FALSE;
 static MSG s_pending_key_msg;
+static BOOL s_key_down[256];
+static NSEventModifierFlags s_active_mods = 0;
+static BOOL s_in_refresh_menu = FALSE;
+
+#define ZP_MACOS_MENUBAR_H 26
+
+static NSEventModifierFlags zp_macos_relevant_mods(NSEventModifierFlags f) {
+    return f & (NSEventModifierFlagShift | NSEventModifierFlagControl |
+                NSEventModifierFlagOption | NSEventModifierFlagCommand);
+}
+
+static void zp_macos_reset_input_state(void) {
+    memset(s_key_down, 0, sizeof(s_key_down));
+    s_active_mods = 0;
+}
 
 #define ZP_MAX_VALID_HWNDS 512
 static HWND g_valid_hwnds[ZP_MAX_VALID_HWNDS];
@@ -176,8 +193,9 @@ static void zp_macos_window_content_origin_screen(HWND hWnd, int *out_x, int *ou
         cur = cur->parent;
     }
     if (cur && cur->nsWindow) {
-        NSView *cv = [cur->nsWindow contentView];
-        NSRect r = cv ? [cur->nsWindow convertRectToScreen:cv.frame] : [cur->nsWindow frame];
+        NSView *cv = cur->nsView ? cur->nsView : [cur->nsWindow contentView];
+        NSRect winRect = cv ? [cv convertRect:cv.bounds toView:nil] : [cur->nsWindow frame];
+        NSRect r = cv ? [cur->nsWindow convertRectToScreen:winRect] : winRect;
         CGFloat sh = zp_primary_screen_height();
         ox += (int)r.origin.x;
         oy += (int)(sh - (r.origin.y + r.size.height));
@@ -235,30 +253,110 @@ static void zp_macos_sync_listbox_top(HWND lb) {
 #define VK_OEM_PERIOD 0xBE
 #endif
 
+static NSMenu* build_nsmenu_from_zp(HMENU hMenu, HWND hwndTarget);
+
 static int zp_macos_vk_from_event(NSEvent *event) {
     unsigned short keyCode = event.keyCode;
     switch (keyCode) {
-        case 51:  return VK_BACK;
-        case 117: return VK_DELETE;
-        case 48:  return VK_TAB;
-        case 36:
-        case 76:  return VK_RETURN;
-        case 53:  return VK_ESCAPE;
-        case 49:  return VK_SPACE;
-        case 123: return VK_LEFT;
-        case 124: return VK_RIGHT;
-        case 126: return VK_UP;
-        case 125: return VK_DOWN;
-        case 114: return VK_INSERT;
-        case 122: return VK_F1;
-        case 120: return VK_F2;
-        case 24:  return VK_OEM_PLUS;
-        case 27:  return VK_OEM_MINUS;
-        case 43:  return VK_OEM_COMMA;
-        case 47:  return VK_OEM_PERIOD;
-        case 33:  return VK_OEM_4;
-        case 30:  return VK_OEM_6;
-        default:  break;
+        /* Letters (hardware ANSI key codes, independent of Option/dead keys) */
+        case kVK_ANSI_A: return 'A';
+        case kVK_ANSI_B: return 'B';
+        case kVK_ANSI_C: return 'C';
+        case kVK_ANSI_D: return 'D';
+        case kVK_ANSI_E: return 'E';
+        case kVK_ANSI_F: return 'F';
+        case kVK_ANSI_G: return 'G';
+        case kVK_ANSI_H: return 'H';
+        case kVK_ANSI_I: return 'I';
+        case kVK_ANSI_J: return 'J';
+        case kVK_ANSI_K: return 'K';
+        case kVK_ANSI_L: return 'L';
+        case kVK_ANSI_M: return 'M';
+        case kVK_ANSI_N: return 'N';
+        case kVK_ANSI_O: return 'O';
+        case kVK_ANSI_P: return 'P';
+        case kVK_ANSI_Q: return 'Q';
+        case kVK_ANSI_R: return 'R';
+        case kVK_ANSI_S: return 'S';
+        case kVK_ANSI_T: return 'T';
+        case kVK_ANSI_U: return 'U';
+        case kVK_ANSI_V: return 'V';
+        case kVK_ANSI_W: return 'W';
+        case kVK_ANSI_X: return 'X';
+        case kVK_ANSI_Y: return 'Y';
+        case kVK_ANSI_Z: return 'Z';
+
+        /* Top-row digits */
+        case kVK_ANSI_0: return '0';
+        case kVK_ANSI_1: return '1';
+        case kVK_ANSI_2: return '2';
+        case kVK_ANSI_3: return '3';
+        case kVK_ANSI_4: return '4';
+        case kVK_ANSI_5: return '5';
+        case kVK_ANSI_6: return '6';
+        case kVK_ANSI_7: return '7';
+        case kVK_ANSI_8: return '8';
+        case kVK_ANSI_9: return '9';
+
+        /* Numpad */
+        case kVK_ANSI_Keypad0: return '0';
+        case kVK_ANSI_Keypad1: return '1';
+        case kVK_ANSI_Keypad2: return '2';
+        case kVK_ANSI_Keypad3: return '3';
+        case kVK_ANSI_Keypad4: return '4';
+        case kVK_ANSI_Keypad5: return '5';
+        case kVK_ANSI_Keypad6: return '6';
+        case kVK_ANSI_Keypad7: return '7';
+        case kVK_ANSI_Keypad8: return '8';
+        case kVK_ANSI_Keypad9: return '9';
+        case kVK_ANSI_KeypadPlus:  return VK_ADD;
+        case kVK_ANSI_KeypadMinus: return VK_SUBTRACT;
+        case kVK_ANSI_KeypadEnter: return VK_RETURN;
+
+        /* Editing & navigation */
+        case kVK_Delete:        return VK_BACK;
+        case kVK_ForwardDelete: return VK_DELETE;
+        case kVK_Tab:           return VK_TAB;
+        case kVK_Return:        return VK_RETURN;
+        case kVK_Escape:        return VK_ESCAPE;
+        case kVK_Space:         return VK_SPACE;
+        case kVK_LeftArrow:     return VK_LEFT;
+        case kVK_RightArrow:    return VK_RIGHT;
+        case kVK_UpArrow:       return VK_UP;
+        case kVK_DownArrow:     return VK_DOWN;
+        case kVK_Home:          return VK_HOME;
+        case kVK_End:           return VK_END;
+        case kVK_PageUp:        return VK_PRIOR;
+        case kVK_PageDown:      return VK_NEXT;
+        case kVK_Help:          return VK_INSERT;
+
+        /* Function keys */
+        case kVK_F1:  return VK_F1;
+        case kVK_F2:  return VK_F2;
+        case kVK_F3:  return VK_F3;
+        case kVK_F4:  return VK_F4;
+        case kVK_F5:  return VK_F5;
+        case kVK_F6:  return VK_F6;
+        case kVK_F7:  return VK_F7;
+        case kVK_F8:  return VK_F8;
+        case kVK_F9:  return VK_F9;
+        case kVK_F10: return VK_F10;
+        case kVK_F11: return VK_F11;
+        case kVK_F12: return VK_F12;
+
+        /* Punctuation / OEM */
+        case kVK_ANSI_Equal:        return VK_OEM_PLUS;
+        case kVK_ANSI_Minus:        return VK_OEM_MINUS;
+        case kVK_ANSI_Comma:        return VK_OEM_COMMA;
+        case kVK_ANSI_Period:       return VK_OEM_PERIOD;
+        case kVK_ANSI_LeftBracket:  return VK_OEM_4;
+        case kVK_ANSI_RightBracket: return VK_OEM_6;
+        case kVK_ANSI_Slash:        return VK_OEM_2;
+        case kVK_ANSI_Backslash:    return VK_OEM_5;
+        case kVK_ANSI_Grave:        return VK_OEM_3;
+        case kVK_ANSI_Semicolon:    return VK_OEM_1;
+        case kVK_ANSI_Quote:        return VK_OEM_7;
+        default: break;
     }
     NSString *chars = event.charactersIgnoringModifiers;
     if (chars.length > 0) {
@@ -272,9 +370,276 @@ static int zp_macos_vk_from_event(NSEvent *event) {
         if (ch == '-' || ch == '_') return VK_OEM_MINUS;
         if (ch == '[') return VK_OEM_4;
         if (ch == ']') return VK_OEM_6;
+        if (ch == ';') return VK_OEM_1;
+        if (ch == '/') return VK_OEM_2;
+        if (ch == '`') return VK_OEM_3;
+        if (ch == '\\') return VK_OEM_5;
+        if (ch == '\'') return VK_OEM_7;
     }
     return 0;
 }
+
+static WPARAM zp_macos_mouse_wparam(NSEvent *event, BOOL includeLBtn) {
+    NSEventModifierFlags mods = zp_macos_relevant_mods(event.modifierFlags);
+    s_active_mods = mods;
+    NSUInteger btns = [NSEvent pressedMouseButtons];
+    WPARAM wp = 0;
+    if (includeLBtn || (btns & 1)) wp |= MK_LBUTTON;
+    if (btns & 2) wp |= MK_RBUTTON;
+    if (mods & NSEventModifierFlagShift) wp |= MK_SHIFT;
+    if (mods & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) wp |= MK_CONTROL;
+    return wp;
+}
+
+#ifndef SS_NOTIFY
+#define SS_NOTIFY 0x00000100L
+#endif
+
+static HWND zp_macos_hit_test_child_tree(HWND parent, int local_x, int local_y,
+                                         BOOL requireEnabled, int *out_lx, int *out_ly) {
+    if (!parent) return NULL;
+    for (int i = parent->childCount - 1; i >= 0; --i) {
+        HWND c = parent->children[i];
+        if (!c || !c->visible) continue;
+        if (requireEnabled && !c->enabled) continue;
+        if (c->w <= 0 || c->h <= 0) continue;
+        if (local_x < c->x || local_x >= c->x + c->w ||
+            local_y < c->y || local_y >= c->y + c->h) {
+            continue;
+        }
+        int cx = local_x - c->x;
+        int cy = local_y - c->y;
+        int sub_x = cx, sub_y = cy;
+        HWND deep = zp_macos_hit_test_child_tree(c, cx, cy, requireEnabled, &sub_x, &sub_y);
+        if (deep) {
+            if (out_lx) *out_lx = sub_x;
+            if (out_ly) *out_ly = sub_y;
+            return deep;
+        }
+        if (strcasecmp(c->className, "Static") == 0 && !(c->style & SS_NOTIFY)) {
+            continue;
+        }
+        if (out_lx) *out_lx = cx;
+        if (out_ly) *out_ly = cy;
+        return c;
+    }
+    return NULL;
+}
+
+static BOOL zp_macos_clear_listbox_hover(HWND parent, HWND except) {
+    if (!parent) return FALSE;
+    BOOL changed = FALSE;
+    for (int i = 0; i < parent->childCount; ++i) {
+        HWND c = parent->children[i];
+        if (!c) continue;
+        if (strcasecmp(c->className, "ListBox") == 0 && c != except && c->hoverIndex != -1) {
+            c->hoverIndex = -1;
+            changed = TRUE;
+        }
+        if (c->childCount > 0 && zp_macos_clear_listbox_hover(c, except)) {
+            changed = TRUE;
+        }
+    }
+    return changed;
+}
+
+/* In-window Menu Bar View (matches ZuCompleluxe / ZuLauncher visual parity) */
+@interface ZPMenuBarView : NSView {
+@public
+    HWND hwndOwner;
+    int  hoverIdx;
+    int  activeIdx;
+    NSTrackingArea *trackingArea;
+}
+@end
+
+@implementation ZPMenuBarView
+
+- (BOOL)isFlipped {
+    return YES;
+}
+
+- (void)dealloc {
+    if (trackingArea) {
+        [self removeTrackingArea:trackingArea];
+        [trackingArea release];
+        trackingArea = nil;
+    }
+    [super dealloc];
+}
+
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (trackingArea) {
+        [self removeTrackingArea:trackingArea];
+        [trackingArea release];
+        trackingArea = nil;
+    }
+    NSTrackingAreaOptions opts = NSTrackingMouseMoved | NSTrackingMouseEnteredAndExited |
+                                 NSTrackingActiveAlways | NSTrackingInVisibleRect;
+    trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds options:opts owner:self userInfo:nil];
+    [self addTrackingArea:trackingArea];
+}
+
+- (NSDictionary *)tabTextAttributes {
+    BOOL dark = (g_current_theme == THEME_DARK);
+    NSColor *fg = dark ? [NSColor colorWithCalibratedRed:226/255.0 green:232/255.0 blue:240/255.0 alpha:1.0]
+                       : [NSColor colorWithCalibratedRed:30/255.0 green:36/255.0 blue:48/255.0 alpha:1.0];
+    NSFont *font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+    return @{ NSFontAttributeName: font, NSForegroundColorAttributeName: fg };
+}
+
+- (int)hitTestTabAtPoint:(NSPoint)p outOriginX:(CGFloat *)outX outWidth:(CGFloat *)outW {
+    if (!hwndOwner || !hwndOwner->hMenu) return -1;
+    struct ZP_HMENU__ *m = (struct ZP_HMENU__ *)hwndOwner->hMenu;
+    NSDictionary *attrs = [self tabTextAttributes];
+    CGFloat x = 6.0;
+    for (int i = 0; i < m->count; ++i) {
+        char clean[128];
+        zp_macos_clean_menu_title(m->items[i].text, clean, sizeof(clean));
+        NSString *title = [NSString stringWithUTF8String:clean];
+        if (!title) title = @"";
+        NSSize sz = [title sizeWithAttributes:attrs];
+        CGFloat w = ceil(sz.width) + 20.0;
+        if (p.x >= x && p.x < x + w && p.y >= 0 && p.y <= self.bounds.size.height) {
+            if (outX) *outX = x;
+            if (outW) *outW = w;
+            return i;
+        }
+        x += w + 2.0;
+    }
+    return -1;
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    BOOL dark = (g_current_theme == THEME_DARK);
+    NSColor *bg = dark ? [NSColor colorWithCalibratedRed:32/255.0 green:35/255.0 blue:42/255.0 alpha:1.0]
+                       : [NSColor colorWithCalibratedRed:243/255.0 green:245/255.0 blue:248/255.0 alpha:1.0];
+    NSColor *bd = dark ? [NSColor colorWithCalibratedRed:52/255.0 green:58/255.0 blue:70/255.0 alpha:1.0]
+                       : [NSColor colorWithCalibratedRed:208/255.0 green:215/255.0 blue:226/255.0 alpha:1.0];
+    NSColor *hoverBg = dark ? [NSColor colorWithCalibratedRed:46/255.0 green:52/255.0 blue:64/255.0 alpha:1.0]
+                            : [NSColor colorWithCalibratedRed:228/255.0 green:233/255.0 blue:242/255.0 alpha:1.0];
+    NSColor *activeBg = dark ? [NSColor colorWithCalibratedRed:52/255.0 green:61/255.0 blue:78/255.0 alpha:1.0]
+                             : [NSColor colorWithCalibratedRed:220/255.0 green:230/255.0 blue:246/255.0 alpha:1.0];
+    NSColor *activeBd = dark ? [NSColor colorWithCalibratedRed:96/255.0 green:165/255.0 blue:250/255.0 alpha:1.0]
+                             : [NSColor colorWithCalibratedRed:59/255.0 green:130/255.0 blue:246/255.0 alpha:1.0];
+
+    [bg setFill];
+    NSRectFill(self.bounds);
+
+    [bd setFill];
+    NSRectFill(NSMakeRect(0, self.bounds.size.height - 1.0, self.bounds.size.width, 1.0));
+
+    if (!hwndOwner || !hwndOwner->hMenu) return;
+    struct ZP_HMENU__ *m = (struct ZP_HMENU__ *)hwndOwner->hMenu;
+    NSDictionary *attrs = [self tabTextAttributes];
+    CGFloat x = 6.0;
+    for (int i = 0; i < m->count; ++i) {
+        char clean[128];
+        zp_macos_clean_menu_title(m->items[i].text, clean, sizeof(clean));
+        NSString *title = [NSString stringWithUTF8String:clean];
+        if (!title) title = @"";
+        NSSize sz = [title sizeWithAttributes:attrs];
+        CGFloat w = ceil(sz.width) + 20.0;
+        NSRect tabRect = NSMakeRect(x, 2.0, w, ZP_MACOS_MENUBAR_H - 5.0);
+
+        if (i == activeIdx) {
+            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:tabRect xRadius:4.0 yRadius:4.0];
+            [activeBg setFill];
+            [path fill];
+            [activeBd setStroke];
+            [path setLineWidth:1.0];
+            [path stroke];
+        } else if (i == hoverIdx) {
+            NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:tabRect xRadius:4.0 yRadius:4.0];
+            [hoverBg setFill];
+            [path fill];
+        }
+
+        CGFloat ty = tabRect.origin.y + (tabRect.size.height - sz.height) * 0.5;
+        [title drawAtPoint:NSMakePoint(x + 10.0, ty) withAttributes:attrs];
+        x += w + 2.0;
+    }
+}
+
+- (void)mouseMoved:(NSEvent *)event {
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    int idx = [self hitTestTabAtPoint:p outOriginX:NULL outWidth:NULL];
+    if (idx != hoverIdx) {
+        hoverIdx = idx;
+        [self setNeedsDisplay:YES];
+    }
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    (void)event;
+    if (hoverIdx != -1) {
+        hoverIdx = -1;
+        [self setNeedsDisplay:YES];
+    }
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    if (!hwndOwner || !hwndOwner->hMenu) return;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    CGFloat tabX = 0;
+    int idx = [self hitTestTabAtPoint:p outOriginX:&tabX outWidth:NULL];
+    if (idx < 0) return;
+
+    struct ZP_HMENU__ *m = (struct ZP_HMENU__ *)hwndOwner->hMenu;
+    if (idx >= m->count || !m->items[idx].subMenu) return;
+
+    activeIdx = idx;
+    [self setNeedsDisplay:YES];
+
+    NSMenu *sub = build_nsmenu_from_zp(m->items[idx].subMenu, hwndOwner);
+    if (sub) {
+        [sub popUpMenuPositioningItem:nil
+                           atLocation:NSMakePoint(tabX, ZP_MACOS_MENUBAR_H)
+                               inView:self];
+        [sub release];
+    }
+
+    activeIdx = -1;
+    hoverIdx = -1;
+    [self setNeedsDisplay:YES];
+    if (hwndOwner && zp_is_valid_hwnd(hwndOwner) && hwndOwner->nsWindow && hwndOwner->nsView) {
+        [hwndOwner->nsWindow makeFirstResponder:hwndOwner->nsView];
+    }
+}
+
+@end
+
+@interface ZPContainerView : NSView {
+@public
+    NSView *menuBarView;
+    NSView *clientView;
+}
+@end
+
+@implementation ZPContainerView
+
+- (BOOL)isFlipped {
+    return YES;
+}
+
+- (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
+    (void)oldSize;
+    CGFloat w = self.bounds.size.width;
+    CGFloat h = self.bounds.size.height;
+    CGFloat mbH = menuBarView ? ZP_MACOS_MENUBAR_H : 0.0;
+    if (menuBarView) {
+        [menuBarView setFrame:NSMakeRect(0, 0, w, mbH)];
+    }
+    if (clientView) {
+        CGFloat ch = h - mbH;
+        if (ch < 1.0) ch = 1.0;
+        [clientView setFrame:NSMakeRect(0, mbH, w, ch)];
+    }
+}
+
+@end
 
 /* Cocoa Application View Wrapper */
 @interface ZPContentView : NSView <NSTextInputClient> {
@@ -628,117 +993,124 @@ static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
 - (void)mouseDown:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     g_cursor_pos = zp_macos_screen_cursor_pos();
+    WPARAM mwp = zp_macos_mouse_wparam(event, YES);
 
-    /* Hit-test child controls */
-    for (int i = hwndOwner->childCount - 1; i >= 0; --i) {
-        HWND child = hwndOwner->children[i];
-        if (child && child->visible && child->enabled) {
-            if (p.x >= child->x && p.x < child->x + child->w &&
-                p.y >= child->y && p.y < child->y + child->h) {
-                SetFocus(child);
-                if (strcasecmp(child->className, "Button") == 0 || (child->style & BS_OWNERDRAW)) {
-                    if (child->style & BS_AUTOCHECKBOX) {
-                        if (child->userData) {
-                            bool *pVal = (bool*)child->userData;
-                            *pVal = !(*pVal);
-                        }
-                        child->checkState = !child->checkState;
-                    }
-                    SendMessageA(hwndOwner, WM_COMMAND, MAKEWPARAM(child->idCtrl, BN_CLICKED), (LPARAM)child);
-                } else if (strcasecmp(child->className, "ListBox") == 0) {
-                    int itemHeight = (child->itemHeight > 0) ? child->itemHeight : 18;
-                    int clickedIdx = child->topIndex + (int)(p.y - child->y - 2) / itemHeight;
-                    if (clickedIdx >= 0 && clickedIdx < child->listCount) {
-                        child->selIndex = clickedIdx;
-                        zp_macos_sync_listbox_top(child);
-                        SendMessageA(hwndOwner, WM_COMMAND, MAKEWPARAM(child->idCtrl, LBN_SELCHANGE), (LPARAM)child);
-                        if (event.clickCount >= 2 && zp_is_valid_hwnd(hwndOwner)) {
-                            SendMessageA(hwndOwner, WM_COMMAND, MAKEWPARAM(child->idCtrl, LBN_DBLCLK), (LPARAM)child);
-                        }
-                    }
-                } else if (strcasecmp(child->className, "ComboBox") == 0) {
-                    NSMenu *cbMenu = [[NSMenu alloc] initWithTitle:@"ComboBoxMenu"];
-                    for (int itemIdx = 0; itemIdx < child->listCount; ++itemIdx) {
-                        NSString *titleStr = [NSString stringWithUTF8String:child->listItems[itemIdx] ? child->listItems[itemIdx] : ""];
-                        NSMenuItem *mi = [[NSMenuItem alloc] initWithTitle:titleStr action:@selector(onComboBoxMenuItemSelected:) keyEquivalent:@""];
-                        [mi setTarget:self];
-                        mi.tag = itemIdx;
-                        if (itemIdx == child->selIndex) [mi setState:NSControlStateValueOn];
-                        [cbMenu addItem:mi];
-                    }
-                    NSPoint menuPoint = NSMakePoint(child->x, child->y + child->h);
-                    s_active_cb_selected_index = -1;
-                    [cbMenu popUpMenuPositioningItem:(child->selIndex >= 0 && child->selIndex < child->listCount) ? [cbMenu itemAtIndex:child->selIndex] : nil
-                                                                     atLocation:menuPoint
-                                                                         inView:self];
-                    if (s_active_cb_selected_index >= 0) {
-                        child->selIndex = s_active_cb_selected_index;
-                        if (child->selIndex >= 0 && child->selIndex < child->listCount && child->listItems[child->selIndex]) {
-                            strncpy(child->windowText, child->listItems[child->selIndex], sizeof(child->windowText) - 1);
-                            child->windowText[sizeof(child->windowText) - 1] = '\0';
-                        }
-                        SendMessageA(hwndOwner, WM_COMMAND, MAKEWPARAM(child->idCtrl, CBN_SELCHANGE), (LPARAM)child);
-                    }
-                } else if (child->wndProc) {
-                    LPARAM lp = MAKELPARAM((int)(p.x - child->x), (int)(p.y - child->y));
-                    child->wndProc(child, WM_LBUTTONDOWN, 0, lp);
+    /* Recursive hit-test across nested child containers (e.g. toolbar scroll) */
+    int sub_x = 0, sub_y = 0;
+    HWND child = zp_macos_hit_test_child_tree(hwndOwner, (int)p.x, (int)p.y, TRUE, &sub_x, &sub_y);
+    if (child) {
+        HWND notifyTarget = (child->parent && zp_is_valid_hwnd(child->parent)) ? child->parent : hwndOwner;
+        SetFocus(child);
+        if (strcasecmp(child->className, "Button") == 0 || (child->style & BS_OWNERDRAW)) {
+            if (child->style & BS_AUTOCHECKBOX) {
+                if (child->userData) {
+                    bool *pVal = (bool*)child->userData;
+                    *pVal = !(*pVal);
                 }
-                [self setNeedsDisplay:YES];
-                return;
+                child->checkState = !child->checkState;
             }
+            SendMessageA(notifyTarget, WM_COMMAND, MAKEWPARAM(child->idCtrl, BN_CLICKED), (LPARAM)child);
+        } else if (strcasecmp(child->className, "ListBox") == 0) {
+            int itemHeight = (child->itemHeight > 0) ? child->itemHeight : 18;
+            int clickedIdx = child->topIndex + (sub_y - 2) / itemHeight;
+            if (clickedIdx >= 0 && clickedIdx < child->listCount) {
+                child->selIndex = clickedIdx;
+                zp_macos_sync_listbox_top(child);
+                SendMessageA(notifyTarget, WM_COMMAND, MAKEWPARAM(child->idCtrl, LBN_SELCHANGE), (LPARAM)child);
+                if (event.clickCount >= 2 && zp_is_valid_hwnd(notifyTarget)) {
+                    SendMessageA(notifyTarget, WM_COMMAND, MAKEWPARAM(child->idCtrl, LBN_DBLCLK), (LPARAM)child);
+                }
+            }
+        } else if (strcasecmp(child->className, "ComboBox") == 0) {
+            NSMenu *cbMenu = [[NSMenu alloc] initWithTitle:@"ComboBoxMenu"];
+            for (int itemIdx = 0; itemIdx < child->listCount; ++itemIdx) {
+                NSString *titleStr = [NSString stringWithUTF8String:child->listItems[itemIdx] ? child->listItems[itemIdx] : ""];
+                NSMenuItem *mi = [[NSMenuItem alloc] initWithTitle:titleStr action:@selector(onComboBoxMenuItemSelected:) keyEquivalent:@""];
+                [mi setTarget:self];
+                mi.tag = itemIdx;
+                if (itemIdx == child->selIndex) [mi setState:NSControlStateValueOn];
+                [cbMenu addItem:mi];
+                [mi release];
+            }
+            int ox = (int)p.x - sub_x;
+            int oy = (int)p.y - sub_y;
+            NSPoint menuPoint = NSMakePoint(ox, oy + child->h);
+            s_active_cb_selected_index = -1;
+            [cbMenu popUpMenuPositioningItem:(child->selIndex >= 0 && child->selIndex < child->listCount) ? [cbMenu itemAtIndex:child->selIndex] : nil
+                                                                 atLocation:menuPoint
+                                                                     inView:self];
+            [cbMenu release];
+            if (s_active_cb_selected_index >= 0) {
+                child->selIndex = s_active_cb_selected_index;
+                if (child->selIndex >= 0 && child->selIndex < child->listCount && child->listItems[child->selIndex]) {
+                    strncpy(child->windowText, child->listItems[child->selIndex], sizeof(child->windowText) - 1);
+                    child->windowText[sizeof(child->windowText) - 1] = '\0';
+                }
+                SendMessageA(notifyTarget, WM_COMMAND, MAKEWPARAM(child->idCtrl, CBN_SELCHANGE), (LPARAM)child);
+            }
+        } else if (child->wndProc) {
+            LPARAM lp = MAKELPARAM(sub_x, sub_y);
+            child->wndProc(child, WM_LBUTTONDOWN, mwp, lp);
         }
+        [self setNeedsDisplay:YES];
+        return;
     }
 
     SetFocus(hwndOwner);
     LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
-    SendMessageA(hwndOwner, WM_LBUTTONDOWN, 0, lp);
+    SendMessageA(hwndOwner, WM_LBUTTONDOWN, mwp, lp);
     [self setNeedsDisplay:YES];
 }
 
 - (void)mouseUp:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     g_cursor_pos = zp_macos_screen_cursor_pos();
+    WPARAM mwp = zp_macos_mouse_wparam(event, NO) & ~((WPARAM)MK_LBUTTON);
     LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
-    SendMessageA(hwndOwner, WM_LBUTTONUP, 0, lp);
+    SendMessageA(hwndOwner, WM_LBUTTONUP, mwp, lp);
     [self setNeedsDisplay:YES];
 }
 
 - (void)rightMouseDown:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     g_cursor_pos = zp_macos_screen_cursor_pos();
+    WPARAM mwp = zp_macos_mouse_wparam(event, NO) | MK_RBUTTON;
     LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
-    SendMessageA(hwndOwner, WM_RBUTTONDOWN, 0, lp);
+    SendMessageA(hwndOwner, WM_RBUTTONDOWN, mwp, lp);
     [self setNeedsDisplay:YES];
 }
 
 - (void)rightMouseUp:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     g_cursor_pos = zp_macos_screen_cursor_pos();
+    WPARAM mwp = zp_macos_mouse_wparam(event, NO) & ~((WPARAM)MK_RBUTTON);
     LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
-    SendMessageA(hwndOwner, WM_RBUTTONUP, 0, lp);
+    SendMessageA(hwndOwner, WM_RBUTTONUP, mwp, lp);
     [self setNeedsDisplay:YES];
 }
 
 - (void)mouseMoved:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     g_cursor_pos = zp_macos_screen_cursor_pos();
-    for (int i = 0; i < hwndOwner->childCount; ++i) {
-        HWND child = hwndOwner->children[i];
-        if (!child || !child->visible || strcasecmp(child->className, "ListBox") != 0) continue;
-        int newHover = -1;
-        if (p.x >= child->x && p.x < child->x + child->w &&
-            p.y >= child->y && p.y < child->y + child->h) {
-            int ih = (child->itemHeight > 0) ? child->itemHeight : 18;
-            int idx = child->topIndex + (int)(p.y - child->y - 2) / ih;
-            if (idx >= 0 && idx < child->listCount) newHover = idx;
-        }
-        if (child->hoverIndex != newHover) {
-            child->hoverIndex = newHover;
-            [self setNeedsDisplay:YES];
+    WPARAM mwp = zp_macos_mouse_wparam(event, NO);
+
+    int sub_x = 0, sub_y = 0;
+    HWND hit = zp_macos_hit_test_child_tree(hwndOwner, (int)p.x, (int)p.y, FALSE, &sub_x, &sub_y);
+    HWND hoverLb = (hit && strcasecmp(hit->className, "ListBox") == 0) ? hit : NULL;
+    BOOL hoverChanged = zp_macos_clear_listbox_hover(hwndOwner, hoverLb);
+    if (hoverLb) {
+        int ih = (hoverLb->itemHeight > 0) ? hoverLb->itemHeight : 18;
+        int idx = hoverLb->topIndex + (sub_y - 2) / ih;
+        int newHover = (idx >= 0 && idx < hoverLb->listCount) ? idx : -1;
+        if (hoverLb->hoverIndex != newHover) {
+            hoverLb->hoverIndex = newHover;
+            hoverChanged = TRUE;
         }
     }
+    if (hoverChanged) [self setNeedsDisplay:YES];
+
     LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
-    SendMessageA(hwndOwner, WM_MOUSEMOVE, 0, lp);
+    SendMessageA(hwndOwner, WM_MOUSEMOVE, mwp, lp);
     [self setNeedsDisplay:YES];
 }
 
@@ -750,39 +1122,36 @@ static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
     if (!hwndOwner) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     g_cursor_pos = zp_macos_screen_cursor_pos();
+    WPARAM mkeys = zp_macos_mouse_wparam(event, NO);
 
     double rawDelta = event.hasPreciseScrollingDeltas ? (event.scrollingDeltaY * 4.0) : (event.scrollingDeltaY * 40.0);
     int delta = (int)rawDelta;
     if (delta == 0 && event.scrollingDeltaY != 0.0) {
         delta = (event.scrollingDeltaY > 0.0) ? 120 : -120;
     }
-    WPARAM wp = MAKEWPARAM(0, (WORD)(short)delta);
+    WPARAM wp = MAKEWPARAM(LOWORD(mkeys), (WORD)(short)delta);
 
-    for (int i = hwndOwner->childCount - 1; i >= 0; --i) {
-        HWND child = hwndOwner->children[i];
-        if (child && child->visible && child->enabled) {
-            if (p.x >= child->x && p.x < child->x + child->w &&
-                p.y >= child->y && p.y < child->y + child->h) {
-                if (strcasecmp(child->className, "ListBox") == 0) {
-                    int ih = (child->itemHeight > 0) ? child->itemHeight : 18;
-                    int vis = (child->h - 4) / ih;
-                    if (vis < 1) vis = 1;
-                    int maxTop = child->listCount - vis;
-                    if (maxTop < 0) maxTop = 0;
-                    int step = (delta > 0) ? -1 : 1;
-                    child->topIndex += step;
-                    if (child->topIndex < 0) child->topIndex = 0;
-                    if (child->topIndex > maxTop) child->topIndex = maxTop;
-                    [self setNeedsDisplay:YES];
-                    return;
-                }
-                if (child->wndProc) {
-                    LPARAM clp = MAKELPARAM((int)g_cursor_pos.x, (int)g_cursor_pos.y);
-                    child->wndProc(child, WM_MOUSEWHEEL, wp, clp);
-                    [self setNeedsDisplay:YES];
-                    return;
-                }
-            }
+    int sub_x = 0, sub_y = 0;
+    HWND child = zp_macos_hit_test_child_tree(hwndOwner, (int)p.x, (int)p.y, TRUE, &sub_x, &sub_y);
+    if (child) {
+        if (strcasecmp(child->className, "ListBox") == 0) {
+            int ih = (child->itemHeight > 0) ? child->itemHeight : 18;
+            int vis = (child->h - 4) / ih;
+            if (vis < 1) vis = 1;
+            int maxTop = child->listCount - vis;
+            if (maxTop < 0) maxTop = 0;
+            int step = (delta > 0) ? -1 : 1;
+            child->topIndex += step;
+            if (child->topIndex < 0) child->topIndex = 0;
+            if (child->topIndex > maxTop) child->topIndex = maxTop;
+            [self setNeedsDisplay:YES];
+            return;
+        }
+        if (child->wndProc) {
+            LPARAM clp = MAKELPARAM((int)g_cursor_pos.x, (int)g_cursor_pos.y);
+            child->wndProc(child, WM_MOUSEWHEEL, wp, clp);
+            [self setNeedsDisplay:YES];
+            return;
         }
     }
 
@@ -792,9 +1161,10 @@ static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
 }
 
 - (BOOL)performKeyEquivalent:(NSEvent *)event {
-    if (!hwndOwner || !self.window || ![self.window isKeyWindow]) return NO;
-    NSEventModifierFlags mods = event.modifierFlags;
-    if (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) {
+    if (!hwndOwner || !self.window || (![self.window isKeyWindow] && ![self.window isMainWindow])) return NO;
+    NSEventModifierFlags mods = zp_macos_relevant_mods(event.modifierFlags);
+    s_active_mods = mods;
+    if (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) {
         [self keyDown:event];
         return YES;
     }
@@ -803,14 +1173,65 @@ static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
 
 - (void)keyDown:(NSEvent *)event {
     if (!hwndOwner) return;
+    s_active_mods = zp_macos_relevant_mods(event.modifierFlags);
     int vk = zp_macos_vk_from_event(event);
-    NSEventModifierFlags mods = event.modifierFlags;
-    BOOL hasModifier = (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
+    if (vk >= 0 && vk < 256) s_key_down[vk] = YES;
 
-    /* Live typing & backspace for focused Edit child controls */
-    if (!hasModifier && g_focus_hwnd && g_focus_hwnd->parent == hwndOwner &&
+    BOOL hasCtrlCmd = (s_active_mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
+    BOOL hasAlt = (s_active_mods & NSEventModifierFlagOption) != 0;
+    BOOL hasModifier = hasCtrlCmd || hasAlt;
+
+    /* Live typing & clipboard shortcuts for focused Edit child controls */
+    if (g_focus_hwnd && zp_is_valid_hwnd(g_focus_hwnd) &&
         strcasecmp(g_focus_hwnd->className, "Edit") == 0) {
-        if (vk != VK_RETURN && vk != VK_ESCAPE && vk != VK_TAB) {
+        HWND editParent = (g_focus_hwnd->parent && zp_is_valid_hwnd(g_focus_hwnd->parent)) ? g_focus_hwnd->parent : hwndOwner;
+        if (hasCtrlCmd && !hasAlt) {
+            if (vk == 'C' || vk == 'X') {
+                NSPasteboard *pb = [NSPasteboard generalPasteboard];
+                [pb clearContents];
+                NSString *txt = [NSString stringWithUTF8String:g_focus_hwnd->windowText];
+                if (txt) [pb setString:txt forType:NSPasteboardTypeString];
+                if (vk == 'X' && g_focus_hwnd->enabled && !(g_focus_hwnd->style & ES_READONLY)) {
+                    g_focus_hwnd->windowText[0] = '\0';
+                    SendMessageA(editParent, WM_COMMAND,
+                                 MAKEWPARAM(g_focus_hwnd->idCtrl, EN_CHANGE),
+                                 (LPARAM)g_focus_hwnd);
+                }
+                [self setNeedsDisplay:YES];
+                return;
+            }
+            if (vk == 'V' && g_focus_hwnd->enabled && !(g_focus_hwnd->style & ES_READONLY)) {
+                NSPasteboard *pb = [NSPasteboard generalPasteboard];
+                NSString *clip = [pb stringForType:NSPasteboardTypeString];
+                if (clip && clip.length > 0) {
+                    const char *utf8 = [clip UTF8String];
+                    if (utf8) {
+                        size_t len = strlen(g_focus_hwnd->windowText);
+                        BOOL changed = FALSE;
+                        for (size_t i = 0; utf8[i] && len + 1 < sizeof(g_focus_hwnd->windowText); ++i) {
+                            unsigned char ch = (unsigned char)utf8[i];
+                            if (ch < 32 || ch == 127) continue;
+                            if ((g_focus_hwnd->style & ES_NUMBER) && (ch < '0' || ch > '9')) continue;
+                            g_focus_hwnd->windowText[len++] = (char)ch;
+                            changed = TRUE;
+                        }
+                        g_focus_hwnd->windowText[len] = '\0';
+                        if (changed) {
+                            SendMessageA(editParent, WM_COMMAND,
+                                         MAKEWPARAM(g_focus_hwnd->idCtrl, EN_CHANGE),
+                                         (LPARAM)g_focus_hwnd);
+                        }
+                    }
+                }
+                [self setNeedsDisplay:YES];
+                return;
+            }
+            if (vk == 'A') {
+                /* Keep focus inside Edit without firing canvas Select All */
+                [self setNeedsDisplay:YES];
+                return;
+            }
+        } else if (!hasModifier && vk != VK_RETURN && vk != VK_ESCAPE && vk != VK_TAB) {
             if (g_focus_hwnd->enabled && !(g_focus_hwnd->style & ES_READONLY)) {
                 if (vk == VK_BACK) {
                     size_t len = strlen(g_focus_hwnd->windowText);
@@ -823,7 +1244,7 @@ static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
                         if (g_focus_hwnd->wndProc) {
                             g_focus_hwnd->wndProc(g_focus_hwnd, WM_CHAR, (WPARAM)'\b', 0);
                         }
-                        SendMessageA(hwndOwner, WM_COMMAND,
+                        SendMessageA(editParent, WM_COMMAND,
                                      MAKEWPARAM(g_focus_hwnd->idCtrl, EN_CHANGE),
                                      (LPARAM)g_focus_hwnd);
                     }
@@ -842,7 +1263,7 @@ static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
                                 if (g_focus_hwnd->wndProc) {
                                     g_focus_hwnd->wndProc(g_focus_hwnd, WM_CHAR, (WPARAM)c, 0);
                                 }
-                                SendMessageA(hwndOwner, WM_COMMAND,
+                                SendMessageA(editParent, WM_COMMAND,
                                              MAKEWPARAM(g_focus_hwnd->idCtrl, EN_CHANGE),
                                              (LPARAM)g_focus_hwnd);
                             }
@@ -855,9 +1276,10 @@ static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
         }
     }
 
-    /* MacBook Delete (keyCode 51) deletes canvas nodes when not editing text */
-    if (vk == VK_BACK) {
+    /* MacBook Delete (keyCode 51) deletes canvas nodes when unmodified & not editing text */
+    if (vk == VK_BACK && !hasModifier) {
         vk = VK_DELETE;
+        s_key_down[VK_DELETE] = YES;
     }
 
     if (vk != 0) {
@@ -879,6 +1301,24 @@ static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
     }
 
     [self setNeedsDisplay:YES];
+}
+
+- (void)keyUp:(NSEvent *)event {
+    s_active_mods = zp_macos_relevant_mods(event.modifierFlags);
+    int vk = zp_macos_vk_from_event(event);
+    if (vk >= 0 && vk < 256) s_key_down[vk] = NO;
+    if (vk == VK_BACK) s_key_down[VK_DELETE] = NO;
+    if (hwndOwner && zp_is_valid_hwnd(hwndOwner) && vk != 0) {
+        SendMessageA(hwndOwner, WM_KEYUP, (WPARAM)vk, 0);
+        [self setNeedsDisplay:YES];
+    }
+}
+
+- (void)flagsChanged:(NSEvent *)event {
+    s_active_mods = zp_macos_relevant_mods(event.modifierFlags);
+    s_key_down[VK_SHIFT]   = (s_active_mods & NSEventModifierFlagShift) != 0;
+    s_key_down[VK_CONTROL] = (s_active_mods & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) != 0;
+    s_key_down[VK_MENU]    = (s_active_mods & NSEventModifierFlagOption) != 0;
 }
 
 /* NSTextInputClient Stubs */
@@ -937,6 +1377,10 @@ static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
         hwndOwner->y = oy;
     }
 }
+- (void)windowDidResignKey:(NSNotification *)notification {
+    (void)notification;
+    zp_macos_reset_input_state();
+}
 @end
 
 @interface ZPAppDelegate : NSObject <NSApplicationDelegate>
@@ -961,6 +1405,10 @@ static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
     (void)sender;
     return NO;
+}
+- (void)applicationDidResignActive:(NSNotification *)notification {
+    (void)notification;
+    zp_macos_reset_input_state();
 }
 @end
 
@@ -1052,6 +1500,9 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
 
     if (hWndParent && (dwStyle & WS_CHILD)) {
         /* Virtual Child Window */
+        if (strcasecmp(hwnd->className, "ComboBox") == 0 && hwnd->h > 32) {
+            hwnd->h = 24;
+        }
         if (hWndParent->childCount >= hWndParent->childCap) {
             int newCap = hWndParent->childCap == 0 ? 8 : hWndParent->childCap * 2;
             hWndParent->children = (HWND*)realloc(hWndParent->children, (size_t)newCap * sizeof(HWND));
@@ -1136,8 +1587,24 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
     return hwnd;
 }
 
+static void zp_macos_restore_owner_focus(HWND parentHint, HWND closingHwnd) {
+    HWND target = (parentHint && zp_is_valid_hwnd(parentHint)) ? parentHint : g_main_hwnd;
+    while (target && !target->nsWindow && target->parent && zp_is_valid_hwnd(target->parent)) {
+        target = target->parent;
+    }
+    if (target && target != closingHwnd && zp_is_valid_hwnd(target) && target->nsWindow && target->visible) {
+        [target->nsWindow makeKeyAndOrderFront:nil];
+        if (target->nsView) {
+            [target->nsWindow makeFirstResponder:target->nsView];
+        }
+        SetFocus(target);
+    }
+}
+
 BOOL DestroyWindow(HWND hWnd) {
     if (!zp_is_valid_hwnd(hWnd)) return FALSE;
+    BOOL wasTopLevel = (hWnd->nsWindow != nil);
+    HWND savedParent = hWnd->parent;
     zp_purge_timers_for_hwnd(hWnd);
     for (int i = 0; i < hWnd->childCount; ++i) {
         HWND c = hWnd->children[i];
@@ -1156,6 +1623,9 @@ BOOL DestroyWindow(HWND hWnd) {
         hWnd->wndProc(hWnd, WM_DESTROY, 0, 0);
     }
     zp_unregister_hwnd(hWnd);
+    if (hWnd->menuBarView) {
+        ((ZPMenuBarView *)hWnd->menuBarView)->hwndOwner = NULL;
+    }
     if (hWnd->nsView) {
         ((ZPContentView *)hWnd->nsView)->hwndOwner = NULL;
     }
@@ -1170,6 +1640,10 @@ BOOL DestroyWindow(HWND hWnd) {
         ((ZPWindowDelegate *)hWnd->winDelegate)->hwndOwner = NULL;
         [hWnd->winDelegate release];
         hWnd->winDelegate = nil;
+    }
+    if (hWnd->menuBarView) {
+        [hWnd->menuBarView release];
+        hWnd->menuBarView = nil;
     }
     if (hWnd->nsView) {
         [hWnd->nsView release];
@@ -1191,6 +1665,9 @@ BOOL DestroyWindow(HWND hWnd) {
     }
     if (hWnd == g_main_hwnd) g_main_hwnd = NULL;
     free(hWnd);
+    if (wasTopLevel) {
+        zp_macos_restore_owner_focus(savedParent, hWnd);
+    }
     return TRUE;
 }
 
@@ -1207,6 +1684,7 @@ BOOL ShowWindow(HWND hWnd, int nCmdShow) {
             }
         } else {
             [hWnd->nsWindow orderOut:nil];
+            zp_macos_restore_owner_focus(hWnd->parent, hWnd);
         }
     }
     if (hWnd->nsView) {
@@ -1273,11 +1751,15 @@ BOOL ClientToScreen(HWND hWnd, LPPOINT lpPoint) {
 
 BOOL MoveWindow(HWND hWnd, int X, int Y, int nWidth, int nHeight, BOOL bRepaint) {
     if (!zp_is_valid_hwnd(hWnd)) return FALSE;
+    if (!hWnd->nsWindow && strcasecmp(hWnd->className, "ComboBox") == 0 && nHeight > 32) {
+        nHeight = 24;
+    }
     BOOL sizeChanged = (hWnd->w != nWidth || hWnd->h != nHeight);
     hWnd->x = X; hWnd->y = Y; hWnd->w = nWidth; hWnd->h = nHeight;
     if (hWnd->nsWindow) {
         CGFloat sh = zp_primary_screen_height();
-        NSRect content = NSMakeRect(X, sh - (CGFloat)(Y + nHeight), nWidth, nHeight);
+        int mbH = hWnd->menuBarView ? ZP_MACOS_MENUBAR_H : 0;
+        NSRect content = NSMakeRect(X, sh - (CGFloat)(Y + nHeight + mbH), nWidth, nHeight + mbH);
         NSRect winFrame = [hWnd->nsWindow frameRectForContentRect:content];
         [hWnd->nsWindow setFrame:winFrame display:bRepaint];
     } else {
@@ -1502,6 +1984,51 @@ void PostQuitMessage(int nExitCode) {
     [NSApp stop:nil];
 }
 
+static ZPContentView* zp_macos_content_view_for_window(NSWindow *w) {
+    if (!w) return nil;
+    NSView *cv = [w contentView];
+    if ([cv isKindOfClass:[ZPContentView class]]) return (ZPContentView *)cv;
+    for (NSView *sub in [cv subviews]) {
+        if ([sub isKindOfClass:[ZPContentView class]]) return (ZPContentView *)sub;
+    }
+    return nil;
+}
+
+static void zp_macos_dispatch_cocoa_event(NSEvent *event) {
+    NSEventType type = [event type];
+    if (type == NSEventTypeKeyDown || type == NSEventTypeKeyUp || type == NSEventTypeFlagsChanged ||
+        type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseUp ||
+        type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp ||
+        type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged ||
+        type == NSEventTypeScrollWheel) {
+        s_active_mods = zp_macos_relevant_mods([event modifierFlags]);
+    }
+    BOOL handled = NO;
+    if (type == NSEventTypeKeyDown) {
+        NSEventModifierFlags mods = s_active_mods;
+        BOOL cmdOnlyQ = ((mods & NSEventModifierFlagCommand) != 0) &&
+                        ((mods & (NSEventModifierFlagControl | NSEventModifierFlagShift | NSEventModifierFlagOption)) == 0) &&
+                        (zp_macos_vk_from_event(event) == 'Q');
+        if (cmdOnlyQ) {
+            if (g_main_hwnd && zp_is_valid_hwnd(g_main_hwnd)) {
+                SendMessageA(g_main_hwnd, WM_CLOSE, 0, 0);
+            }
+            handled = YES;
+        } else if (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) {
+            NSWindow *kw = [NSApp keyWindow];
+            if (!kw) kw = [NSApp mainWindow];
+            if (!kw && g_main_hwnd && zp_is_valid_hwnd(g_main_hwnd)) kw = g_main_hwnd->nsWindow;
+            ZPContentView *cv = zp_macos_content_view_for_window(kw);
+            if (cv) {
+                handled = [cv performKeyEquivalent:event];
+            }
+        }
+    }
+    if (!handled) {
+        [NSApp sendEvent:event];
+    }
+}
+
 BOOL GetMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax) {
     (void)hWnd; (void)wMsgFilterMin; (void)wMsgFilterMax;
     ensure_nsapp();
@@ -1528,17 +2055,7 @@ BOOL GetMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax)
             return FALSE;
         }
 
-        BOOL handled = NO;
-        if ([event type] == NSEventTypeKeyDown &&
-            ([event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
-            NSWindow *kw = [NSApp keyWindow];
-            if (kw && [[kw contentView] isKindOfClass:[ZPContentView class]]) {
-                handled = [(ZPContentView *)[kw contentView] performKeyEquivalent:event];
-            }
-        }
-        if (!handled) {
-            [NSApp sendEvent:event];
-        }
+        zp_macos_dispatch_cocoa_event(event);
         [NSApp updateWindows];
 
         if (lpMsg) {
@@ -1576,11 +2093,21 @@ BOOL PeekMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax
         if (!event) return FALSE;
 
         if (wRemoveMsg & PM_REMOVE) {
-            [NSApp sendEvent:event];
+            s_has_pending_key_msg = FALSE;
+            zp_macos_dispatch_cocoa_event(event);
             [NSApp updateWindows];
-        }
-
-        if (lpMsg) {
+            if (lpMsg) {
+                if (s_has_pending_key_msg) {
+                    *lpMsg = s_pending_key_msg;
+                    s_has_pending_key_msg = FALSE;
+                } else {
+                    memset(lpMsg, 0, sizeof(MSG));
+                    lpMsg->time = (DWORD)([event timestamp] * 1000.0);
+                }
+            } else {
+                s_has_pending_key_msg = FALSE;
+            }
+        } else if (lpMsg) {
             memset(lpMsg, 0, sizeof(MSG));
             lpMsg->time = (DWORD)([event timestamp] * 1000.0);
         }
@@ -1837,15 +2364,25 @@ BOOL GetCursorPos(LPPOINT lpPoint) {
 }
 
 SHORT GetAsyncKeyState(int vKey) {
-    CGEventFlags flags = CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
-    if (vKey == VK_CONTROL) {
-        if ((flags & kCGEventFlagMaskControl) || (flags & kCGEventFlagMaskCommand)) {
+    NSEventModifierFlags mods = s_active_mods | zp_macos_relevant_mods([NSEvent modifierFlags]);
+    NSUInteger btns = [NSEvent pressedMouseButtons];
+    if (vKey == VK_LBUTTON) return (btns & 1) ? (SHORT)0x8000 : 0;
+    if (vKey == VK_RBUTTON) return (btns & 2) ? (SHORT)0x8000 : 0;
+    if (vKey == VK_MBUTTON) return (btns & 4) ? (SHORT)0x8000 : 0;
+    if (vKey == VK_CONTROL || vKey == VK_LCONTROL || vKey == VK_RCONTROL) {
+        if (mods & (NSEventModifierFlagControl | NSEventModifierFlagCommand)) {
             return (SHORT)0x8000;
         }
-    } else if (vKey == VK_SHIFT) {
-        if (flags & kCGEventFlagMaskShift) return (SHORT)0x8000;
-    } else if (vKey == VK_MENU) {
-        if (flags & kCGEventFlagMaskAlternate) return (SHORT)0x8000;
+        return 0;
+    }
+    if (vKey == VK_SHIFT || vKey == VK_LSHIFT || vKey == VK_RSHIFT) {
+        return (mods & NSEventModifierFlagShift) ? (SHORT)0x8000 : 0;
+    }
+    if (vKey == VK_MENU || vKey == VK_LMENU || vKey == VK_RMENU) {
+        return (mods & NSEventModifierFlagOption) ? (SHORT)0x8000 : 0;
+    }
+    if (vKey >= 0 && vKey < 256) {
+        return s_key_down[vKey] ? (SHORT)0x8000 : 0;
     }
     return 0;
 }
@@ -1890,6 +2427,132 @@ BOOL DestroyMenu(HMENU hMenu) {
     return TRUE;
 }
 
+static void zp_macos_fill_menu_item_text(ZP_MenuItem *it, UINT uFlags, LPCSTR lpNewItem) {
+    it->text[0] = '\0';
+    it->shortcut[0] = '\0';
+    if (!lpNewItem) return;
+    if (uFlags & MF_OWNERDRAW) {
+        /* Matches MenuItemVisual { char name[128]; char shortcut[64]; ... } */
+        strncpy(it->text, lpNewItem, sizeof(it->text) - 1);
+        it->text[sizeof(it->text) - 1] = '\0';
+        strncpy(it->shortcut, lpNewItem + 128, sizeof(it->shortcut) - 1);
+        it->shortcut[sizeof(it->shortcut) - 1] = '\0';
+    } else {
+        const char *tab = strchr(lpNewItem, '\t');
+        if (tab) {
+            size_t nlen = (size_t)(tab - lpNewItem);
+            if (nlen >= sizeof(it->text)) nlen = sizeof(it->text) - 1;
+            memcpy(it->text, lpNewItem, nlen);
+            it->text[nlen] = '\0';
+            strncpy(it->shortcut, tab + 1, sizeof(it->shortcut) - 1);
+            it->shortcut[sizeof(it->shortcut) - 1] = '\0';
+        } else {
+            strncpy(it->text, lpNewItem, sizeof(it->text) - 1);
+            it->text[sizeof(it->text) - 1] = '\0';
+        }
+    }
+}
+
+static BOOL zp_macos_menu_contains(HMENU root, HMENU target) {
+    if (!root || !target) return FALSE;
+    if (root == target) return TRUE;
+    struct ZP_HMENU__ *m = (struct ZP_HMENU__*)root;
+    for (int i = 0; i < m->count; ++i) {
+        if (m->items[i].subMenu && zp_macos_menu_contains(m->items[i].subMenu, target)) {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void zp_macos_refresh_menu_if_bound(HMENU hMenu) {
+    if (s_in_refresh_menu || !hMenu || !g_main_hwnd || !zp_is_valid_hwnd(g_main_hwnd)) return;
+    if (g_main_hwnd->hMenu && zp_macos_menu_contains(g_main_hwnd->hMenu, hMenu)) {
+        s_in_refresh_menu = TRUE;
+        SetMenu(g_main_hwnd, g_main_hwnd->hMenu);
+        s_in_refresh_menu = FALSE;
+    }
+}
+
+static ZP_MenuItem* zp_macos_find_menu_item(HMENU hMenu, UINT uId, BOOL byPos) {
+    if (!hMenu) return NULL;
+    struct ZP_HMENU__ *m = (struct ZP_HMENU__*)hMenu;
+    if (byPos) {
+        return (uId < (UINT)m->count) ? &m->items[uId] : NULL;
+    }
+    for (int i = 0; i < m->count; ++i) {
+        if (!(m->items[i].flags & MF_POPUP) && m->items[i].id == uId) {
+            return &m->items[i];
+        }
+        if (m->items[i].subMenu) {
+            ZP_MenuItem *sub = zp_macos_find_menu_item(m->items[i].subMenu, uId, FALSE);
+            if (sub) return sub;
+        }
+    }
+    return NULL;
+}
+
+static void zp_macos_parse_shortcut(const char *shortcut, NSString **outKey, NSEventModifierFlags *outMask) {
+    if (outKey) *outKey = @"";
+    if (outMask) *outMask = 0;
+    if (!shortcut || !shortcut[0]) return;
+
+    BOOL hasCtrl = NO, hasShift = NO, hasAlt = NO, hasCmd = NO;
+    char keyBuf[32];
+    keyBuf[0] = '\0';
+
+    const char *p = shortcut;
+    while (*p) {
+        while (*p == ' ') p++;
+        if (!*p) break;
+        if (strcmp(p, "+") == 0) {
+            strcpy(keyBuf, "+");
+            break;
+        }
+        const char *plus = strchr(p, '+');
+        char tok[32];
+        size_t len = plus ? (size_t)(plus - p) : strlen(p);
+        if (len >= sizeof(tok)) len = sizeof(tok) - 1;
+        memcpy(tok, p, len);
+        tok[len] = '\0';
+        while (len > 0 && tok[len - 1] == ' ') tok[--len] = '\0';
+
+        if (strcasecmp(tok, "Ctrl") == 0 || strcasecmp(tok, "Control") == 0) {
+            hasCtrl = YES;
+        } else if (strcasecmp(tok, "Shift") == 0) {
+            hasShift = YES;
+        } else if (strcasecmp(tok, "Alt") == 0 || strcasecmp(tok, "Opt") == 0 || strcasecmp(tok, "Option") == 0) {
+            hasAlt = YES;
+        } else if (strcasecmp(tok, "Cmd") == 0 || strcasecmp(tok, "Command") == 0) {
+            hasCmd = YES;
+        } else {
+            strncpy(keyBuf, tok, sizeof(keyBuf) - 1);
+            keyBuf[sizeof(keyBuf) - 1] = '\0';
+        }
+        if (!plus) break;
+        p = plus + 1;
+    }
+
+    if (!keyBuf[0]) return;
+    if (hasAlt && strcasecmp(keyBuf, "F4") == 0) return;
+
+    if (strlen(keyBuf) == 1) {
+        unsigned char c = (unsigned char)keyBuf[0];
+        if (c >= 'A' && c <= 'Z') c = (unsigned char)('a' + (c - 'A'));
+        NSEventModifierFlags mask = 0;
+        /* Keep Ctrl+Q (Close Canvas) on Control so Cmd+Q remains Quit ZuPather */
+        if (hasCtrl && !hasShift && !hasAlt && !hasCmd && c == 'q') {
+            mask = NSEventModifierFlagControl;
+        } else {
+            if (hasCtrl || hasCmd) mask |= NSEventModifierFlagCommand;
+            if (hasShift) mask |= NSEventModifierFlagShift;
+            if (hasAlt)   mask |= NSEventModifierFlagOption;
+        }
+        if (outKey) *outKey = [NSString stringWithFormat:@"%c", (char)c];
+        if (outMask) *outMask = mask;
+    }
+}
+
 BOOL AppendMenuA(HMENU hMenu, UINT uFlags, UINT_PTR uIDNewItem, LPCSTR lpNewItem) {
     if (!hMenu) return FALSE;
     struct ZP_HMENU__ *m = (struct ZP_HMENU__*)hMenu;
@@ -1902,7 +2565,7 @@ BOOL AppendMenuA(HMENU hMenu, UINT uFlags, UINT_PTR uIDNewItem, LPCSTR lpNewItem
     memset(it, 0, sizeof(ZP_MenuItem));
     it->flags = uFlags;
     it->id = uIDNewItem;
-    strncpy(it->text, lpNewItem ? lpNewItem : "", 127);
+    zp_macos_fill_menu_item_text(it, uFlags, lpNewItem);
     if (uFlags & MF_POPUP) {
         it->subMenu = (HMENU)uIDNewItem;
     }
@@ -1910,27 +2573,20 @@ BOOL AppendMenuA(HMENU hMenu, UINT uFlags, UINT_PTR uIDNewItem, LPCSTR lpNewItem
 }
 
 BOOL EnableMenuItem(HMENU hMenu, UINT uIDEnableItem, UINT uEnable) {
-    if (!hMenu) return FALSE;
-    struct ZP_HMENU__ *m = (struct ZP_HMENU__*)hMenu;
-    for (int i = 0; i < m->count; ++i) {
-        if (m->items[i].id == uIDEnableItem) {
-            m->items[i].flags = (m->items[i].flags & ~MF_GRAYED) | (uEnable & MF_GRAYED);
-            return TRUE;
-        }
-    }
-    return FALSE;
+    ZP_MenuItem *it = zp_macos_find_menu_item(hMenu, uIDEnableItem, (uEnable & MF_BYPOSITION) != 0);
+    if (!it) return FALSE;
+    UINT mask = MF_GRAYED | MF_DISABLED;
+    it->flags = (it->flags & ~mask) | (uEnable & mask);
+    zp_macos_refresh_menu_if_bound(hMenu);
+    return TRUE;
 }
 
 BOOL CheckMenuItem(HMENU hMenu, UINT uIDCheckItem, UINT uCheck) {
-    if (!hMenu) return FALSE;
-    struct ZP_HMENU__ *m = (struct ZP_HMENU__*)hMenu;
-    for (int i = 0; i < m->count; ++i) {
-        if (m->items[i].id == uIDCheckItem) {
-            m->items[i].flags = (m->items[i].flags & ~MF_CHECKED) | (uCheck & MF_CHECKED);
-            return TRUE;
-        }
-    }
-    return FALSE;
+    ZP_MenuItem *it = zp_macos_find_menu_item(hMenu, uIDCheckItem, (uCheck & MF_BYPOSITION) != 0);
+    if (!it) return FALSE;
+    it->flags = (it->flags & ~MF_CHECKED) | (uCheck & MF_CHECKED);
+    zp_macos_refresh_menu_if_bound(hMenu);
+    return TRUE;
 }
 
 HMENU GetSubMenu(HMENU hMenu, int nPos) {
@@ -1981,12 +2637,18 @@ static NSMenu* build_nsmenu_from_zp(HMENU hMenu, HWND hwndTarget) {
             zp_macos_clean_menu_title(it->text, clean, sizeof(clean));
             NSString *title = [NSString stringWithUTF8String:clean];
             if (!title) title = @"";
+            NSString *keyEq = @"";
+            NSEventModifierFlags keyMask = 0;
+            zp_macos_parse_shortcut(it->shortcut, &keyEq, &keyMask);
             NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
                                                           action:@selector(onMenuItemTriggered:)
-                                                   keyEquivalent:@""];
+                                                   keyEquivalent:keyEq];
+            if (keyEq.length > 0) {
+                [item setKeyEquivalentModifierMask:keyMask];
+            }
             item.tag = (NSInteger)it->id;
             [item setTarget:[NSApp delegate]];
-            [item setEnabled:(it->flags & MF_GRAYED) ? NO : YES];
+            [item setEnabled:(it->flags & (MF_GRAYED | MF_DISABLED)) ? NO : YES];
             [item setState:(it->flags & MF_CHECKED) ? NSControlStateValueOn : NSControlStateValueOff];
             [nsMenu addItem:item];
             [item release];
@@ -1998,6 +2660,35 @@ static NSMenu* build_nsmenu_from_zp(HMENU hMenu, HWND hwndTarget) {
 BOOL SetMenu(HWND hWnd, HMENU hMenu) {
     if (!hWnd) return FALSE;
     hWnd->hMenu = hMenu;
+
+    if (hWnd->nsWindow && hWnd->nsView && (hWnd->style & WS_CAPTION)) {
+        if (!hWnd->menuBarView) {
+            NSView *client = hWnd->nsView;
+            NSRect curFrame = [hWnd->nsWindow contentView].frame;
+            CGFloat cw = curFrame.size.width;
+            CGFloat ch = curFrame.size.height;
+            ZPContainerView *container = [[ZPContainerView alloc] initWithFrame:NSMakeRect(0, 0, cw, ch)];
+            ZPMenuBarView *bar = [[ZPMenuBarView alloc] initWithFrame:NSMakeRect(0, 0, cw, ZP_MACOS_MENUBAR_H)];
+            bar->hwndOwner = hWnd;
+            bar->hoverIdx = -1;
+            bar->activeIdx = -1;
+            container->menuBarView = bar;
+            container->clientView = client;
+            [client retain];
+            [hWnd->nsWindow setContentView:container];
+            [container addSubview:bar];
+            [client setFrame:NSMakeRect(0, ZP_MACOS_MENUBAR_H, cw, MAX(1.0, ch - ZP_MACOS_MENUBAR_H))];
+            [container addSubview:client];
+            [client release];
+            [container release];
+            hWnd->menuBarView = bar;
+            [(ZPContentView *)client updateWindowSize];
+            [hWnd->nsWindow makeFirstResponder:client];
+        } else {
+            ((ZPMenuBarView *)hWnd->menuBarView)->hwndOwner = hWnd;
+            [hWnd->menuBarView setNeedsDisplay:YES];
+        }
+    }
 
     NSMenu *appleMenu = build_nsmenu_from_zp(hMenu, hWnd);
     if (appleMenu) {
@@ -2127,25 +2818,21 @@ BOOL InsertMenuA(HMENU hMenu, UINT uPosition, UINT uFlags, UINT_PTR uIDNewItem, 
 }
 
 BOOL ModifyMenuA(HMENU hMenu, UINT uPosition, UINT uFlags, UINT_PTR uIDNewItem, LPCSTR lpNewItem) {
-    if (!hMenu) return FALSE;
-    struct ZP_HMENU__ *m = (struct ZP_HMENU__*)hMenu;
-    if (uPosition < (UINT)m->count) {
-        m->items[uPosition].flags = uFlags;
-        m->items[uPosition].id = uIDNewItem;
-        strncpy(m->items[uPosition].text, lpNewItem ? lpNewItem : "", 127);
-        return TRUE;
+    ZP_MenuItem *it = zp_macos_find_menu_item(hMenu, uPosition, (uFlags & MF_BYPOSITION) != 0);
+    if (!it) return FALSE;
+    it->flags = uFlags & ~(MF_BYPOSITION | MF_BYCOMMAND);
+    it->id = uIDNewItem;
+    if (uFlags & MF_POPUP) {
+        it->subMenu = (HMENU)uIDNewItem;
     }
-    return FALSE;
+    zp_macos_fill_menu_item_text(it, uFlags, lpNewItem);
+    zp_macos_refresh_menu_if_bound(hMenu);
+    return TRUE;
 }
 
 UINT GetMenuState(HMENU hMenu, UINT uId, UINT uFlags) {
-    (void)uFlags;
-    if (!hMenu) return (UINT)-1;
-    struct ZP_HMENU__ *m = (struct ZP_HMENU__*)hMenu;
-    for (int i = 0; i < m->count; ++i) {
-        if (m->items[i].id == uId) return m->items[i].flags;
-    }
-    return 0;
+    ZP_MenuItem *it = zp_macos_find_menu_item(hMenu, uId, (uFlags & MF_BYPOSITION) != 0);
+    return it ? it->flags : (UINT)-1;
 }
 
 /* =========================================================================
@@ -2685,8 +3372,8 @@ HWND WindowFromPoint(POINT Point) {
     NSPoint p = NSMakePoint(Point.x, Point.y);
     NSInteger winNum = [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:0];
     NSWindow *w = [NSApp windowWithWindowNumber:winNum];
-    if (w && [w.contentView isKindOfClass:[ZPContentView class]]) {
-        ZPContentView *cv = (ZPContentView*)w.contentView;
+    ZPContentView *cv = zp_macos_content_view_for_window(w);
+    if (cv) {
         return cv->hwndOwner;
     }
     return NULL;
@@ -2834,6 +3521,9 @@ HRESULT DwmSetWindowAttribute(HWND hwnd, DWORD dwAttribute, LPCVOID pvAttribute,
             }
         } else {
             zp_macos_apply_window_appearance(hwnd->nsWindow);
+        }
+        if (hwnd->menuBarView) {
+            [hwnd->menuBarView setNeedsDisplay:YES];
         }
     }
     return 0;

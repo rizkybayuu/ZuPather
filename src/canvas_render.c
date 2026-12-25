@@ -5362,9 +5362,15 @@ void render_splash_elements(HDC mem_dc, int view_w, int view_h, const ThemeColor
         const char *shortcut;
         RECT *out_rc;
     } actions[3] = {
+#if defined(__APPLE__)
+        { 2, "New Canvas",   "Create new level map", "Cmd+N",        &g_splash_rc_new },
+        { 3, "Open Canvas",  "Open canvas project",  "Cmd+O",        &g_splash_rc_open },
+        { 4, "Map Manager",  "Browse & sync maps",   "Cmd+Shift+M",  &g_splash_rc_map },
+#else
         { 2, "New Canvas",   "Create new level map", "Ctrl+N",        &g_splash_rc_new },
         { 3, "Open Canvas",  "Open canvas project",  "Ctrl+O",        &g_splash_rc_open },
         { 4, "Map Manager",  "Browse & sync maps",   "Ctrl+Shift+M",  &g_splash_rc_map },
+#endif
     };
 
     for (int i = 0; i < 3; ++i) {
@@ -5679,7 +5685,11 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
         SetTextColor(mem_dc, th->text_secondary);
 
         RECT rc_text2 = { 0, mid_y + 32, client_w, mid_y + 58 };
+#if defined(__APPLE__)
+        DrawTextA(mem_dc, "Press Cmd+N to create a new canvas, Cmd+O to open an existing project, or Cmd+Shift+M for Map Manager", -1, &rc_text2, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+#else
         DrawTextA(mem_dc, "Press Ctrl+N to create a new canvas, Ctrl+O to open an existing project, or Ctrl+Shift+M for Map Manager", -1, &rc_text2, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+#endif
 
         SelectObject(mem_dc, old_f);
 
