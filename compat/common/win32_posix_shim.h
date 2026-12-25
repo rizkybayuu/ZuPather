@@ -494,6 +494,12 @@ typedef struct tagDRAWITEMSTRUCT {
 #define ODA_FOCUS      0x0004
 #endif
 
+#ifndef SIZE_RESTORED
+#define SIZE_RESTORED  0
+#define SIZE_MINIMIZED 1
+#define SIZE_MAXIMIZED 2
+#endif
+
 #define ODS_SELECTED     0x0001
 #define ODS_GRAYED       0x0002
 #define ODS_DISABLED     0x0004
@@ -1557,6 +1563,8 @@ int       zp_macos_remove(const char *path);
 #define remove(p) zp_macos_remove(p)
 BOOL      zp_macos_set_clipboard_text(const char *text);
 BOOL      zp_macos_is_system_dark_mode(void);
+void      zp_macos_hdc_push_origin(HDC hdc, int ox, int oy, int w, int h);
+void      zp_macos_hdc_pop_origin(HDC hdc);
 #endif
 
 /* =========================================================================

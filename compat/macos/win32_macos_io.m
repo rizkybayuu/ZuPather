@@ -289,7 +289,7 @@ BOOL zp_macos_decode_image_memory(const void *buf, size_t len, int *out_w, int *
         return FALSE;
     }
 
-    uint32_t *pixels = (uint32_t*)malloc(w * h * sizeof(uint32_t));
+    uint32_t *pixels = (uint32_t*)calloc(w * h, sizeof(uint32_t));
     if (!pixels) {
         CGImageRelease(img);
         return FALSE;
@@ -308,9 +308,7 @@ BOOL zp_macos_decode_image_memory(const void *buf, size_t len, int *out_w, int *
         return FALSE;
     }
 
-    /* Top-down upright drawing into BGRA buffer */
-    CGContextTranslateCTM(ctx, 0, (CGFloat)h);
-    CGContextScaleCTM(ctx, 1.0f, -1.0f);
+    /* Draw upright directly into unflipped CGBitmapContext (row 0 = top) */
     CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), img);
     CGContextRelease(ctx);
     CGImageRelease(img);

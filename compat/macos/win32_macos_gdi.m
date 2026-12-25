@@ -63,6 +63,8 @@ struct ZP_HDC__ {
     int                  bkMode;
     POINT                curPos;
     int                  clipSaveDepth;
+    int                  originDepth;
+    BOOL                 inPath;
 };
 
 /* Stock Objects (Singletons) */
@@ -183,6 +185,7 @@ HGDIOBJ SelectObject(HDC hdc, HGDIOBJ h) {
         dc->selectedBitmap = bmp;
         dc->ctx = bmp->cgContext;
         dc->clipSaveDepth = 0;
+        dc->originDepth = 0;
         return old;
     } else if (obj->type == ZP_OBJ_PEN) {
         struct ZP_HPEN__ *pen = (struct ZP_HPEN__*)obj;
@@ -270,6 +273,24 @@ CGContextRef zp_macos_get_hdc_cgcontext(HDC hdc) {
         return dc->selectedBitmap->cgContext;
     }
     return NULL;
+}
+
+void zp_macos_hdc_push_origin(HDC hdc, int ox, int oy, int w, int h) {
+    if (!hdc) return;
+    struct ZP_HDC__ *dc = (struct ZP_HDC__*)hdc;
+    if (!dc->ctx) return;
+    CGContextSaveGState(dc->ctx);
+    CGContextClipToRect(dc->ctx, CGRectMake((CGFloat)ox, (CGFloat)oy, (CGFloat)w, (CGFloat)h));
+    CGContextTranslateCTM(dc->ctx, (CGFloat)ox, (CGFloat)oy);
+    dc->originDepth++;
+}
+
+void zp_macos_hdc_pop_origin(HDC hdc) {
+    if (!hdc) return;
+    struct ZP_HDC__ *dc = (struct ZP_HDC__*)hdc;
+    if (!dc->ctx || dc->originDepth <= 0) return;
+    CGContextRestoreGState(dc->ctx);
+    dc->originDepth--;
 }
 
 int GetObjectA(HGDIOBJ hgdiobj, int cbBuffer, LPVOID lpvObject) {
@@ -477,6 +498,9 @@ BOOL MoveToEx(HDC hdc, int x, int y, LPPOINT lppt) {
     if (lppt) *lppt = dc->curPos;
     dc->curPos.x = x;
     dc->curPos.y = y;
+    if (dc->inPath && dc->ctx) {
+        CGContextMoveToPoint(dc->ctx, (CGFloat)x, (CGFloat)y);
+    }
     return TRUE;
 }
 
@@ -485,6 +509,16 @@ BOOL LineTo(HDC hdc, int x, int y) {
     struct ZP_HDC__ *dc = (struct ZP_HDC__*)hdc;
     CGContextRef ctx = dc->ctx;
     if (!ctx) return FALSE;
+
+    if (dc->inPath) {
+        if (CGContextIsPathEmpty(ctx)) {
+            CGContextMoveToPoint(ctx, (CGFloat)dc->curPos.x, (CGFloat)dc->curPos.y);
+        }
+        CGContextAddLineToPoint(ctx, (CGFloat)x, (CGFloat)y);
+        dc->curPos.x = x;
+        dc->curPos.y = y;
+        return TRUE;
+    }
 
     if (dc->selectedPen && dc->selectedPen != &g_stock_null_pen) {
         CGColorRef strokeCol = create_cgcolor_from_colorref(dc->selectedPen->color, 1.0f);
@@ -687,6 +721,21 @@ BOOL PolyBezierTo(HDC hdc, const POINT *apt, DWORD cpt) {
     CGContextRef ctx = dc->ctx;
     if (!ctx) return FALSE;
 
+    if (dc->inPath) {
+        if (CGContextIsPathEmpty(ctx)) {
+            CGContextMoveToPoint(ctx, (CGFloat)dc->curPos.x, (CGFloat)dc->curPos.y);
+        }
+        for (DWORD i = 0; i + 2 < cpt; i += 3) {
+            CGContextAddCurveToPoint(ctx,
+                (CGFloat)apt[i].x, (CGFloat)apt[i].y,
+                (CGFloat)apt[i+1].x, (CGFloat)apt[i+1].y,
+                (CGFloat)apt[i+2].x, (CGFloat)apt[i+2].y);
+        }
+        dc->curPos.x = apt[cpt - 1].x;
+        dc->curPos.y = apt[cpt - 1].y;
+        return TRUE;
+    }
+
     if (dc->selectedPen && dc->selectedPen != &g_stock_null_pen) {
         CGColorRef strokeCol = create_cgcolor_from_colorref(dc->selectedPen->color, 1.0f);
         CGContextSetStrokeColorWithColor(ctx, strokeCol);
@@ -713,6 +762,7 @@ BOOL BeginPath(HDC hdc) {
     CGContextRef ctx = zp_macos_get_hdc_cgcontext(hdc);
     if (!ctx) return FALSE;
     CGContextBeginPath(ctx);
+    ((struct ZP_HDC__*)hdc)->inPath = TRUE;
     return TRUE;
 }
 
@@ -724,7 +774,7 @@ BOOL CloseFigure(HDC hdc) {
 }
 
 BOOL EndPath(HDC hdc) {
-    (void)hdc;
+    if (hdc) ((struct ZP_HDC__*)hdc)->inPath = FALSE;
     return TRUE;
 }
 
@@ -856,6 +906,7 @@ BOOL BitBlt(HDC hdcDest, int xDest, int yDest, int w, int h, HDC hdcSrc, int xSr
     if (!dDest->ctx || !dSrc->selectedBitmap || !dSrc->selectedBitmap->cgContext) return FALSE;
 
     if (rop == SRCCOPY && dDest->clipSaveDepth == 0 &&
+        dDest->originDepth == 0 && dSrc->originDepth == 0 &&
         dDest->selectedBitmap && dDest->selectedBitmap->bits && dSrc->selectedBitmap->bits) {
         struct ZP_HBITMAP__ *db = dDest->selectedBitmap;
         struct ZP_HBITMAP__ *sb = dSrc->selectedBitmap;

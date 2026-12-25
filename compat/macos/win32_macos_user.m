@@ -170,7 +170,7 @@ static POINT zp_macos_screen_cursor_pos(void) {
 static void zp_macos_window_content_origin_screen(HWND hWnd, int *out_x, int *out_y) {
     int ox = 0, oy = 0;
     HWND cur = hWnd;
-    while (cur && cur->parent) {
+    while (cur && !cur->nsWindow && cur->parent) {
         ox += cur->x;
         oy += cur->y;
         cur = cur->parent;
@@ -281,6 +281,7 @@ static int zp_macos_vk_from_event(NSEvent *event) {
 @public
     HWND hwndOwner;
 }
+- (void)ensureBackingStore;
 - (void)updateWindowSize;
 @end
 
@@ -310,7 +311,7 @@ static int s_active_cb_selected_index = -1;
     [self updateWindowSize];
 }
 
-- (void)updateWindowSize {
+- (void)ensureBackingStore {
     if (!hwndOwner) return;
     NSSize sz = self.bounds.size;
     int new_w = (int)sz.width;
@@ -336,30 +337,29 @@ static int s_active_cb_selected_index = -1;
     void *bits = NULL;
     hwndOwner->hbmpMem = CreateDIBSection(hwndOwner->hdcMem, &bmi, 0, &bits, NULL, 0);
     SelectObject(hwndOwner->hdcMem, hwndOwner->hbmpMem);
+}
 
-    if (hwndOwner->wndProc) {
-        hwndOwner->wndProc(hwndOwner, WM_SIZE, 0, MAKELPARAM(new_w, new_h));
+- (void)updateWindowSize {
+    if (!hwndOwner) return;
+    [self ensureBackingStore];
+    if (hwndOwner->wndProc && hwndOwner->w > 0 && hwndOwner->h > 0) {
+        hwndOwner->wndProc(hwndOwner, WM_SIZE, SIZE_RESTORED, MAKELPARAM(hwndOwner->w, hwndOwner->h));
     }
     [self setNeedsDisplay:YES];
 }
 
-- (void)drawRect:(NSRect)dirtyRect {
-    if (!hwndOwner) return;
+static void zp_macos_paint_child_tree(HWND parent, HDC hdc) {
+    if (!parent || !hdc) return;
+    for (int i = 0; i < parent->childCount; ++i) {
+        HWND child = parent->children[i];
+        if (!child || !child->visible || child->w <= 0 || child->h <= 0) continue;
 
-    PAINTSTRUCT ps;
-    HDC hdc = BeginPaint(hwndOwner, &ps);
-    if (hdc) {
-        if (hwndOwner->wndProc) {
-            hwndOwner->wndProc(hwndOwner, WM_PAINT, (WPARAM)hdc, 0);
-        }
+        zp_macos_hdc_push_origin(hdc, child->x, child->y, child->w, child->h);
+        RECT rcChild = { 0, 0, child->w, child->h };
 
-        /* Render child controls in z-order onto the parent canvas */
-        for (int i = 0; i < hwndOwner->childCount; ++i) {
-            HWND child = hwndOwner->children[i];
-            if (!child || !child->visible) continue;
-
-            RECT rcChild = { child->x, child->y, child->x + child->w, child->y + child->h };
-            if (child->style & BS_OWNERDRAW) {
+        if (strcasecmp(child->className, "Button") == 0) {
+            DWORD btype = child->style & 0x0FL;
+            if (btype == BS_OWNERDRAW) {
                 DRAWITEMSTRUCT dis;
                 memset(&dis, 0, sizeof(dis));
                 dis.CtlType = ODT_BUTTON;
@@ -367,226 +367,245 @@ static int s_active_cb_selected_index = -1;
                 dis.hwndItem = child;
                 dis.hDC = hdc;
                 dis.rcItem = rcChild;
+                dis.itemAction = ODA_DRAWENTIRE;
                 dis.itemState = (child == g_focus_hwnd) ? ODS_FOCUS : 0;
-                SendMessageA(hwndOwner, WM_DRAWITEM, (WPARAM)child->idCtrl, (LPARAM)&dis);
-            } else if (strcasecmp(child->className, "Button") == 0) {
-                if (child->style & BS_AUTOCHECKBOX) {
-                    bool is_dark = (g_current_theme == THEME_DARK);
-                    bool is_checked = child->userData ? (*(bool*)child->userData) : (child->checkState != 0);
-                    int box_dim = 14;
-                    int box_x = rcChild.left + 1;
-                    int box_y = rcChild.top + (child->h - box_dim) / 2;
-                    RECT rcBox = { box_x, box_y, box_x + box_dim, box_y + box_dim };
-
-                    COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
-                    COLORREF bg_col = is_checked
-                        ? (is_dark ? RGB(20, 85, 160) : RGB(0, 120, 215))
-                        : (is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
-
-                    HBRUSH bg_br = CreateSolidBrush(bg_col);
-                    FillRect(hdc, &rcBox, bg_br);
-                    DeleteObject(bg_br);
-
-                    HPEN pen = CreatePen(PS_SOLID, 1, bd_col);
-                    HPEN old_pen = (HPEN)SelectObject(hdc, pen);
-                    HBRUSH old_br = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                    Rectangle(hdc, rcBox.left, rcBox.top, rcBox.right, rcBox.bottom);
-                    SelectObject(hdc, old_br);
-                    SelectObject(hdc, old_pen);
-                    DeleteObject(pen);
-
-                    if (is_checked) {
-                        HPEN chk_pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
-                        HPEN old_cp = (HPEN)SelectObject(hdc, chk_pen);
-                        MoveToEx(hdc, box_x + 3, box_y + 7, NULL);
-                        LineTo(hdc, box_x + 6, box_y + 11);
-                        LineTo(hdc, box_x + 11, box_y + 3);
-                        SelectObject(hdc, old_cp);
-                        DeleteObject(chk_pen);
-                    }
-
-                    RECT rcText = rcChild;
-                    rcText.left = box_x + box_dim + 7;
-                    SetTextColor(hdc, is_dark ? RGB(225, 230, 240) : RGB(30, 35, 45));
-                    SetBkMode(hdc, TRANSPARENT);
-                    HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
-                    DrawTextA(hdc, child->windowText, -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                    if (old_f) SelectObject(hdc, old_f);
-                } else {
-                    /* Built-in pushbutton */
-                    HBRUSH br = CreateSolidBrush(0x00333333);
-                    FillRect(hdc, &rcChild, br);
-                    DeleteObject(br);
-                    SetTextColor(hdc, 0x00FFFFFF);
-                    SetBkMode(hdc, TRANSPARENT);
-                    DrawTextA(hdc, child->windowText, -1, &rcChild, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                }
-            } else if (strcasecmp(child->className, "Static") == 0) {
-                /* Static text label */
-                SetTextColor(hdc, 0x00D0D0D0);
-                SetBkMode(hdc, TRANSPARENT);
-                DrawTextA(hdc, child->windowText, -1, &rcChild, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            } else if (strcasecmp(child->className, "Edit") == 0) {
+                SendMessageA(parent, WM_DRAWITEM, (WPARAM)child->idCtrl, (LPARAM)&dis);
+            } else if (btype == BS_AUTOCHECKBOX || btype == BS_CHECKBOX) {
                 bool is_dark = (g_current_theme == THEME_DARK);
-                COLORREF bg_col = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
-                COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
-                COLORREF txt_col = is_dark ? RGB(220, 225, 235) : RGB(20, 24, 32);
+                bool is_checked = child->userData ? (*(bool*)child->userData) : (child->checkState != 0);
+                int box_dim = 14;
+                int box_x = 1;
+                int box_y = (child->h - box_dim) / 2;
+                RECT rcBox = { box_x, box_y, box_x + box_dim, box_y + box_dim };
 
-                HBRUSH br = CreateSolidBrush(bg_col);
-                FillRect(hdc, &rcChild, br);
-                DeleteObject(br);
+                COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
+                COLORREF bg_col = is_checked
+                    ? (is_dark ? RGB(20, 85, 160) : RGB(0, 120, 215))
+                    : (is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255));
+
+                HBRUSH bg_br = CreateSolidBrush(bg_col);
+                FillRect(hdc, &rcBox, bg_br);
+                DeleteObject(bg_br);
 
                 HPEN pen = CreatePen(PS_SOLID, 1, bd_col);
                 HPEN old_pen = (HPEN)SelectObject(hdc, pen);
                 HBRUSH old_br = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                Rectangle(hdc, rcChild.left, rcChild.top, rcChild.right, rcChild.bottom);
+                Rectangle(hdc, rcBox.left, rcBox.top, rcBox.right, rcBox.bottom);
                 SelectObject(hdc, old_br);
                 SelectObject(hdc, old_pen);
                 DeleteObject(pen);
 
-                SetTextColor(hdc, txt_col);
+                if (is_checked) {
+                    HPEN chk_pen = CreatePen(PS_SOLID, 2, RGB(255, 255, 255));
+                    HPEN old_cp = (HPEN)SelectObject(hdc, chk_pen);
+                    MoveToEx(hdc, box_x + 3, box_y + 7, NULL);
+                    LineTo(hdc, box_x + 6, box_y + 11);
+                    LineTo(hdc, box_x + 11, box_y + 3);
+                    SelectObject(hdc, old_cp);
+                    DeleteObject(chk_pen);
+                }
+
+                RECT rcText = rcChild;
+                rcText.left = box_x + box_dim + 7;
+                SetTextColor(hdc, is_dark ? RGB(225, 230, 240) : RGB(30, 35, 45));
                 SetBkMode(hdc, TRANSPARENT);
-                RECT rcTxt = rcChild;
-                rcTxt.left += 4;
-                rcTxt.right -= 4;
-                UINT fmt = (child->style & ES_CENTER) ? (DT_CENTER | DT_VCENTER | DT_SINGLELINE) : (DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
-                DrawTextA(hdc, child->windowText, -1, &rcTxt, fmt);
+                DrawTextA(hdc, child->windowText, -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                 if (old_f) SelectObject(hdc, old_f);
-            } else if (strcasecmp(child->className, STATUSCLASSNAME) == 0) {
-                /* Status Bar */
-                HBRUSH br = CreateSolidBrush(0x00202020);
+            } else {
+                HBRUSH br = CreateSolidBrush(0x00333333);
                 FillRect(hdc, &rcChild, br);
                 DeleteObject(br);
-                SetTextColor(hdc, 0x00B0B0B0);
+                SetTextColor(hdc, 0x00FFFFFF);
                 SetBkMode(hdc, TRANSPARENT);
-                int cur_x = rcChild.left + 8;
-                for (int p = 0; p < child->statusPartCount; ++p) {
-                    RECT rcPart = rcChild;
-                    rcPart.left = cur_x;
-                    rcPart.right = child->statusRightEdges[p] > 0 ? (rcChild.left + child->statusRightEdges[p]) : rcChild.right;
-                    DrawTextA(hdc, child->statusTexts[p], -1, &rcPart, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                    cur_x = rcPart.right + 8;
-                }
-            } else if (strcasecmp(child->className, "ListBox") == 0) {
-                bool is_dark = (g_current_theme == THEME_DARK);
-                COLORREF bg_col = is_dark ? RGB(27, 30, 36) : RGB(255, 255, 255);
-                COLORREF bd_col = is_dark ? RGB(68, 76, 90) : RGB(180, 188, 200);
-                HBRUSH bgBr = CreateSolidBrush(bg_col);
-                FillRect(hdc, &rcChild, bgBr);
-                DeleteObject(bgBr);
-                HPEN borderPen = CreatePen(PS_SOLID, 1, bd_col);
-                HPEN oldPen = (HPEN)SelectObject(hdc, borderPen);
-                HBRUSH oldBrush = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                Rectangle(hdc, rcChild.left, rcChild.top, rcChild.right, rcChild.bottom);
-                SelectObject(hdc, oldPen);
-                SelectObject(hdc, oldBrush);
-                DeleteObject(borderPen);
-
-                int itemH = (child->itemHeight > 0) ? child->itemHeight : 18;
-                int curY = rcChild.top + 2;
-                int maxItems = (rcChild.bottom - rcChild.top - 4) / itemH;
-                if (maxItems < 0) maxItems = 0;
-                for (int p = child->topIndex; p < child->listCount && (p - child->topIndex) < maxItems; ++p) {
-                    RECT rcItem = { rcChild.left + 2, curY, rcChild.right - 2, curY + itemH };
-                    if (child->style & LBS_OWNERDRAWFIXED) {
-                        DRAWITEMSTRUCT dis;
-                        memset(&dis, 0, sizeof(dis));
-                        dis.CtlType = ODT_LISTBOX;
-                        dis.CtlID = (UINT)child->idCtrl;
-                        dis.itemID = (UINT)p;
-                        dis.itemAction = ODA_DRAWENTIRE;
-                        dis.hwndItem = child;
-                        dis.hDC = hdc;
-                        dis.rcItem = rcItem;
-                        dis.itemData = child->itemDatas ? child->itemDatas[p] : 0;
-                        dis.itemState = 0;
-                        if (p == child->selIndex) dis.itemState |= ODS_SELECTED;
-                        if (child == g_focus_hwnd) dis.itemState |= ODS_FOCUS;
-                        if (p == child->hoverIndex) dis.itemState |= ODS_HOTLIGHT;
-                        SendMessageA(hwndOwner, WM_DRAWITEM, (WPARAM)child->idCtrl, (LPARAM)&dis);
-                    } else {
-                        if (p == child->selIndex) {
-                            HBRUSH selBr = CreateSolidBrush(is_dark ? RGB(20, 85, 160) : RGB(0, 120, 215));
-                            FillRect(hdc, &rcItem, selBr);
-                            DeleteObject(selBr);
-                            SetTextColor(hdc, RGB(255, 255, 255));
-                        } else if (p == child->hoverIndex) {
-                            HBRUSH hovBr = CreateSolidBrush(is_dark ? RGB(42, 48, 58) : RGB(232, 240, 252));
-                            FillRect(hdc, &rcItem, hovBr);
-                            DeleteObject(hovBr);
-                            SetTextColor(hdc, is_dark ? RGB(225, 230, 240) : RGB(25, 30, 40));
-                        } else {
-                            SetTextColor(hdc, is_dark ? RGB(220, 224, 232) : RGB(30, 34, 42));
-                        }
-                        SetBkMode(hdc, TRANSPARENT);
-                        RECT rcText = rcItem;
-                        rcText.left += 4;
-                        HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
-                        DrawTextA(hdc, child->listItems[p] ? child->listItems[p] : "", -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-                        if (old_f) SelectObject(hdc, old_f);
-                    }
-                    curY += itemH;
-                }
-            } else if (strcasecmp(child->className, "ComboBox") == 0) {
-                bool is_dark = (g_current_theme == THEME_DARK);
-                COLORREF bg_col = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
-                COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
-                COLORREF txt_col = is_dark ? RGB(222, 226, 235) : RGB(32, 36, 44);
-                COLORREF arrow_col = is_dark ? RGB(160, 168, 182) : RGB(85, 92, 105);
-
-                HBRUSH bgBr = CreateSolidBrush(bg_col);
-                FillRect(hdc, &rcChild, bgBr);
-                DeleteObject(bgBr);
-
-                HPEN borderPen = CreatePen(PS_SOLID, 1, bd_col);
-                HPEN oldPen = (HPEN)SelectObject(hdc, borderPen);
-                HBRUSH oldBrush = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
-                Rectangle(hdc, rcChild.left, rcChild.top, rcChild.right, rcChild.bottom);
-                SelectObject(hdc, oldPen);
-                SelectObject(hdc, oldBrush);
-                DeleteObject(borderPen);
-
-                int btn_w = 16;
-                HPEN sep_pen = CreatePen(PS_SOLID, 1, bd_col);
-                oldPen = (HPEN)SelectObject(hdc, sep_pen);
-                MoveToEx(hdc, rcChild.right - btn_w, rcChild.top + 3, NULL);
-                LineTo(hdc, rcChild.right - btn_w, rcChild.bottom - 3);
-                SelectObject(hdc, oldPen);
-                DeleteObject(sep_pen);
-
-                SetTextColor(hdc, txt_col);
-                SetBkMode(hdc, TRANSPARENT);
-                RECT rcText = rcChild;
-                rcText.left += 6;
-                rcText.right -= btn_w + 4;
-                const char *cbTxt = (child->selIndex >= 0 && child->selIndex < child->listCount && child->listItems[child->selIndex])
-                                    ? child->listItems[child->selIndex] : child->windowText;
-                HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
-                DrawTextA(hdc, cbTxt, -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                if (old_f) SelectObject(hdc, old_f);
-
-                int arrow_cx = rcChild.right - btn_w / 2;
-                int arrow_cy = (rcChild.bottom + rcChild.top) / 2;
-                POINT pts[3];
-                pts[0].x = arrow_cx - 3; pts[0].y = arrow_cy - 2;
-                pts[1].x = arrow_cx + 3; pts[1].y = arrow_cy - 2;
-                pts[2].x = arrow_cx;     pts[2].y = arrow_cy + 2;
-
-                HBRUSH ar_br = CreateSolidBrush(arrow_col);
-                HPEN ar_pen = CreatePen(PS_SOLID, 1, arrow_col);
-                oldPen = (HPEN)SelectObject(hdc, ar_pen);
-                oldBrush = (HBRUSH)SelectObject(hdc, ar_br);
-                Polygon(hdc, pts, 3);
-                SelectObject(hdc, oldBrush);
-                SelectObject(hdc, oldPen);
-                DeleteObject(ar_br);
-                DeleteObject(ar_pen);
-            } else if (child->wndProc) {
-                child->wndProc(child, WM_PAINT, (WPARAM)hdc, 0);
+                DrawTextA(hdc, child->windowText, -1, &rcChild, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
             }
+        } else if (strcasecmp(child->className, "Static") == 0) {
+            SetTextColor(hdc, 0x00D0D0D0);
+            SetBkMode(hdc, TRANSPARENT);
+            DrawTextA(hdc, child->windowText, -1, &rcChild, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+        } else if (strcasecmp(child->className, "Edit") == 0) {
+            bool is_dark = (g_current_theme == THEME_DARK);
+            COLORREF bg_col = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
+            COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
+            COLORREF txt_col = is_dark ? RGB(220, 225, 235) : RGB(20, 24, 32);
+
+            HBRUSH br = CreateSolidBrush(bg_col);
+            FillRect(hdc, &rcChild, br);
+            DeleteObject(br);
+
+            HPEN pen = CreatePen(PS_SOLID, 1, bd_col);
+            HPEN old_pen = (HPEN)SelectObject(hdc, pen);
+            HBRUSH old_br = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Rectangle(hdc, rcChild.left, rcChild.top, rcChild.right, rcChild.bottom);
+            SelectObject(hdc, old_br);
+            SelectObject(hdc, old_pen);
+            DeleteObject(pen);
+
+            SetTextColor(hdc, txt_col);
+            SetBkMode(hdc, TRANSPARENT);
+            RECT rcTxt = rcChild;
+            rcTxt.left += 4;
+            rcTxt.right -= 4;
+            UINT fmt = (child->style & ES_CENTER) ? (DT_CENTER | DT_VCENTER | DT_SINGLELINE) : (DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
+            DrawTextA(hdc, child->windowText, -1, &rcTxt, fmt);
+            if (old_f) SelectObject(hdc, old_f);
+        } else if (strcasecmp(child->className, STATUSCLASSNAME) == 0) {
+            HBRUSH br = CreateSolidBrush(0x00202020);
+            FillRect(hdc, &rcChild, br);
+            DeleteObject(br);
+            SetTextColor(hdc, 0x00B0B0B0);
+            SetBkMode(hdc, TRANSPARENT);
+            int cur_x = rcChild.left + 8;
+            for (int p = 0; p < child->statusPartCount; ++p) {
+                RECT rcPart = rcChild;
+                rcPart.left = cur_x;
+                rcPart.right = child->statusRightEdges[p] > 0 ? (rcChild.left + child->statusRightEdges[p]) : rcChild.right;
+                DrawTextA(hdc, child->statusTexts[p], -1, &rcPart, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+                cur_x = rcPart.right + 8;
+            }
+        } else if (strcasecmp(child->className, "ListBox") == 0) {
+            bool is_dark = (g_current_theme == THEME_DARK);
+            COLORREF bg_col = is_dark ? RGB(27, 30, 36) : RGB(255, 255, 255);
+            COLORREF bd_col = is_dark ? RGB(68, 76, 90) : RGB(180, 188, 200);
+            HBRUSH bgBr = CreateSolidBrush(bg_col);
+            FillRect(hdc, &rcChild, bgBr);
+            DeleteObject(bgBr);
+            HPEN borderPen = CreatePen(PS_SOLID, 1, bd_col);
+            HPEN oldPen = (HPEN)SelectObject(hdc, borderPen);
+            HBRUSH oldBrush = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Rectangle(hdc, rcChild.left, rcChild.top, rcChild.right, rcChild.bottom);
+            SelectObject(hdc, oldPen);
+            SelectObject(hdc, oldBrush);
+            DeleteObject(borderPen);
+
+            int itemH = (child->itemHeight > 0) ? child->itemHeight : 18;
+            int curY = rcChild.top + 2;
+            int maxItems = (rcChild.bottom - rcChild.top - 4) / itemH;
+            if (maxItems < 0) maxItems = 0;
+            for (int p = child->topIndex; p < child->listCount && (p - child->topIndex) < maxItems; ++p) {
+                RECT rcItem = { rcChild.left + 2, curY, rcChild.right - 2, curY + itemH };
+                if (child->style & LBS_OWNERDRAWFIXED) {
+                    DRAWITEMSTRUCT dis;
+                    memset(&dis, 0, sizeof(dis));
+                    dis.CtlType = ODT_LISTBOX;
+                    dis.CtlID = (UINT)child->idCtrl;
+                    dis.itemID = (UINT)p;
+                    dis.itemAction = ODA_DRAWENTIRE;
+                    dis.hwndItem = child;
+                    dis.hDC = hdc;
+                    dis.rcItem = rcItem;
+                    dis.itemData = child->itemDatas ? child->itemDatas[p] : 0;
+                    dis.itemState = 0;
+                    if (p == child->selIndex) dis.itemState |= ODS_SELECTED;
+                    if (child == g_focus_hwnd) dis.itemState |= ODS_FOCUS;
+                    if (p == child->hoverIndex) dis.itemState |= ODS_HOTLIGHT;
+                    SendMessageA(parent, WM_DRAWITEM, (WPARAM)child->idCtrl, (LPARAM)&dis);
+                } else {
+                    if (p == child->selIndex) {
+                        HBRUSH selBr = CreateSolidBrush(is_dark ? RGB(20, 85, 160) : RGB(0, 120, 215));
+                        FillRect(hdc, &rcItem, selBr);
+                        DeleteObject(selBr);
+                        SetTextColor(hdc, RGB(255, 255, 255));
+                    } else if (p == child->hoverIndex) {
+                        HBRUSH hovBr = CreateSolidBrush(is_dark ? RGB(42, 48, 58) : RGB(232, 240, 252));
+                        FillRect(hdc, &rcItem, hovBr);
+                        DeleteObject(hovBr);
+                        SetTextColor(hdc, is_dark ? RGB(225, 230, 240) : RGB(25, 30, 40));
+                    } else {
+                        SetTextColor(hdc, is_dark ? RGB(220, 224, 232) : RGB(30, 34, 42));
+                    }
+                    SetBkMode(hdc, TRANSPARENT);
+                    RECT rcText = rcItem;
+                    rcText.left += 4;
+                    HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
+                    DrawTextA(hdc, child->listItems[p] ? child->listItems[p] : "", -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                    if (old_f) SelectObject(hdc, old_f);
+                }
+                curY += itemH;
+            }
+        } else if (strcasecmp(child->className, "ComboBox") == 0) {
+            bool is_dark = (g_current_theme == THEME_DARK);
+            COLORREF bg_col = is_dark ? RGB(36, 40, 48) : RGB(255, 255, 255);
+            COLORREF bd_col = is_dark ? RGB(70, 78, 92) : RGB(175, 182, 194);
+            COLORREF txt_col = is_dark ? RGB(222, 226, 235) : RGB(32, 36, 44);
+            COLORREF arrow_col = is_dark ? RGB(160, 168, 182) : RGB(85, 92, 105);
+
+            HBRUSH bgBr = CreateSolidBrush(bg_col);
+            FillRect(hdc, &rcChild, bgBr);
+            DeleteObject(bgBr);
+
+            HPEN borderPen = CreatePen(PS_SOLID, 1, bd_col);
+            HPEN oldPen = (HPEN)SelectObject(hdc, borderPen);
+            HBRUSH oldBrush = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
+            Rectangle(hdc, rcChild.left, rcChild.top, rcChild.right, rcChild.bottom);
+            SelectObject(hdc, oldPen);
+            SelectObject(hdc, oldBrush);
+            DeleteObject(borderPen);
+
+            int btn_w = 16;
+            HPEN sep_pen = CreatePen(PS_SOLID, 1, bd_col);
+            oldPen = (HPEN)SelectObject(hdc, sep_pen);
+            MoveToEx(hdc, rcChild.right - btn_w, rcChild.top + 3, NULL);
+            LineTo(hdc, rcChild.right - btn_w, rcChild.bottom - 3);
+            SelectObject(hdc, oldPen);
+            DeleteObject(sep_pen);
+
+            SetTextColor(hdc, txt_col);
+            SetBkMode(hdc, TRANSPARENT);
+            RECT rcText = rcChild;
+            rcText.left += 6;
+            rcText.right -= btn_w + 4;
+            const char *cbTxt = (child->selIndex >= 0 && child->selIndex < child->listCount && child->listItems[child->selIndex])
+                                ? child->listItems[child->selIndex] : child->windowText;
+            HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
+            DrawTextA(hdc, cbTxt, -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
+            if (old_f) SelectObject(hdc, old_f);
+
+            int arrow_cx = rcChild.right - btn_w / 2;
+            int arrow_cy = (rcChild.bottom + rcChild.top) / 2;
+            POINT pts[3];
+            pts[0].x = arrow_cx - 3; pts[0].y = arrow_cy - 2;
+            pts[1].x = arrow_cx + 3; pts[1].y = arrow_cy - 2;
+            pts[2].x = arrow_cx;     pts[2].y = arrow_cy + 2;
+
+            HBRUSH ar_br = CreateSolidBrush(arrow_col);
+            HPEN ar_pen = CreatePen(PS_SOLID, 1, arrow_col);
+            oldPen = (HPEN)SelectObject(hdc, ar_pen);
+            oldBrush = (HBRUSH)SelectObject(hdc, ar_br);
+            Polygon(hdc, pts, 3);
+            SelectObject(hdc, oldBrush);
+            SelectObject(hdc, oldPen);
+            DeleteObject(ar_br);
+            DeleteObject(ar_pen);
+        } else if (child->wndProc) {
+            child->wndProc(child, WM_ERASEBKGND, (WPARAM)hdc, 0);
+            child->wndProc(child, WM_PAINT, (WPARAM)hdc, 0);
         }
 
+        if (child->childCount > 0) {
+            zp_macos_paint_child_tree(child, hdc);
+        }
+        zp_macos_hdc_pop_origin(hdc);
+    }
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (!hwndOwner || !zp_is_valid_hwnd(hwndOwner)) return;
+    if (!hwndOwner->hdcMem) {
+        [self ensureBackingStore];
+    }
+
+    PAINTSTRUCT ps;
+    HDC hdc = BeginPaint(hwndOwner, &ps);
+    if (hdc) {
+        if (hwndOwner->wndProc) {
+            hwndOwner->wndProc(hwndOwner, WM_ERASEBKGND, (WPARAM)hdc, 0);
+            hwndOwner->wndProc(hwndOwner, WM_PAINT, (WPARAM)hdc, 0);
+        }
+        zp_macos_paint_child_tree(hwndOwner, hdc);
         EndPaint(hwndOwner, &ps);
     }
 
@@ -596,6 +615,7 @@ static int s_active_cb_selected_index = -1;
         if (img) {
             CGContextRef dstCtx = (CGContextRef)[[NSGraphicsContext currentContext] CGContext];
             CGContextSaveGState(dstCtx);
+            CGContextSetBlendMode(dstCtx, kCGBlendModeCopy);
             CGContextTranslateCTM(dstCtx, 0, self.bounds.size.height);
             CGContextScaleCTM(dstCtx, 1.0f, -1.0f);
             CGContextDrawImage(dstCtx, CGRectMake(0, 0, self.bounds.size.width, self.bounds.size.height), img);
@@ -876,6 +896,14 @@ static int s_active_cb_selected_index = -1;
 
 @end
 
+@interface ZPWindow : NSWindow
+@end
+
+@implementation ZPWindow
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)canBecomeMainWindow { return ([self styleMask] & NSWindowStyleMaskTitled) != 0; }
+@end
+
 @interface ZPWindowDelegate : NSObject <NSWindowDelegate> {
 @public
     HWND hwndOwner;
@@ -911,6 +939,34 @@ static int s_active_cb_selected_index = -1;
 }
 @end
 
+@interface ZPAppDelegate : NSObject <NSApplicationDelegate>
+- (void)onMenuItemTriggered:(NSMenuItem*)sender;
+- (void)onQuitMenuItem:(id)sender;
+@end
+
+@implementation ZPAppDelegate
+- (void)onMenuItemTriggered:(NSMenuItem*)sender {
+    if (g_main_hwnd && zp_is_valid_hwnd(g_main_hwnd)) {
+        SendMessageA(g_main_hwnd, WM_COMMAND, MAKEWPARAM((int)sender.tag, 0), 0);
+    }
+}
+- (void)onQuitMenuItem:(id)sender {
+    (void)sender;
+    if (g_main_hwnd && zp_is_valid_hwnd(g_main_hwnd)) {
+        SendMessageA(g_main_hwnd, WM_CLOSE, 0, 0);
+    } else {
+        [NSApp terminate:nil];
+    }
+}
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+    (void)sender;
+    return NO;
+}
+@end
+
+static ZPAppDelegate *s_app_delegate = nil;
+static BOOL s_quit_posted = FALSE;
+
 /* =========================================================================
  * 3. User32 Functions Implementation
  * ========================================================================= */
@@ -919,6 +975,11 @@ static void ensure_nsapp(void) {
     if (!s_inited) {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        if (!s_app_delegate) {
+            s_app_delegate = [[ZPAppDelegate alloc] init];
+            [NSApp setDelegate:s_app_delegate];
+        }
+        [NSApp finishLaunching];
         s_inited = YES;
     }
 }
@@ -1021,12 +1082,20 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
     CGFloat cocoaY = sh - (CGFloat)((Y > 0 ? Y : 100) + winH);
     if (cocoaY < 0.0) cocoaY = 100.0;
     NSRect frame = NSMakeRect(X > 0 ? X : 100, cocoaY, winW, winH);
-    NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    NSWindowStyleMask mask;
+    if ((dwStyle & WS_POPUP) && !(dwStyle & WS_CAPTION)) {
+        mask = NSWindowStyleMaskBorderless;
+    } else {
+        mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+        if (dwStyle & WS_MINIMIZEBOX) mask |= NSWindowStyleMaskMiniaturizable;
+        if (dwStyle & WS_THICKFRAME)  mask |= NSWindowStyleMaskResizable;
+    }
 
-    NSWindow *win = [[NSWindow alloc] initWithContentRect:frame
+    ZPWindow *win = [[ZPWindow alloc] initWithContentRect:frame
                                                 styleMask:mask
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
+    [win setHasShadow:YES];
     [win setReleasedWhenClosed:NO];
     [win setTitle:[NSString stringWithUTF8String:hwnd->windowText]];
     [win setAcceptsMouseMovedEvents:YES];
@@ -1045,16 +1114,23 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
     hwnd->nsView = view;
     if (!g_main_hwnd) g_main_hwnd = hwnd;
 
-    /* Create client memDC */
-    [view updateWindowSize];
+    /* Create client memDC without firing premature WM_SIZE */
+    [view ensureBackingStore];
 
     /* Trigger WM_CREATE */
     if (hwnd->wndProc) {
         hwnd->wndProc(hwnd, WM_CREATE, 0, (LPARAM)&cs);
     }
+    /* Now fire initial WM_SIZE so controls created in WM_CREATE lay out cleanly */
+    if (hwnd->wndProc) {
+        hwnd->wndProc(hwnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(hwnd->w, hwnd->h));
+    }
 
     if (hwnd->visible) {
         [win makeKeyAndOrderFront:nil];
+        [NSApp activateIgnoringOtherApps:YES];
+        [view setNeedsDisplay:YES];
+        [view displayIfNeeded];
     }
 
     return hwnd;
@@ -1135,6 +1211,7 @@ BOOL ShowWindow(HWND hWnd, int nCmdShow) {
     }
     if (hWnd->nsView) {
         [hWnd->nsView setNeedsDisplay:YES];
+        if (hWnd->visible) [hWnd->nsView displayIfNeeded];
     }
     return was;
 }
@@ -1142,6 +1219,7 @@ BOOL ShowWindow(HWND hWnd, int nCmdShow) {
 BOOL UpdateWindow(HWND hWnd) {
     if (hWnd && hWnd->nsView) {
         [hWnd->nsView setNeedsDisplay:YES];
+        [hWnd->nsView displayIfNeeded];
     }
     return TRUE;
 }
@@ -1150,7 +1228,7 @@ BOOL InvalidateRect(HWND hWnd, const RECT *lpRect, BOOL bErase) {
     (void)lpRect; (void)bErase;
     if (!hWnd) return FALSE;
     HWND top = hWnd;
-    while (top->parent) top = top->parent;
+    while (!top->nsWindow && top->parent) top = top->parent;
     if (top->nsView) {
         [top->nsView setNeedsDisplay:YES];
     }
@@ -1195,11 +1273,20 @@ BOOL ClientToScreen(HWND hWnd, LPPOINT lpPoint) {
 
 BOOL MoveWindow(HWND hWnd, int X, int Y, int nWidth, int nHeight, BOOL bRepaint) {
     if (!zp_is_valid_hwnd(hWnd)) return FALSE;
+    BOOL sizeChanged = (hWnd->w != nWidth || hWnd->h != nHeight);
     hWnd->x = X; hWnd->y = Y; hWnd->w = nWidth; hWnd->h = nHeight;
     if (hWnd->nsWindow) {
         CGFloat sh = zp_primary_screen_height();
-        NSRect f = NSMakeRect(X, sh - (CGFloat)(Y + nHeight), nWidth, nHeight);
-        [hWnd->nsWindow setFrame:f display:bRepaint];
+        NSRect content = NSMakeRect(X, sh - (CGFloat)(Y + nHeight), nWidth, nHeight);
+        NSRect winFrame = [hWnd->nsWindow frameRectForContentRect:content];
+        [hWnd->nsWindow setFrame:winFrame display:bRepaint];
+    } else {
+        if (sizeChanged && hWnd->wndProc) {
+            hWnd->wndProc(hWnd, WM_SIZE, SIZE_RESTORED, MAKELPARAM(nWidth, nHeight));
+        }
+        if (bRepaint) {
+            InvalidateRect(hWnd, NULL, FALSE);
+        }
     }
     return TRUE;
 }
@@ -1411,63 +1498,92 @@ BOOL PostMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam) {
 
 void PostQuitMessage(int nExitCode) {
     (void)nExitCode;
+    s_quit_posted = TRUE;
     [NSApp stop:nil];
 }
 
 BOOL GetMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax) {
     (void)hWnd; (void)wMsgFilterMin; (void)wMsgFilterMax;
     ensure_nsapp();
-
-    s_has_pending_key_msg = FALSE;
-    NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
-                                        untilDate:[NSDate distantFuture]
-                                           inMode:NSDefaultRunLoopMode
-                                          dequeue:YES];
-    if (!event) return FALSE;
-
-    BOOL handled = NO;
-    if ([event type] == NSEventTypeKeyDown &&
-        ([event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
-        NSWindow *kw = [NSApp keyWindow];
-        if (kw && [[kw contentView] isKindOfClass:[ZPContentView class]]) {
-            handled = [(ZPContentView *)[kw contentView] performKeyEquivalent:event];
-        }
-    }
-    if (!handled) {
-        [NSApp sendEvent:event];
-    }
-
-    if (lpMsg) {
-        if (s_has_pending_key_msg) {
-            *lpMsg = s_pending_key_msg;
-            s_has_pending_key_msg = FALSE;
-        } else {
+    if (s_quit_posted) {
+        if (lpMsg) {
             memset(lpMsg, 0, sizeof(MSG));
-            lpMsg->time = (DWORD)([event timestamp] * 1000.0);
+            lpMsg->message = WM_QUIT;
         }
-    } else {
-        s_has_pending_key_msg = FALSE;
+        return FALSE;
     }
-    return TRUE;
+
+    @autoreleasepool {
+        [NSApp updateWindows];
+        s_has_pending_key_msg = FALSE;
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                            untilDate:[NSDate distantFuture]
+                                               inMode:NSDefaultRunLoopMode
+                                              dequeue:YES];
+        if (!event || s_quit_posted) {
+            if (lpMsg) {
+                memset(lpMsg, 0, sizeof(MSG));
+                lpMsg->message = WM_QUIT;
+            }
+            return FALSE;
+        }
+
+        BOOL handled = NO;
+        if ([event type] == NSEventTypeKeyDown &&
+            ([event modifierFlags] & (NSEventModifierFlagCommand | NSEventModifierFlagControl))) {
+            NSWindow *kw = [NSApp keyWindow];
+            if (kw && [[kw contentView] isKindOfClass:[ZPContentView class]]) {
+                handled = [(ZPContentView *)[kw contentView] performKeyEquivalent:event];
+            }
+        }
+        if (!handled) {
+            [NSApp sendEvent:event];
+        }
+        [NSApp updateWindows];
+
+        if (lpMsg) {
+            if (s_has_pending_key_msg) {
+                *lpMsg = s_pending_key_msg;
+                s_has_pending_key_msg = FALSE;
+            } else {
+                memset(lpMsg, 0, sizeof(MSG));
+                lpMsg->time = (DWORD)([event timestamp] * 1000.0);
+            }
+        } else {
+            s_has_pending_key_msg = FALSE;
+        }
+    }
+    return !s_quit_posted;
 }
 
 BOOL PeekMessageA(LPMSG lpMsg, HWND hWnd, UINT wMsgFilterMin, UINT wMsgFilterMax, UINT wRemoveMsg) {
     (void)hWnd; (void)wMsgFilterMin; (void)wMsgFilterMax;
     ensure_nsapp();
-
-    NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
-                                        untilDate:[NSDate distantPast]
-                                           inMode:NSDefaultRunLoopMode
-                                          dequeue:(wRemoveMsg & PM_REMOVE) ? YES : NO];
-    if (!event) return FALSE;
-
-    if (wRemoveMsg & PM_REMOVE) {
-        [NSApp sendEvent:event];
+    if (s_quit_posted) {
+        if (lpMsg) {
+            memset(lpMsg, 0, sizeof(MSG));
+            lpMsg->message = WM_QUIT;
+        }
+        return TRUE;
     }
 
-    if (lpMsg) {
-        memset(lpMsg, 0, sizeof(MSG));
-        lpMsg->time = (DWORD)([event timestamp] * 1000.0);
+    @autoreleasepool {
+        [NSApp updateWindows];
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                            untilDate:[NSDate distantPast]
+                                               inMode:NSDefaultRunLoopMode
+                                              dequeue:(wRemoveMsg & PM_REMOVE) ? YES : NO];
+        if (!event) return FALSE;
+
+        if (wRemoveMsg & PM_REMOVE) {
+            [NSApp sendEvent:event];
+            [NSApp updateWindows];
+        }
+
+        if (lpMsg) {
+            memset(lpMsg, 0, sizeof(MSG));
+            lpMsg->time = (DWORD)([event timestamp] * 1000.0);
+        }
     }
     return TRUE;
 }
@@ -1491,7 +1607,7 @@ LRESULT DispatchMessageA(const MSG *lpMsg) {
 HDC GetDC(HWND hWnd) {
     if (!hWnd) return CreateCompatibleDC(NULL);
     HWND top = hWnd;
-    while (top->parent) top = top->parent;
+    while (!top->nsWindow && top->parent) top = top->parent;
     return top->hdcMem ? top->hdcMem : CreateCompatibleDC(NULL);
 }
 
@@ -1620,7 +1736,7 @@ HWND GetParent(HWND hWnd) {
 HWND GetAncestor(HWND hWnd, UINT gaFlags) {
     (void)gaFlags;
     HWND top = hWnd;
-    while (top && top->parent) top = top->parent;
+    while (top && !top->nsWindow && top->parent) top = top->parent;
     return top;
 }
 
@@ -2794,35 +2910,8 @@ BOOL GetMonitorInfoA(HMONITOR hMonitor, LPMONITORINFO lpmi) {
 }
 
 /* =========================================================================
- * 8. macOS Application Delegate & Entry Point (main)
+ * 8. macOS Application Entry Point (main)
  * ========================================================================= */
-@interface ZPAppDelegate : NSObject <NSApplicationDelegate>
-- (void)onMenuItemTriggered:(NSMenuItem*)sender;
-- (void)onQuitMenuItem:(id)sender;
-@end
-
-@implementation ZPAppDelegate
-- (void)onMenuItemTriggered:(NSMenuItem*)sender {
-    if (g_main_hwnd && zp_is_valid_hwnd(g_main_hwnd)) {
-        SendMessageA(g_main_hwnd, WM_COMMAND, MAKEWPARAM((int)sender.tag, 0), 0);
-    }
-}
-- (void)onQuitMenuItem:(id)sender {
-    (void)sender;
-    if (g_main_hwnd && zp_is_valid_hwnd(g_main_hwnd)) {
-        SendMessageA(g_main_hwnd, WM_CLOSE, 0, 0);
-    } else {
-        [NSApp terminate:nil];
-    }
-}
-- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
-    (void)sender;
-    return NO;
-}
-@end
-
-static ZPAppDelegate *s_app_delegate = nil;
-
 extern int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow);
 extern void load_zuma_config(void);
 extern bool zupather_show_crash_report_from_file(const char *log_path);
@@ -2850,8 +2939,6 @@ int main(int argc, char **argv) {
     }
 
     ensure_nsapp();
-    s_app_delegate = [[ZPAppDelegate alloc] init];
-    [NSApp setDelegate:s_app_delegate];
 
     if (argc >= 3 && strcmp(argv[1], "--crash-report") == 0) {
         load_zuma_config();
