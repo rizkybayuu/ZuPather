@@ -488,6 +488,12 @@ typedef struct tagDRAWITEMSTRUCT {
 #define ODT_BUTTON   4
 #define ODT_STATIC   5
 
+#ifndef ODA_DRAWENTIRE
+#define ODA_DRAWENTIRE 0x0001
+#define ODA_SELECT     0x0002
+#define ODA_FOCUS      0x0004
+#endif
+
 #define ODS_SELECTED     0x0001
 #define ODS_GRAYED       0x0002
 #define ODS_DISABLED     0x0004
