@@ -93,11 +93,11 @@ cat << 'EOF' > "$CONTENTS_DIR/Info.plist"
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.6.1.2</string>
+    <string>0.6.2</string>
     <key>CFBundleVersion</key>
-    <string>0.6.1.2</string>
+    <string>0.6.2</string>
     <key>LSMinimumSystemVersion</key>
-    <string>10.15</string>
+    <string>10.14</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
@@ -172,7 +172,6 @@ clang -O2 \
     -framework CoreGraphics \
     -framework CoreText \
     -framework ImageIO \
-    -framework UniformTypeIdentifiers \
     $BREW_LDFLAGS \
     $STATIC_DEPS -lz -lm -lpthread \
     -o "$MACOS_DIR/ZuPather"

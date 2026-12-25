@@ -1442,6 +1442,8 @@ bool is_system_dark_mode(void) {
         RegCloseKey(hKey);
     }
     return (value == 0);
+#elif defined(__APPLE__)
+    return zp_macos_is_system_dark_mode() != FALSE;
 #elif defined(__linux__)
     const char *gtk_env = getenv("GTK_THEME");
     if (gtk_env && gtk_env[0]) {

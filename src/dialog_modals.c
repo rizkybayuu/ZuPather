@@ -16309,7 +16309,16 @@ static void score_and_pick_release_url(
     int score = 0;
 #if defined(__APPLE__)
     if (strstr(lower_name, "macos") || strstr(lower_name, "mac-") || strstr(lower_name, "darwin")) score += 100;
-    if (is_zip || is_dmg) score += 50;
+    if (is_tgz || is_zip || is_dmg) score += 50;
+#if defined(__arm64__) || defined(__aarch64__)
+    if (strstr(lower_name, "arm64") || strstr(lower_name, "aarch64")) score += 30;
+    else if (strstr(lower_name, "universal")) score += 15;
+    else if (strstr(lower_name, "x86_64") || strstr(lower_name, "intel") || strstr(lower_name, "amd64")) score -= 60;
+#elif defined(__x86_64__) || defined(_M_X64)
+    if (strstr(lower_name, "x86_64") || strstr(lower_name, "intel") || strstr(lower_name, "amd64")) score += 30;
+    else if (strstr(lower_name, "universal")) score += 15;
+    else if (strstr(lower_name, "arm64") || strstr(lower_name, "aarch64")) score -= 60;
+#endif
     if (strstr(lower_name, "windows") || strstr(lower_name, "win32") || strstr(lower_name, "win64") ||
         is_exe || strstr(lower_name, "linux") || is_appimage) score -= 200;
 #elif defined(__linux__)
@@ -18549,7 +18558,7 @@ void handle_update_check_result(HWND hwnd, WPARAM wParam, LPARAM lParam) {
             const char *src_name = (res->provider == ZP_PROVIDER_GITLAB) ? "GitLab Releases" : "GitHub Releases";
             const char *action_prompt =
 #if defined(__APPLE__)
-                "Would you like to open the browser to download the latest macOS .zip package?";
+                "Would you like to open the browser to download the latest macOS package?";
 #elif defined(__linux__)
                 (res->download_url[0] != '\0')
                     ? "Would you like to download and install this update now?"

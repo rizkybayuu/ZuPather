@@ -855,6 +855,37 @@ BOOL BitBlt(HDC hdcDest, int xDest, int yDest, int w, int h, HDC hdcSrc, int xSr
 
     if (!dDest->ctx || !dSrc->selectedBitmap || !dSrc->selectedBitmap->cgContext) return FALSE;
 
+    if (rop == SRCCOPY && dDest->clipSaveDepth == 0 &&
+        dDest->selectedBitmap && dDest->selectedBitmap->bits && dSrc->selectedBitmap->bits) {
+        struct ZP_HBITMAP__ *db = dDest->selectedBitmap;
+        struct ZP_HBITMAP__ *sb = dSrc->selectedBitmap;
+        int dx = xDest, dy = yDest, sx = xSrc, sy = ySrc, cw = w, ch = h;
+        if (dx < 0) { sx -= dx; cw += dx; dx = 0; }
+        if (dy < 0) { sy -= dy; ch += dy; dy = 0; }
+        if (sx < 0) { dx -= sx; cw += sx; sx = 0; }
+        if (sy < 0) { dy -= sy; ch += sy; sy = 0; }
+        if (dx + cw > db->width)  cw = db->width - dx;
+        if (dy + ch > db->height) ch = db->height - dy;
+        if (sx + cw > sb->width)  cw = sb->width - sx;
+        if (sy + ch > sb->height) ch = sb->height - sy;
+        if (cw <= 0 || ch <= 0) return TRUE;
+        size_t row_bytes = (size_t)cw * 4u;
+        if (db == sb && dy > sy) {
+            for (int r = ch - 1; r >= 0; --r) {
+                memmove(db->bits + (size_t)(dy + r) * (size_t)db->width + (size_t)dx,
+                        sb->bits + (size_t)(sy + r) * (size_t)sb->width + (size_t)sx,
+                        row_bytes);
+            }
+        } else {
+            for (int r = 0; r < ch; ++r) {
+                memcpy(db->bits + (size_t)(dy + r) * (size_t)db->width + (size_t)dx,
+                       sb->bits + (size_t)(sy + r) * (size_t)sb->width + (size_t)sx,
+                       row_bytes);
+            }
+        }
+        return TRUE;
+    }
+
     CGImageRef fullSrcImg = CGBitmapContextCreateImage(dSrc->selectedBitmap->cgContext);
     if (!fullSrcImg) return FALSE;
 
@@ -954,10 +985,36 @@ int DrawTextA(HDC hdc, LPCSTR lpchText, int cchText, LPRECT lprc, UINT format) {
         return 0;
     }
 
-    CFStringRef str = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8*)lpchText, len, kCFStringEncodingUTF8, false);
-    if (!str) {
-        str = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8*)lpchText, len, kCFStringEncodingWindowsLatin1, false);
+    char stripped_stack[1024];
+    char *stripped_heap = NULL;
+    const char *render_text = lpchText;
+    size_t render_len = len;
+    if ((format & DT_NOPREFIX) == 0 && memchr(lpchText, '&', len) != NULL) {
+        char *dst = (len + 1 <= sizeof(stripped_stack)) ? stripped_stack : (stripped_heap = (char*)malloc(len + 1));
+        if (dst) {
+            size_t j = 0;
+            for (size_t i = 0; i < len; ++i) {
+                if (lpchText[i] == '&') {
+                    if (i + 1 < len && lpchText[i + 1] == '&') {
+                        dst[j++] = '&';
+                        i++;
+                    }
+                    continue;
+                }
+                dst[j++] = lpchText[i];
+            }
+            dst[j] = '\0';
+            render_text = dst;
+            render_len = j;
+        }
     }
+
+    CFStringRef str = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8*)render_text, render_len, kCFStringEncodingUTF8, false);
+    if (!str) {
+        str = CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8*)render_text, render_len, kCFStringEncodingWindowsLatin1, false);
+    }
+    BOOL isSingleLine = ((format & DT_SINGLELINE) != 0) && (memchr(render_text, '\n', render_len) == NULL);
+    if (stripped_heap) free(stripped_heap);
     if (!str) return 0;
 
     CTFontRef font = dc->selectedFont ? dc->selectedFont->ctFont : NULL;
@@ -975,8 +1032,6 @@ int DrawTextA(HDC hdc, LPCSTR lpchText, int cchText, LPRECT lprc, UINT format) {
     CFDictionaryRef attrs = CFDictionaryCreate(kCFAllocatorDefault, keys, values, 2,
                                                &kCFTypeDictionaryKeyCallBacks,
                                                &kCFTypeDictionaryValueCallBacks);
-
-    BOOL isSingleLine = ((format & DT_SINGLELINE) != 0) && (memchr(lpchText, '\n', len) == NULL);
 
     if (isSingleLine) {
         CFAttributedStringRef attrStr = CFAttributedStringCreate(kCFAllocatorDefault, str, attrs);

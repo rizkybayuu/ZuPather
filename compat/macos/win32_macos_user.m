@@ -70,6 +70,8 @@ struct ZP_HWND__ {
     int         listCap;
     int         selIndex;
     int         topIndex;
+    int         itemHeight;
+    int         hoverIndex;
 
     /* Status bar parts */
     int         statusPartCount;
@@ -83,6 +85,7 @@ struct ZP_HWND__ {
     char        propNames[16][48];
     HANDLE      propValues[16];
     int         propCount;
+    id          winDelegate;
 };
 
 /* Global Window Management */
@@ -93,6 +96,140 @@ static POINT g_cursor_pos = { 0, 0 };
 static HACCEL g_active_accel = NULL;
 static BOOL s_has_pending_key_msg = FALSE;
 static MSG s_pending_key_msg;
+
+#define ZP_MAX_VALID_HWNDS 512
+static HWND g_valid_hwnds[ZP_MAX_VALID_HWNDS];
+static int  g_valid_hwnd_count = 0;
+
+static void zp_register_hwnd(HWND h) {
+    if (!h) return;
+    for (int i = 0; i < g_valid_hwnd_count; ++i) {
+        if (g_valid_hwnds[i] == h) return;
+    }
+    if (g_valid_hwnd_count < ZP_MAX_VALID_HWNDS) {
+        g_valid_hwnds[g_valid_hwnd_count++] = h;
+    }
+}
+
+static void zp_unregister_hwnd(HWND h) {
+    if (!h) return;
+    for (int i = 0; i < g_valid_hwnd_count; ++i) {
+        if (g_valid_hwnds[i] == h) {
+            g_valid_hwnds[i] = g_valid_hwnds[--g_valid_hwnd_count];
+            return;
+        }
+    }
+}
+
+static BOOL zp_is_valid_hwnd(HWND h) {
+    if (!h) return FALSE;
+    for (int i = 0; i < g_valid_hwnd_count; ++i) {
+        if (g_valid_hwnds[i] == h) return TRUE;
+    }
+    return FALSE;
+}
+
+typedef struct {
+    HWND     hwnd;
+    UINT_PTR id;
+    NSTimer *timer;
+} ZP_MacTimer;
+
+#define ZP_MAX_MAC_TIMERS 64
+static ZP_MacTimer g_mac_timers[ZP_MAX_MAC_TIMERS];
+
+static void zp_purge_timers_for_hwnd(HWND hWnd) {
+    for (int i = 0; i < ZP_MAX_MAC_TIMERS; ++i) {
+        if (g_mac_timers[i].timer && (!hWnd || g_mac_timers[i].hwnd == hWnd)) {
+            NSTimer *t = g_mac_timers[i].timer;
+            g_mac_timers[i].hwnd = NULL;
+            g_mac_timers[i].id = 0;
+            g_mac_timers[i].timer = nil;
+            [t invalidate];
+            [t release];
+        }
+    }
+}
+
+static CGFloat zp_primary_screen_height(void) {
+    NSArray<NSScreen *> *screens = [NSScreen screens];
+    if (screens.count > 0) return screens[0].frame.size.height;
+    NSScreen *mainScr = [NSScreen mainScreen];
+    return mainScr ? mainScr.frame.size.height : 1080.0;
+}
+
+static POINT zp_macos_screen_cursor_pos(void) {
+    NSPoint loc = [NSEvent mouseLocation];
+    CGFloat sh = zp_primary_screen_height();
+    POINT pt;
+    pt.x = (LONG)loc.x;
+    pt.y = (LONG)(sh - loc.y);
+    return pt;
+}
+
+static void zp_macos_window_content_origin_screen(HWND hWnd, int *out_x, int *out_y) {
+    int ox = 0, oy = 0;
+    HWND cur = hWnd;
+    while (cur && cur->parent) {
+        ox += cur->x;
+        oy += cur->y;
+        cur = cur->parent;
+    }
+    if (cur && cur->nsWindow) {
+        NSView *cv = [cur->nsWindow contentView];
+        NSRect r = cv ? [cur->nsWindow convertRectToScreen:cv.frame] : [cur->nsWindow frame];
+        CGFloat sh = zp_primary_screen_height();
+        ox += (int)r.origin.x;
+        oy += (int)(sh - (r.origin.y + r.size.height));
+    } else if (cur) {
+        ox += cur->x;
+        oy += cur->y;
+    }
+    if (out_x) *out_x = ox;
+    if (out_y) *out_y = oy;
+}
+
+static void zp_macos_apply_window_appearance(NSWindow *win) {
+    if (!win) return;
+    if (@available(macOS 10.14, *)) {
+        BOOL dark = (g_current_theme == THEME_DARK);
+        NSAppearanceName name = dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+        NSAppearance *app = [NSAppearance appearanceNamed:name];
+        if (app) [win setAppearance:app];
+    }
+}
+
+static void zp_macos_clean_menu_title(const char *src, char *dst, size_t cap) {
+    if (!dst || cap == 0) return;
+    dst[0] = '\0';
+    if (!src) return;
+    size_t j = 0;
+    for (size_t i = 0; src[i] != '\0' && src[i] != '\t' && j + 1 < cap; ++i) {
+        if (src[i] == '&') {
+            if (src[i + 1] == '&') {
+                dst[j++] = '&';
+                i++;
+            }
+            continue;
+        }
+        dst[j++] = src[i];
+    }
+    while (j > 0 && dst[j - 1] == ' ') j--;
+    dst[j] = '\0';
+}
+
+static void zp_macos_sync_listbox_top(HWND lb) {
+    if (!lb || lb->selIndex < 0) return;
+    int ih = (lb->itemHeight > 0) ? lb->itemHeight : 18;
+    int vis = (lb->h - 4) / ih;
+    if (vis < 1) vis = 1;
+    if (lb->selIndex < lb->topIndex) lb->topIndex = lb->selIndex;
+    else if (lb->selIndex >= lb->topIndex + vis) lb->topIndex = lb->selIndex - vis + 1;
+    int maxTop = lb->listCount - vis;
+    if (maxTop < 0) maxTop = 0;
+    if (lb->topIndex > maxTop) lb->topIndex = maxTop;
+    if (lb->topIndex < 0) lb->topIndex = 0;
+}
 
 #ifndef VK_OEM_PERIOD
 #define VK_OEM_PERIOD 0xBE
@@ -332,11 +469,13 @@ static int s_active_cb_selected_index = -1;
                     cur_x = rcPart.right + 8;
                 }
             } else if (strcasecmp(child->className, "ListBox") == 0) {
-                /* ListBox rendering */
-                HBRUSH bgBr = CreateSolidBrush(0x001B1B1B);
+                bool is_dark = (g_current_theme == THEME_DARK);
+                COLORREF bg_col = is_dark ? RGB(27, 30, 36) : RGB(255, 255, 255);
+                COLORREF bd_col = is_dark ? RGB(68, 76, 90) : RGB(180, 188, 200);
+                HBRUSH bgBr = CreateSolidBrush(bg_col);
                 FillRect(hdc, &rcChild, bgBr);
                 DeleteObject(bgBr);
-                HPEN borderPen = CreatePen(PS_SOLID, 1, 0x00444444);
+                HPEN borderPen = CreatePen(PS_SOLID, 1, bd_col);
                 HPEN oldPen = (HPEN)SelectObject(hdc, borderPen);
                 HBRUSH oldBrush = (HBRUSH)SelectObject(hdc, GetStockObject(NULL_BRUSH));
                 Rectangle(hdc, rcChild.left, rcChild.top, rcChild.right, rcChild.bottom);
@@ -344,23 +483,49 @@ static int s_active_cb_selected_index = -1;
                 SelectObject(hdc, oldBrush);
                 DeleteObject(borderPen);
 
-                int itemH = 18;
+                int itemH = (child->itemHeight > 0) ? child->itemHeight : 18;
                 int curY = rcChild.top + 2;
                 int maxItems = (rcChild.bottom - rcChild.top - 4) / itemH;
+                if (maxItems < 0) maxItems = 0;
                 for (int p = child->topIndex; p < child->listCount && (p - child->topIndex) < maxItems; ++p) {
                     RECT rcItem = { rcChild.left + 2, curY, rcChild.right - 2, curY + itemH };
-                    if (p == child->selIndex) {
-                        HBRUSH selBr = CreateSolidBrush(0x00D77800); /* Windows Selection Blue */
-                        FillRect(hdc, &rcItem, selBr);
-                        DeleteObject(selBr);
-                        SetTextColor(hdc, 0x00FFFFFF);
+                    if (child->style & LBS_OWNERDRAWFIXED) {
+                        DRAWITEMSTRUCT dis;
+                        memset(&dis, 0, sizeof(dis));
+                        dis.CtlType = ODT_LISTBOX;
+                        dis.CtlID = (UINT)child->idCtrl;
+                        dis.itemID = (UINT)p;
+                        dis.itemAction = ODA_DRAWENTIRE;
+                        dis.hwndItem = child;
+                        dis.hDC = hdc;
+                        dis.rcItem = rcItem;
+                        dis.itemData = child->itemDatas ? child->itemDatas[p] : 0;
+                        dis.itemState = 0;
+                        if (p == child->selIndex) dis.itemState |= ODS_SELECTED;
+                        if (child == g_focus_hwnd) dis.itemState |= ODS_FOCUS;
+                        if (p == child->hoverIndex) dis.itemState |= ODS_HOTLIGHT;
+                        SendMessageA(hwndOwner, WM_DRAWITEM, (WPARAM)child->idCtrl, (LPARAM)&dis);
                     } else {
-                        SetTextColor(hdc, 0x00DDDDDD);
+                        if (p == child->selIndex) {
+                            HBRUSH selBr = CreateSolidBrush(is_dark ? RGB(20, 85, 160) : RGB(0, 120, 215));
+                            FillRect(hdc, &rcItem, selBr);
+                            DeleteObject(selBr);
+                            SetTextColor(hdc, RGB(255, 255, 255));
+                        } else if (p == child->hoverIndex) {
+                            HBRUSH hovBr = CreateSolidBrush(is_dark ? RGB(42, 48, 58) : RGB(232, 240, 252));
+                            FillRect(hdc, &rcItem, hovBr);
+                            DeleteObject(hovBr);
+                            SetTextColor(hdc, is_dark ? RGB(225, 230, 240) : RGB(25, 30, 40));
+                        } else {
+                            SetTextColor(hdc, is_dark ? RGB(220, 224, 232) : RGB(30, 34, 42));
+                        }
+                        SetBkMode(hdc, TRANSPARENT);
+                        RECT rcText = rcItem;
+                        rcText.left += 4;
+                        HFONT old_f = child->font ? (HFONT)SelectObject(hdc, child->font) : NULL;
+                        DrawTextA(hdc, child->listItems[p] ? child->listItems[p] : "", -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+                        if (old_f) SelectObject(hdc, old_f);
                     }
-                    SetBkMode(hdc, TRANSPARENT);
-                    RECT rcText = rcItem;
-                    rcText.left += 4;
-                    DrawTextA(hdc, child->listItems[p] ? child->listItems[p] : "", -1, &rcText, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
                     curY += itemH;
                 }
             } else if (strcasecmp(child->className, "ComboBox") == 0) {
@@ -442,8 +607,7 @@ static int s_active_cb_selected_index = -1;
 
 - (void)mouseDown:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    g_cursor_pos.x = (LONG)p.x;
-    g_cursor_pos.y = (LONG)p.y;
+    g_cursor_pos = zp_macos_screen_cursor_pos();
 
     /* Hit-test child controls */
     for (int i = hwndOwner->childCount - 1; i >= 0; --i) {
@@ -462,11 +626,15 @@ static int s_active_cb_selected_index = -1;
                     }
                     SendMessageA(hwndOwner, WM_COMMAND, MAKEWPARAM(child->idCtrl, BN_CLICKED), (LPARAM)child);
                 } else if (strcasecmp(child->className, "ListBox") == 0) {
-                    int itemHeight = 18;
+                    int itemHeight = (child->itemHeight > 0) ? child->itemHeight : 18;
                     int clickedIdx = child->topIndex + (int)(p.y - child->y - 2) / itemHeight;
                     if (clickedIdx >= 0 && clickedIdx < child->listCount) {
                         child->selIndex = clickedIdx;
+                        zp_macos_sync_listbox_top(child);
                         SendMessageA(hwndOwner, WM_COMMAND, MAKEWPARAM(child->idCtrl, LBN_SELCHANGE), (LPARAM)child);
+                        if (event.clickCount >= 2 && zp_is_valid_hwnd(hwndOwner)) {
+                            SendMessageA(hwndOwner, WM_COMMAND, MAKEWPARAM(child->idCtrl, LBN_DBLCLK), (LPARAM)child);
+                        }
                     }
                 } else if (strcasecmp(child->className, "ComboBox") == 0) {
                     NSMenu *cbMenu = [[NSMenu alloc] initWithTitle:@"ComboBoxMenu"];
@@ -509,8 +677,7 @@ static int s_active_cb_selected_index = -1;
 
 - (void)mouseUp:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    g_cursor_pos.x = (LONG)p.x;
-    g_cursor_pos.y = (LONG)p.y;
+    g_cursor_pos = zp_macos_screen_cursor_pos();
     LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
     SendMessageA(hwndOwner, WM_LBUTTONUP, 0, lp);
     [self setNeedsDisplay:YES];
@@ -518,8 +685,7 @@ static int s_active_cb_selected_index = -1;
 
 - (void)rightMouseDown:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    g_cursor_pos.x = (LONG)p.x;
-    g_cursor_pos.y = (LONG)p.y;
+    g_cursor_pos = zp_macos_screen_cursor_pos();
     LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
     SendMessageA(hwndOwner, WM_RBUTTONDOWN, 0, lp);
     [self setNeedsDisplay:YES];
@@ -527,8 +693,7 @@ static int s_active_cb_selected_index = -1;
 
 - (void)rightMouseUp:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    g_cursor_pos.x = (LONG)p.x;
-    g_cursor_pos.y = (LONG)p.y;
+    g_cursor_pos = zp_macos_screen_cursor_pos();
     LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
     SendMessageA(hwndOwner, WM_RBUTTONUP, 0, lp);
     [self setNeedsDisplay:YES];
@@ -536,8 +701,22 @@ static int s_active_cb_selected_index = -1;
 
 - (void)mouseMoved:(NSEvent *)event {
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    g_cursor_pos.x = (LONG)p.x;
-    g_cursor_pos.y = (LONG)p.y;
+    g_cursor_pos = zp_macos_screen_cursor_pos();
+    for (int i = 0; i < hwndOwner->childCount; ++i) {
+        HWND child = hwndOwner->children[i];
+        if (!child || !child->visible || strcasecmp(child->className, "ListBox") != 0) continue;
+        int newHover = -1;
+        if (p.x >= child->x && p.x < child->x + child->w &&
+            p.y >= child->y && p.y < child->y + child->h) {
+            int ih = (child->itemHeight > 0) ? child->itemHeight : 18;
+            int idx = child->topIndex + (int)(p.y - child->y - 2) / ih;
+            if (idx >= 0 && idx < child->listCount) newHover = idx;
+        }
+        if (child->hoverIndex != newHover) {
+            child->hoverIndex = newHover;
+            [self setNeedsDisplay:YES];
+        }
+    }
     LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
     SendMessageA(hwndOwner, WM_MOUSEMOVE, 0, lp);
     [self setNeedsDisplay:YES];
@@ -550,26 +729,44 @@ static int s_active_cb_selected_index = -1;
 - (void)scrollWheel:(NSEvent *)event {
     if (!hwndOwner) return;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    g_cursor_pos.x = (LONG)p.x;
-    g_cursor_pos.y = (LONG)p.y;
+    g_cursor_pos = zp_macos_screen_cursor_pos();
 
-    int delta = (int)(event.scrollingDeltaY * 40.0f);
-    WPARAM wp = MAKEWPARAM(0, delta);
+    double rawDelta = event.hasPreciseScrollingDeltas ? (event.scrollingDeltaY * 4.0) : (event.scrollingDeltaY * 40.0);
+    int delta = (int)rawDelta;
+    if (delta == 0 && event.scrollingDeltaY != 0.0) {
+        delta = (event.scrollingDeltaY > 0.0) ? 120 : -120;
+    }
+    WPARAM wp = MAKEWPARAM(0, (WORD)(short)delta);
 
     for (int i = hwndOwner->childCount - 1; i >= 0; --i) {
         HWND child = hwndOwner->children[i];
-        if (child && child->visible && child->enabled && child->wndProc) {
+        if (child && child->visible && child->enabled) {
             if (p.x >= child->x && p.x < child->x + child->w &&
                 p.y >= child->y && p.y < child->y + child->h) {
-                LPARAM clp = MAKELPARAM((int)(p.x - child->x), (int)(p.y - child->y));
-                child->wndProc(child, WM_MOUSEWHEEL, wp, clp);
-                [self setNeedsDisplay:YES];
-                return;
+                if (strcasecmp(child->className, "ListBox") == 0) {
+                    int ih = (child->itemHeight > 0) ? child->itemHeight : 18;
+                    int vis = (child->h - 4) / ih;
+                    if (vis < 1) vis = 1;
+                    int maxTop = child->listCount - vis;
+                    if (maxTop < 0) maxTop = 0;
+                    int step = (delta > 0) ? -1 : 1;
+                    child->topIndex += step;
+                    if (child->topIndex < 0) child->topIndex = 0;
+                    if (child->topIndex > maxTop) child->topIndex = maxTop;
+                    [self setNeedsDisplay:YES];
+                    return;
+                }
+                if (child->wndProc) {
+                    LPARAM clp = MAKELPARAM((int)g_cursor_pos.x, (int)g_cursor_pos.y);
+                    child->wndProc(child, WM_MOUSEWHEEL, wp, clp);
+                    [self setNeedsDisplay:YES];
+                    return;
+                }
             }
         }
     }
 
-    LPARAM lp = MAKELPARAM((int)p.x, (int)p.y);
+    LPARAM lp = MAKELPARAM((int)g_cursor_pos.x, (int)g_cursor_pos.y);
     SendMessageA(hwndOwner, WM_MOUSEWHEEL, wp, lp);
     [self setNeedsDisplay:YES];
 }
@@ -679,6 +876,41 @@ static int s_active_cb_selected_index = -1;
 
 @end
 
+@interface ZPWindowDelegate : NSObject <NSWindowDelegate> {
+@public
+    HWND hwndOwner;
+}
+@end
+
+@implementation ZPWindowDelegate
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    (void)sender;
+    if (hwndOwner && zp_is_valid_hwnd(hwndOwner)) {
+        SendMessageA(hwndOwner, WM_CLOSE, 0, 0);
+    }
+    return NO;
+}
+- (void)windowDidResize:(NSNotification *)notification {
+    (void)notification;
+    if (hwndOwner && zp_is_valid_hwnd(hwndOwner) && hwndOwner->nsView) {
+        [(ZPContentView *)hwndOwner->nsView updateWindowSize];
+        int ox = 0, oy = 0;
+        zp_macos_window_content_origin_screen(hwndOwner, &ox, &oy);
+        hwndOwner->x = ox;
+        hwndOwner->y = oy;
+    }
+}
+- (void)windowDidMove:(NSNotification *)notification {
+    (void)notification;
+    if (hwndOwner && zp_is_valid_hwnd(hwndOwner)) {
+        int ox = 0, oy = 0;
+        zp_macos_window_content_origin_screen(hwndOwner, &ox, &oy);
+        hwndOwner->x = ox;
+        hwndOwner->y = oy;
+    }
+}
+@end
+
 /* =========================================================================
  * 3. User32 Functions Implementation
  * ========================================================================= */
@@ -729,6 +961,10 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
     hwnd->idCtrl  = (int)(intptr_t)hMenu;
     hwnd->visible = (dwStyle & WS_VISIBLE) ? TRUE : FALSE;
     hwnd->enabled = (dwStyle & WS_DISABLED) ? FALSE : TRUE;
+    hwnd->itemHeight = 18;
+    hwnd->hoverIndex = -1;
+    hwnd->selIndex = -1;
+    zp_register_hwnd(hwnd);
 
     /* Lookup registered class procedure */
     for (int i = 0; i < g_class_count; ++i) {
@@ -761,6 +997,17 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
             hWndParent->childCap = newCap;
         }
         hWndParent->children[hWndParent->childCount++] = hwnd;
+        if (strcasecmp(hwnd->className, "ListBox") == 0 && (dwStyle & LBS_OWNERDRAWFIXED)) {
+            MEASUREITEMSTRUCT mis;
+            memset(&mis, 0, sizeof(mis));
+            mis.CtlType = ODT_LISTBOX;
+            mis.CtlID = (UINT)hwnd->idCtrl;
+            mis.itemHeight = 18;
+            SendMessageA(hWndParent, WM_MEASUREITEM, (WPARAM)hwnd->idCtrl, (LPARAM)&mis);
+            if (mis.itemHeight > 0 && mis.itemHeight < 256) {
+                hwnd->itemHeight = (int)mis.itemHeight;
+            }
+        }
         if (hwnd->wndProc) {
             hwnd->wndProc(hwnd, WM_CREATE, 0, (LPARAM)&cs);
         }
@@ -768,17 +1015,29 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
     }
 
     /* Top-Level Window (Main Window or Modal Window) */
-    NSRect frame = NSMakeRect(X > 0 ? X : 100, Y > 0 ? Y : 100, nWidth > 0 ? nWidth : 980, nHeight > 0 ? nHeight : 720);
+    CGFloat sh = zp_primary_screen_height();
+    int winW = nWidth > 0 ? nWidth : 980;
+    int winH = nHeight > 0 ? nHeight : 720;
+    CGFloat cocoaY = sh - (CGFloat)((Y > 0 ? Y : 100) + winH);
+    if (cocoaY < 0.0) cocoaY = 100.0;
+    NSRect frame = NSMakeRect(X > 0 ? X : 100, cocoaY, winW, winH);
     NSWindowStyleMask mask = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
 
     NSWindow *win = [[NSWindow alloc] initWithContentRect:frame
                                                 styleMask:mask
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
+    [win setReleasedWhenClosed:NO];
     [win setTitle:[NSString stringWithUTF8String:hwnd->windowText]];
     [win setAcceptsMouseMovedEvents:YES];
+    zp_macos_apply_window_appearance(win);
 
-    ZPContentView *view = [[ZPContentView alloc] initWithFrame:frame];
+    ZPWindowDelegate *del = [[ZPWindowDelegate alloc] init];
+    del->hwndOwner = hwnd;
+    [win setDelegate:del];
+    hwnd->winDelegate = del;
+
+    ZPContentView *view = [[ZPContentView alloc] initWithFrame:NSMakeRect(0, 0, winW, winH)];
     view->hwndOwner = hwnd;
     [win setContentView:view];
 
@@ -802,7 +1061,15 @@ HWND CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
 }
 
 BOOL DestroyWindow(HWND hWnd) {
-    if (!hWnd) return FALSE;
+    if (!zp_is_valid_hwnd(hWnd)) return FALSE;
+    zp_purge_timers_for_hwnd(hWnd);
+    for (int i = 0; i < hWnd->childCount; ++i) {
+        HWND c = hWnd->children[i];
+        if (c && zp_is_valid_hwnd(c)) {
+            zp_purge_timers_for_hwnd(c);
+            zp_unregister_hwnd(c);
+        }
+    }
     if (g_focus_hwnd == hWnd || (g_focus_hwnd && g_focus_hwnd->parent == hWnd)) {
         g_focus_hwnd = NULL;
     }
@@ -812,8 +1079,25 @@ BOOL DestroyWindow(HWND hWnd) {
     if (hWnd->wndProc) {
         hWnd->wndProc(hWnd, WM_DESTROY, 0, 0);
     }
+    zp_unregister_hwnd(hWnd);
+    if (hWnd->nsView) {
+        ((ZPContentView *)hWnd->nsView)->hwndOwner = NULL;
+    }
     if (hWnd->nsWindow) {
+        [hWnd->nsWindow setDelegate:nil];
+        [hWnd->nsWindow orderOut:nil];
         [hWnd->nsWindow close];
+        [hWnd->nsWindow release];
+        hWnd->nsWindow = nil;
+    }
+    if (hWnd->winDelegate) {
+        ((ZPWindowDelegate *)hWnd->winDelegate)->hwndOwner = NULL;
+        [hWnd->winDelegate release];
+        hWnd->winDelegate = nil;
+    }
+    if (hWnd->nsView) {
+        [hWnd->nsView release];
+        hWnd->nsView = nil;
     }
     if (hWnd->hdcMem) DeleteDC(hWnd->hdcMem);
     if (hWnd->hbmpMem) DeleteObject(hWnd->hbmpMem);
@@ -835,13 +1119,16 @@ BOOL DestroyWindow(HWND hWnd) {
 }
 
 BOOL ShowWindow(HWND hWnd, int nCmdShow) {
-    if (!hWnd) return FALSE;
+    if (!zp_is_valid_hwnd(hWnd)) return FALSE;
     BOOL was = hWnd->visible;
     hWnd->visible = (nCmdShow != SW_HIDE);
     if (hWnd->nsWindow) {
         if (hWnd->visible) {
             [hWnd->nsWindow makeKeyAndOrderFront:nil];
             [NSApp activateIgnoringOtherApps:YES];
+            if (nCmdShow == SW_SHOWMAXIMIZED && ![hWnd->nsWindow isZoomed]) {
+                [hWnd->nsWindow zoom:nil];
+            }
         } else {
             [hWnd->nsWindow orderOut:nil];
         }
@@ -889,24 +1176,29 @@ BOOL GetWindowRect(HWND hWnd, LPRECT lpRect) {
 }
 
 BOOL ScreenToClient(HWND hWnd, LPPOINT lpPoint) {
-    if (!hWnd || !lpPoint) return FALSE;
-    lpPoint->x -= hWnd->x;
-    lpPoint->y -= hWnd->y;
+    if (!zp_is_valid_hwnd(hWnd) || !lpPoint) return FALSE;
+    int ox = 0, oy = 0;
+    zp_macos_window_content_origin_screen(hWnd, &ox, &oy);
+    lpPoint->x -= ox;
+    lpPoint->y -= oy;
     return TRUE;
 }
 
 BOOL ClientToScreen(HWND hWnd, LPPOINT lpPoint) {
-    if (!hWnd || !lpPoint) return FALSE;
-    lpPoint->x += hWnd->x;
-    lpPoint->y += hWnd->y;
+    if (!zp_is_valid_hwnd(hWnd) || !lpPoint) return FALSE;
+    int ox = 0, oy = 0;
+    zp_macos_window_content_origin_screen(hWnd, &ox, &oy);
+    lpPoint->x += ox;
+    lpPoint->y += oy;
     return TRUE;
 }
 
 BOOL MoveWindow(HWND hWnd, int X, int Y, int nWidth, int nHeight, BOOL bRepaint) {
-    if (!hWnd) return FALSE;
+    if (!zp_is_valid_hwnd(hWnd)) return FALSE;
     hWnd->x = X; hWnd->y = Y; hWnd->w = nWidth; hWnd->h = nHeight;
     if (hWnd->nsWindow) {
-        NSRect f = NSMakeRect(X, Y, nWidth, nHeight);
+        CGFloat sh = zp_primary_screen_height();
+        NSRect f = NSMakeRect(X, sh - (CGFloat)(Y + nHeight), nWidth, nHeight);
         [hWnd->nsWindow setFrame:f display:bRepaint];
     }
     return TRUE;
@@ -914,7 +1206,7 @@ BOOL MoveWindow(HWND hWnd, int X, int Y, int nWidth, int nHeight, BOOL bRepaint)
 
 BOOL SetWindowPos(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, int cy, UINT uFlags) {
     (void)hWndInsertAfter;
-    if (!hWnd) return FALSE;
+    if (!zp_is_valid_hwnd(hWnd)) return FALSE;
     int newX = (uFlags & SWP_NOMOVE) ? hWnd->x : X;
     int newY = (uFlags & SWP_NOMOVE) ? hWnd->y : Y;
     int newW = (uFlags & SWP_NOSIZE) ? hWnd->w : cx;
@@ -929,7 +1221,7 @@ BOOL SetWindowPos(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, int cy,
 }
 
 BOOL IsWindow(HWND hWnd) {
-    return hWnd != NULL;
+    return zp_is_valid_hwnd(hWnd);
 }
 
 LRESULT DefWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam) {
@@ -947,7 +1239,7 @@ LRESULT CallWindowProcA(WNDPROC lpPrevWndFunc, HWND hWnd, UINT Msg, WPARAM wPara
 }
 
 LRESULT SendMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam) {
-    if (!hWnd) return 0;
+    if (!hWnd || !zp_is_valid_hwnd(hWnd)) return 0;
 
     /* Handle internal control messages */
     if (strcasecmp(hWnd->className, "Button") == 0) {
@@ -995,11 +1287,14 @@ LRESULT SendMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam) {
             }
             hWnd->listCount = 0;
             hWnd->selIndex = LB_ERR;
+            hWnd->topIndex = 0;
+            hWnd->hoverIndex = -1;
             return 0;
         } else if (Msg == LB_SETCURSEL) {
             int idx = (int)wParam;
             if (idx < -1 || idx >= hWnd->listCount) idx = LB_ERR;
             hWnd->selIndex = idx;
+            zp_macos_sync_listbox_top(hWnd);
             return (idx >= 0) ? idx : LB_ERR;
         } else if (Msg == LB_GETCURSEL) {
             return (hWnd->selIndex >= 0 && hWnd->selIndex < hWnd->listCount) ? hWnd->selIndex : LB_ERR;
@@ -1024,9 +1319,27 @@ LRESULT SendMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam) {
             int idx = (int)wParam;
             if (idx < 0 || idx >= hWnd->listCount) return LB_ERR;
             return (LRESULT)hWnd->itemDatas[idx];
+        } else if (Msg == LB_SETITEMHEIGHT) {
+            int ih = (int)LOWORD(lParam);
+            if (ih < 8) ih = 8;
+            hWnd->itemHeight = ih;
+            return 0;
+        } else if (Msg == LB_GETTOPINDEX) {
+            return hWnd->topIndex;
+        } else if (Msg == LB_SETTOPINDEX) {
+            int idx = (int)wParam;
+            if (idx < 0) idx = 0;
+            int ih = (hWnd->itemHeight > 0) ? hWnd->itemHeight : 18;
+            int vis = (hWnd->h - 4) / ih;
+            if (vis < 1) vis = 1;
+            int maxTop = hWnd->listCount - vis;
+            if (maxTop < 0) maxTop = 0;
+            if (idx > maxTop) idx = maxTop;
+            hWnd->topIndex = idx;
+            return 0;
         } else if (Msg == LB_ITEMFROMPOINT) {
-            int y = HIWORD(lParam);
-            int itemHeight = 18;
+            int y = (short)HIWORD(lParam);
+            int itemHeight = (hWnd->itemHeight > 0) ? hWnd->itemHeight : 18;
             int idx = hWnd->topIndex + (y / itemHeight);
             if (idx < 0 || idx >= hWnd->listCount) return MAKEWPARAM(0, 1);
             return MAKEWPARAM(idx, 0);
@@ -1331,25 +1644,53 @@ UINT IsDlgButtonChecked(HWND hDlg, int nIDButton) {
 }
 
 UINT_PTR SetTimer(HWND hWnd, UINT_PTR nIDEvent, UINT uElapse, void *lpTimerFunc) {
-    (void)lpTimerFunc;
-    NSTimer *timer = [NSTimer scheduledTimerWithTimeInterval:((NSTimeInterval)uElapse / 1000.0)
+    if (!hWnd || !zp_is_valid_hwnd(hWnd)) return 0;
+    UINT_PTR effId = nIDEvent ? nIDEvent : 1;
+    KillTimer(hWnd, effId);
+    int slot = -1;
+    for (int i = 0; i < ZP_MAX_MAC_TIMERS; ++i) {
+        if (!g_mac_timers[i].timer) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) return 0;
+    NSTimeInterval interval = (uElapse < 1) ? 0.001 : ((NSTimeInterval)uElapse / 1000.0);
+    NSTimer *timer = [[NSTimer scheduledTimerWithTimeInterval:interval
                                                      repeats:YES
                                                        block:^(NSTimer * _Nonnull t) {
         (void)t;
-        if (hWnd && hWnd->wndProc) {
-            hWnd->wndProc(hWnd, WM_TIMER, (WPARAM)nIDEvent, 0);
+        if (!zp_is_valid_hwnd(hWnd)) return;
+        if (lpTimerFunc) {
+            typedef void (*ZP_TimerProc)(HWND, UINT, UINT_PTR, DWORD);
+            ((ZP_TimerProc)lpTimerFunc)(hWnd, WM_TIMER, effId, GetTickCount());
+        } else if (hWnd->wndProc) {
+            hWnd->wndProc(hWnd, WM_TIMER, (WPARAM)effId, 0);
         }
-    }];
-    return (UINT_PTR)(__bridge void*)timer;
+        if (zp_is_valid_hwnd(hWnd) && hWnd->nsView) {
+            [hWnd->nsView setNeedsDisplay:YES];
+        }
+    }] retain];
+    g_mac_timers[slot].hwnd = hWnd;
+    g_mac_timers[slot].id = effId;
+    g_mac_timers[slot].timer = timer;
+    return effId;
 }
 
 BOOL KillTimer(HWND hWnd, UINT_PTR uIDEvent) {
-    (void)hWnd;
-    if (uIDEvent) {
-        NSTimer *t = (__bridge NSTimer*)(void*)uIDEvent;
-        [t invalidate];
+    BOOL found = FALSE;
+    for (int i = 0; i < ZP_MAX_MAC_TIMERS; ++i) {
+        if (g_mac_timers[i].timer && g_mac_timers[i].hwnd == hWnd && g_mac_timers[i].id == uIDEvent) {
+            NSTimer *t = g_mac_timers[i].timer;
+            g_mac_timers[i].hwnd = NULL;
+            g_mac_timers[i].id = 0;
+            g_mac_timers[i].timer = nil;
+            [t invalidate];
+            [t release];
+            found = TRUE;
+        }
     }
-    return TRUE;
+    return found;
 }
 
 BOOL TrackMouseEvent(LPTRACKMOUSEEVENT lpEventTrack) {
@@ -1374,6 +1715,7 @@ HICON LoadImageA(HINSTANCE hInst, LPCSTR name, UINT type, int cx, int cy, UINT f
 
 BOOL GetCursorPos(LPPOINT lpPoint) {
     if (!lpPoint) return FALSE;
+    g_cursor_pos = zp_macos_screen_cursor_pos();
     *lpPoint = g_cursor_pos;
     return TRUE;
 }
@@ -1488,6 +1830,8 @@ HMENU GetMenu(HWND hWnd) {
     return hWnd ? hWnd->hMenu : NULL;
 }
 
+#define ZP_ID_MENU_HELP_ABOUT 351
+
 static NSMenu* build_nsmenu_from_zp(HMENU hMenu, HWND hwndTarget) {
     if (!hMenu) return nil;
     struct ZP_HMENU__ *m = (struct ZP_HMENU__*)hMenu;
@@ -1499,17 +1843,29 @@ static NSMenu* build_nsmenu_from_zp(HMENU hMenu, HWND hwndTarget) {
         if (it->flags & MF_SEPARATOR) {
             [nsMenu addItem:[NSMenuItem separatorItem]];
         } else if (it->flags & MF_POPUP) {
-            NSMenuItem *subItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:it->text]
+            char clean[128];
+            zp_macos_clean_menu_title(it->text, clean, sizeof(clean));
+            NSString *title = [NSString stringWithUTF8String:clean];
+            if (!title) title = @"";
+            NSMenuItem *subItem = [[NSMenuItem alloc] initWithTitle:title
                                                              action:nil
                                                       keyEquivalent:@""];
             if (it->subMenu) {
                 NSMenu *sub = build_nsmenu_from_zp(it->subMenu, hwndTarget);
-                [sub setTitle:[NSString stringWithUTF8String:it->text]];
-                [subItem setSubmenu:sub];
+                if (sub) {
+                    [sub setTitle:title];
+                    [subItem setSubmenu:sub];
+                    [sub release];
+                }
             }
             [nsMenu addItem:subItem];
+            [subItem release];
         } else {
-            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:it->text]
+            char clean[128];
+            zp_macos_clean_menu_title(it->text, clean, sizeof(clean));
+            NSString *title = [NSString stringWithUTF8String:clean];
+            if (!title) title = @"";
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
                                                           action:@selector(onMenuItemTriggered:)
                                                    keyEquivalent:@""];
             item.tag = (NSInteger)it->id;
@@ -1517,6 +1873,7 @@ static NSMenu* build_nsmenu_from_zp(HMENU hMenu, HWND hwndTarget) {
             [item setEnabled:(it->flags & MF_GRAYED) ? NO : YES];
             [item setState:(it->flags & MF_CHECKED) ? NSControlStateValueOn : NSControlStateValueOff];
             [nsMenu addItem:item];
+            [item release];
         }
     }
     return nsMenu;
@@ -1528,7 +1885,57 @@ BOOL SetMenu(HWND hWnd, HMENU hMenu) {
 
     NSMenu *appleMenu = build_nsmenu_from_zp(hMenu, hWnd);
     if (appleMenu) {
+        NSMenuItem *appItem = [[NSMenuItem alloc] initWithTitle:@"ZuPather" action:nil keyEquivalent:@""];
+        NSMenu *appSub = [[NSMenu alloc] initWithTitle:@"ZuPather"];
+        [appSub setAutoenablesItems:NO];
+
+        NSMenuItem *aboutItem = [[NSMenuItem alloc] initWithTitle:@"About ZuPather..."
+                                                           action:@selector(onMenuItemTriggered:)
+                                                    keyEquivalent:@""];
+        aboutItem.tag = ZP_ID_MENU_HELP_ABOUT;
+        [aboutItem setTarget:[NSApp delegate]];
+        [appSub addItem:aboutItem];
+        [aboutItem release];
+
+        [appSub addItem:[NSMenuItem separatorItem]];
+
+        NSMenuItem *hideItem = [[NSMenuItem alloc] initWithTitle:@"Hide ZuPather"
+                                                          action:@selector(hide:)
+                                                   keyEquivalent:@""];
+        [hideItem setTarget:NSApp];
+        [appSub addItem:hideItem];
+        [hideItem release];
+
+        NSMenuItem *hideOthers = [[NSMenuItem alloc] initWithTitle:@"Hide Others"
+                                                            action:@selector(hideOtherApplications:)
+                                                     keyEquivalent:@""];
+        [hideOthers setTarget:NSApp];
+        [appSub addItem:hideOthers];
+        [hideOthers release];
+
+        NSMenuItem *showAll = [[NSMenuItem alloc] initWithTitle:@"Show All"
+                                                         action:@selector(unhideAllApplications:)
+                                                  keyEquivalent:@""];
+        [showAll setTarget:NSApp];
+        [appSub addItem:showAll];
+        [showAll release];
+
+        [appSub addItem:[NSMenuItem separatorItem]];
+
+        NSMenuItem *quitItem = [[NSMenuItem alloc] initWithTitle:@"Quit ZuPather"
+                                                          action:@selector(onQuitMenuItem:)
+                                                   keyEquivalent:@"q"];
+        [quitItem setTarget:[NSApp delegate]];
+        [appSub addItem:quitItem];
+        [quitItem release];
+
+        [appItem setSubmenu:appSub];
+        [appSub release];
+        [appleMenu insertItem:appItem atIndex:0];
+        [appItem release];
+
         [NSApp setMainMenu:appleMenu];
+        [appleMenu release];
     }
     return TRUE;
 }
@@ -1735,8 +2142,114 @@ int MessageBoxA(HWND hWnd, LPCSTR lpText, LPCSTR lpCaption, UINT uType) {
     return 1;
 }
 
+static NSArray<NSString*>* zp_parse_ofn_pattern_exts(const char *pattern, BOOL *out_allow_all) {
+    if (out_allow_all) *out_allow_all = NO;
+    if (!pattern || !pattern[0]) {
+        if (out_allow_all) *out_allow_all = YES;
+        return nil;
+    }
+    NSMutableArray<NSString*> *exts = [NSMutableArray array];
+    const char *p = pattern;
+    while (*p) {
+        while (*p == ' ' || *p == '\t' || *p == ';') p++;
+        if (!*p) break;
+        const char *start = p;
+        while (*p && *p != ';') p++;
+        size_t len = (size_t)(p - start);
+        while (len > 0 && (start[len - 1] == ' ' || start[len - 1] == '\t')) len--;
+        if (len == 0) continue;
+        if ((len == 3 && strncmp(start, "*.*", 3) == 0) || (len == 1 && start[0] == '*')) {
+            if (out_allow_all) *out_allow_all = YES;
+            return nil;
+        }
+        const char *dot = NULL;
+        for (size_t i = 0; i < len; ++i) {
+            if (start[i] == '.') dot = start + i;
+        }
+        if (dot && (size_t)(dot - start + 1) < len) {
+            const char *extStart = dot + 1;
+            size_t extLen = len - (size_t)(extStart - start);
+            BOOL wildcard = NO;
+            for (size_t i = 0; i < extLen; ++i) {
+                if (extStart[i] == '*' || extStart[i] == '?') wildcard = YES;
+            }
+            if (!wildcard && extLen > 0) {
+                NSString *ext = [[[NSString alloc] initWithBytes:extStart
+                                                          length:extLen
+                                                        encoding:NSUTF8StringEncoding] autorelease];
+                if (ext && ext.length > 0) {
+                    NSString *lower = [ext lowercaseString];
+                    if (![exts containsObject:lower]) [exts addObject:lower];
+                }
+            }
+        }
+    }
+    if (exts.count == 0) {
+        if (out_allow_all) *out_allow_all = YES;
+        return nil;
+    }
+    return exts;
+}
+
+static NSArray<NSString*>* zp_parse_ofn_filter_exts(LPCSTR filter, DWORD filterIndex) {
+    if (!filter || !filter[0]) return nil;
+    DWORD target = (filterIndex >= 1) ? filterIndex : 1;
+    DWORD cur = 0;
+    const char *p = filter;
+    while (*p) {
+        p += strlen(p) + 1; /* skip label */
+        if (!*p) break;
+        const char *pattern = p;
+        p += strlen(p) + 1; /* advance past pattern */
+        cur++;
+        if (cur == target) {
+            BOOL allowAll = NO;
+            return zp_parse_ofn_pattern_exts(pattern, &allowAll);
+        }
+    }
+    return nil;
+}
+
+static DWORD zp_find_ofn_filter_index_for_path(LPCSTR filter, const char *path, DWORD fallback) {
+    if (!filter || !filter[0] || !path || !path[0]) return fallback;
+    const char *slash = strrchr(path, '/');
+    const char *base = slash ? slash + 1 : path;
+    const char *dot = strrchr(base, '.');
+    if (!dot || !dot[1]) return fallback;
+    NSString *chosenExt = [[NSString stringWithUTF8String:(dot + 1)] lowercaseString];
+    if (!chosenExt) return fallback;
+
+    DWORD idx = 0;
+    DWORD wildcardIdx = 0;
+    const char *p = filter;
+    while (*p) {
+        p += strlen(p) + 1;
+        if (!*p) break;
+        const char *pattern = p;
+        p += strlen(p) + 1;
+        idx++;
+        BOOL allowAll = NO;
+        NSArray<NSString*> *exts = zp_parse_ofn_pattern_exts(pattern, &allowAll);
+        if (allowAll && wildcardIdx == 0) wildcardIdx = idx;
+        if (exts && [exts containsObject:chosenExt]) return idx;
+    }
+    return wildcardIdx ? wildcardIdx : fallback;
+}
+
+static void zp_apply_ofn_filters_to_panel(NSSavePanel *panel, LPOPENFILENAMEA ofn) {
+    if (!panel || !ofn || !ofn->lpstrFilter || !ofn->lpstrFilter[0]) return;
+    NSArray<NSString*> *exts = zp_parse_ofn_filter_exts(ofn->lpstrFilter, ofn->nFilterIndex);
+    if (exts && exts.count > 0) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        [panel setAllowedFileTypes:exts];
+#pragma clang diagnostic pop
+        [panel setAllowsOtherFileTypes:YES];
+    }
+}
+
 BOOL GetOpenFileNameA(LPOPENFILENAMEA ofn) {
-    if (!ofn) return FALSE;
+    if (!ofn || !ofn->lpstrFile || ofn->nMaxFile == 0) return FALSE;
     ensure_nsapp();
 
     NSOpenPanel *panel = [NSOpenPanel openPanel];
@@ -1744,39 +2257,79 @@ BOOL GetOpenFileNameA(LPOPENFILENAMEA ofn) {
     [panel setCanChooseDirectories:NO];
     [panel setAllowsMultipleSelection:NO];
 
-    if (ofn->lpstrTitle) {
-        [panel setTitle:[NSString stringWithUTF8String:ofn->lpstrTitle]];
+    if (ofn->lpstrTitle && ofn->lpstrTitle[0]) {
+        NSString *title = [NSString stringWithUTF8String:ofn->lpstrTitle];
+        if (title) [panel setTitle:title];
     }
+    if (ofn->lpstrInitialDir && ofn->lpstrInitialDir[0]) {
+        NSString *dir = [NSString stringWithUTF8String:ofn->lpstrInitialDir];
+        if (dir) [panel setDirectoryURL:[NSURL fileURLWithPath:dir isDirectory:YES]];
+    }
+    zp_apply_ofn_filters_to_panel(panel, ofn);
 
     if ([panel runModal] == NSModalResponseOK) {
         NSURL *url = [panel URL];
         if (url && url.path) {
-            strncpy(ofn->lpstrFile, [url.path UTF8String], ofn->nMaxFile - 1);
-            ofn->lpstrFile[ofn->nMaxFile - 1] = '\0';
-            return TRUE;
+            const char *chosen = [url.path UTF8String];
+            if (chosen) {
+                strncpy(ofn->lpstrFile, chosen, ofn->nMaxFile - 1);
+                ofn->lpstrFile[ofn->nMaxFile - 1] = '\0';
+                ofn->nFilterIndex = zp_find_ofn_filter_index_for_path(ofn->lpstrFilter, chosen, ofn->nFilterIndex);
+                return TRUE;
+            }
         }
     }
     return FALSE;
 }
 
 BOOL GetSaveFileNameA(LPOPENFILENAMEA ofn) {
-    if (!ofn) return FALSE;
+    if (!ofn || !ofn->lpstrFile || ofn->nMaxFile == 0) return FALSE;
     ensure_nsapp();
 
     NSSavePanel *panel = [NSSavePanel savePanel];
-    if (ofn->lpstrTitle) {
-        [panel setTitle:[NSString stringWithUTF8String:ofn->lpstrTitle]];
+    if (ofn->lpstrTitle && ofn->lpstrTitle[0]) {
+        NSString *title = [NSString stringWithUTF8String:ofn->lpstrTitle];
+        if (title) [panel setTitle:title];
     }
-    if (ofn->lpstrFile && ofn->lpstrFile[0]) {
-        [panel setNameFieldStringValue:[NSString stringWithUTF8String:ofn->lpstrFile]];
+    const char *initDir = (ofn->lpstrInitialDir && ofn->lpstrInitialDir[0]) ? ofn->lpstrInitialDir : NULL;
+    const char *nameOnly = NULL;
+    char dirBuf[1024] = {0};
+    if (ofn->lpstrFile[0]) {
+        const char *s1 = strrchr(ofn->lpstrFile, '/');
+        const char *s2 = strrchr(ofn->lpstrFile, '\\');
+        const char *sep = (s1 && s2) ? ((s1 > s2) ? s1 : s2) : (s1 ? s1 : s2);
+        if (sep) {
+            size_t dlen = (size_t)(sep - ofn->lpstrFile);
+            if (!initDir && dlen > 0 && dlen < sizeof(dirBuf)) {
+                memcpy(dirBuf, ofn->lpstrFile, dlen);
+                dirBuf[dlen] = '\0';
+                initDir = dirBuf;
+            }
+            nameOnly = sep + 1;
+        } else {
+            nameOnly = ofn->lpstrFile;
+        }
     }
+    if (initDir && initDir[0]) {
+        NSString *dir = [NSString stringWithUTF8String:initDir];
+        if (dir) [panel setDirectoryURL:[NSURL fileURLWithPath:dir isDirectory:YES]];
+    }
+    if (nameOnly && nameOnly[0]) {
+        NSString *name = [NSString stringWithUTF8String:nameOnly];
+        if (name) [panel setNameFieldStringValue:name];
+    }
+    zp_apply_ofn_filters_to_panel(panel, ofn);
 
     if ([panel runModal] == NSModalResponseOK) {
         NSURL *url = [panel URL];
         if (url && url.path) {
-            strncpy(ofn->lpstrFile, [url.path UTF8String], ofn->nMaxFile - 1);
-            ofn->lpstrFile[ofn->nMaxFile - 1] = '\0';
-            return TRUE;
+            const char *chosen = [url.path UTF8String];
+            if (chosen) {
+                strncpy(ofn->lpstrFile, chosen, ofn->nMaxFile - 1);
+                ofn->lpstrFile[ofn->nMaxFile - 1] = '\0';
+                ofn->nFilterIndex = zp_find_ofn_filter_index_for_path(ofn->lpstrFilter, chosen, ofn->nFilterIndex);
+                return TRUE;
+            }
         }
     }
     return FALSE;
@@ -1821,6 +2374,28 @@ HANDLE GetClipboardData(UINT uFormat) {
         return (HANDLE)[str UTF8String];
     }
     return NULL;
+}
+
+BOOL zp_macos_set_clipboard_text(const char *text) {
+    if (!text) return FALSE;
+    @autoreleasepool {
+        NSPasteboard *pb = [NSPasteboard generalPasteboard];
+        if (!pb) return FALSE;
+        NSString *str = [NSString stringWithUTF8String:text];
+        if (!str) return FALSE;
+        [pb clearContents];
+        return [pb setString:str forType:NSPasteboardTypeString] ? TRUE : FALSE;
+    }
+}
+
+BOOL zp_macos_is_system_dark_mode(void) {
+    @autoreleasepool {
+        NSString *style = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleInterfaceStyle"];
+        if (style && [style caseInsensitiveCompare:@"Dark"] == NSOrderedSame) {
+            return TRUE;
+        }
+        return FALSE;
+    }
 }
 
 BOOL ShellExecuteA(HWND hwnd, LPCSTR lpOperation, LPCSTR lpFile, LPCSTR lpParameters, LPCSTR lpDirectory, INT nShowCmd) {
@@ -2131,7 +2706,20 @@ void InitCommonControls(void) {
 }
 
 HRESULT DwmSetWindowAttribute(HWND hwnd, DWORD dwAttribute, LPCVOID pvAttribute, DWORD cbAttribute) {
-    (void)hwnd; (void)dwAttribute; (void)pvAttribute; (void)cbAttribute;
+    if (hwnd && zp_is_valid_hwnd(hwnd) && hwnd->nsWindow &&
+        (dwAttribute == DWMWA_USE_IMMERSIVE_DARK_MODE ||
+         dwAttribute == DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1)) {
+        if (pvAttribute && cbAttribute >= sizeof(BOOL)) {
+            BOOL wantDark = (*(const BOOL*)pvAttribute) ? TRUE : FALSE;
+            if (@available(macOS 10.14, *)) {
+                NSAppearanceName name = wantDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+                NSAppearance *app = [NSAppearance appearanceNamed:name];
+                if (app) [hwnd->nsWindow setAppearance:app];
+            }
+        } else {
+            zp_macos_apply_window_appearance(hwnd->nsWindow);
+        }
+    }
     return 0;
 }
 
@@ -2210,25 +2798,66 @@ BOOL GetMonitorInfoA(HMONITOR hMonitor, LPMONITORINFO lpmi) {
  * ========================================================================= */
 @interface ZPAppDelegate : NSObject <NSApplicationDelegate>
 - (void)onMenuItemTriggered:(NSMenuItem*)sender;
+- (void)onQuitMenuItem:(id)sender;
 @end
 
 @implementation ZPAppDelegate
 - (void)onMenuItemTriggered:(NSMenuItem*)sender {
-    if (g_main_hwnd) {
+    if (g_main_hwnd && zp_is_valid_hwnd(g_main_hwnd)) {
         SendMessageA(g_main_hwnd, WM_COMMAND, MAKEWPARAM((int)sender.tag, 0), 0);
     }
+}
+- (void)onQuitMenuItem:(id)sender {
+    (void)sender;
+    if (g_main_hwnd && zp_is_valid_hwnd(g_main_hwnd)) {
+        SendMessageA(g_main_hwnd, WM_CLOSE, 0, 0);
+    } else {
+        [NSApp terminate:nil];
+    }
+}
+- (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
+    (void)sender;
+    return NO;
 }
 @end
 
 static ZPAppDelegate *s_app_delegate = nil;
 
 extern int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine, int nCmdShow);
+extern void load_zuma_config(void);
+extern bool zupather_show_crash_report_from_file(const char *log_path);
+
+#ifndef ZP_MACOS_VERSION_STR
+#define ZP_MACOS_VERSION_STR "v0.6.2"
+#endif
 
 int main(int argc, char **argv) {
-    (void)argc; (void)argv;
+#if defined(__arm64__) || defined(__aarch64__)
+    const char *arch_label = "arm64";
+#else
+    const char *arch_label = "x86_64";
+#endif
+    for (int i = 1; i < argc; ++i) {
+        if (strcmp(argv[i], "--version") == 0 || strcmp(argv[i], "-v") == 0) {
+            printf("ZuPather %s (macOS %s)\n", ZP_MACOS_VERSION_STR, arch_label);
+            return 0;
+        }
+        if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
+            printf("ZuPather %s (macOS %s)\n", ZP_MACOS_VERSION_STR, arch_label);
+            printf("Usage: ZuPather [--version | -v] [--help | -h] [--crash-report <log_path>]\n");
+            return 0;
+        }
+    }
+
     ensure_nsapp();
     s_app_delegate = [[ZPAppDelegate alloc] init];
     [NSApp setDelegate:s_app_delegate];
+
+    if (argc >= 3 && strcmp(argv[1], "--crash-report") == 0) {
+        load_zuma_config();
+        zupather_show_crash_report_from_file(argv[2]);
+        return 0;
+    }
 
     return WinMain(NULL, NULL, (LPSTR)"", SW_SHOWNORMAL);
 }

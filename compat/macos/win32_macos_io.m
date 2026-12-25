@@ -2,7 +2,6 @@
 
 #import <Cocoa/Cocoa.h>
 #import <ImageIO/ImageIO.h>
-#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <execinfo.h>
 #include <limits.h>
 #include <signal.h>
@@ -126,10 +125,32 @@ BOOL zp_macos_move_file_ex_a(LPCSTR src, LPCSTR dst, DWORD flags) {
     return (rename(norm_src, norm_dst) == 0) ? TRUE : FALSE;
 }
 
+#undef remove
+int zp_macos_remove(const char *path) {
+    if (!path) return -1;
+    char norm[1024];
+    normalize_path_to_posix(path, norm, sizeof(norm));
+    return remove(norm);
+}
+
 DWORD GetModuleFileNameA(HMODULE hModule, LPSTR lpFilename, DWORD nSize) {
     (void)hModule;
     if (!lpFilename || nSize == 0) return 0;
     NSBundle *bundle = [NSBundle mainBundle];
+    NSString *bundlePath = [bundle bundlePath];
+    if (bundlePath && [bundlePath hasSuffix:@".app"]) {
+        NSString *parentDir = [bundlePath stringByDeletingLastPathComponent];
+        const char *parentC = [parentDir UTF8String];
+        if (parentC && parentC[0] && access(parentC, W_OK) == 0) {
+            snprintf(lpFilename, (size_t)nSize, "%s/ZuPather", parentC);
+            return (DWORD)strlen(lpFilename);
+        }
+        NSArray<NSString *> *supDirs = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+        NSString *appSup = (supDirs.count > 0) ? [supDirs.firstObject stringByAppendingPathComponent:@"ZuPather"] : [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Application Support/ZuPather"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:appSup withIntermediateDirectories:YES attributes:nil error:nil];
+        snprintf(lpFilename, (size_t)nSize, "%s/ZuPather", [appSup UTF8String]);
+        return (DWORD)strlen(lpFilename);
+    }
     NSString *path = [bundle executablePath];
     if (!path) path = [[NSProcessInfo processInfo] arguments].firstObject;
     if (!path) path = @"ZuPather";
@@ -434,10 +455,17 @@ void zp_macos_install_crash_handler(void) {
  * 5. Directory Search & Shell File Operations
  * ========================================================================= */
 typedef struct ZP_FIND_HANDLE {
-    DIR *dir;
-    char dir_path[1024];
-    char pattern[256];
+    char  dir_path[1024];
+    char **names;
+    int   count;
+    int   index;
 } ZP_FIND_HANDLE;
+
+static int cmp_find_names_ci(const void *a, const void *b) {
+    const char *sa = *(const char *const *)a;
+    const char *sb = *(const char *const *)b;
+    return strcasecmp(sa ? sa : "", sb ? sb : "");
+}
 
 static BOOL fill_find_data(const char *dir_path, const char *entry_name, LPWIN32_FIND_DATAA lpFindFileData) {
     if (!dir_path || !entry_name || !lpFindFileData) return FALSE;
@@ -483,42 +511,54 @@ HANDLE FindFirstFileA(LPCSTR lpFileName, LPWIN32_FIND_DATAA lpFindFileData) {
 
     ZP_FIND_HANDLE *h = (ZP_FIND_HANDLE*)calloc(1, sizeof(ZP_FIND_HANDLE));
     if (!h) { closedir(d); return INVALID_HANDLE_VALUE; }
-    h->dir = d;
-    strncpy(h->dir_path, dir_path, sizeof(h->dir_path) - 1);
-    strncpy(h->pattern, pattern, sizeof(h->pattern) - 1);
+    strncpy(h->dir_path, dir_path[0] ? dir_path : ".", sizeof(h->dir_path) - 1);
 
+    int cap = 0;
     struct dirent *ent;
     while ((ent = readdir(d)) != NULL) {
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
         if (strcmp(pattern, "*.*") == 0 || strcmp(pattern, "*") == 0 || fnmatch(pattern, ent->d_name, FNM_CASEFOLD) == 0) {
-            fill_find_data(h->dir_path, ent->d_name, lpFindFileData);
-            return (HANDLE)h;
+            if (h->count >= cap) {
+                int new_cap = (cap == 0) ? 32 : cap * 2;
+                char **nn = (char**)realloc(h->names, (size_t)new_cap * sizeof(char*));
+                if (!nn) break;
+                h->names = nn;
+                cap = new_cap;
+            }
+            h->names[h->count] = strdup(ent->d_name);
+            if (h->names[h->count]) h->count++;
         }
     }
-
     closedir(d);
-    free(h);
-    return INVALID_HANDLE_VALUE;
+
+    if (h->count == 0) {
+        free(h->names);
+        free(h);
+        return INVALID_HANDLE_VALUE;
+    }
+
+    if (h->count > 1) {
+        qsort(h->names, (size_t)h->count, sizeof(char*), cmp_find_names_ci);
+    }
+    h->index = 1;
+    fill_find_data(h->dir_path, h->names[0], lpFindFileData);
+    return (HANDLE)h;
 }
 
 BOOL FindNextFileA(HANDLE hFindFile, LPWIN32_FIND_DATAA lpFindFileData) {
     if (!hFindFile || hFindFile == INVALID_HANDLE_VALUE || !lpFindFileData) return FALSE;
     ZP_FIND_HANDLE *h = (ZP_FIND_HANDLE*)hFindFile;
-
-    struct dirent *ent;
-    while ((ent = readdir(h->dir)) != NULL) {
-        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
-        if (strcmp(h->pattern, "*.*") == 0 || strcmp(h->pattern, "*") == 0 || fnmatch(h->pattern, ent->d_name, FNM_CASEFOLD) == 0) {
-            return fill_find_data(h->dir_path, ent->d_name, lpFindFileData);
-        }
-    }
-    return FALSE;
+    if (h->index >= h->count) return FALSE;
+    return fill_find_data(h->dir_path, h->names[h->index++], lpFindFileData);
 }
 
 BOOL FindClose(HANDLE hFindFile) {
     if (!hFindFile || hFindFile == INVALID_HANDLE_VALUE) return FALSE;
     ZP_FIND_HANDLE *h = (ZP_FIND_HANDLE*)hFindFile;
-    if (h->dir) closedir(h->dir);
+    for (int i = 0; i < h->count; ++i) {
+        free(h->names[i]);
+    }
+    free(h->names);
     free(h);
     return TRUE;
 }
@@ -585,13 +625,14 @@ DWORD GetPrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lpDefa
     }
     if (!lpFileName || !lpAppName || !lpKeyName) return (DWORD)strlen(lpReturnedString);
 
-    FILE *f = fopen(lpFileName, "r");
+    FILE *f = zp_macos_fopen(lpFileName, "r");
     if (!f) return (DWORD)strlen(lpReturnedString);
 
     char line[1024];
     bool in_section = false;
     char target_section[256];
     snprintf(target_section, sizeof(target_section), "[%s]", lpAppName);
+    size_t target_len = strlen(target_section);
 
     while (fgets(line, sizeof(line), f)) {
         char *p = line;
@@ -599,8 +640,8 @@ DWORD GetPrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lpDefa
         if (*p == '[') {
             char *end = strchr(p, ']');
             if (end) {
-                size_t len = end - p + 1;
-                in_section = (strncasecmp(p, target_section, len) == 0);
+                size_t len = (size_t)(end - p + 1);
+                in_section = (len == target_len && strncasecmp(p, target_section, len) == 0);
             }
             continue;
         }
@@ -639,7 +680,7 @@ UINT GetPrivateProfileIntA(LPCSTR lpAppName, LPCSTR lpKeyName, INT nDefault, LPC
 
 BOOL WritePrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lpString, LPCSTR lpFileName) {
     if (!lpFileName || !lpAppName) return FALSE;
-    FILE *f = fopen(lpFileName, "r");
+    FILE *f = zp_macos_fopen(lpFileName, "r");
     char **lines = NULL;
     int line_count = 0;
     int section_idx = -1;
@@ -647,6 +688,7 @@ BOOL WritePrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lpStr
 
     char target_section[256];
     snprintf(target_section, sizeof(target_section), "[%s]", lpAppName);
+    size_t target_len = strlen(target_section);
 
     if (f) {
         char buf[1024];
@@ -658,7 +700,8 @@ BOOL WritePrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lpStr
             while (*p == ' ' || *p == '\t') p++;
             if (*p == '[') {
                 char *end = strchr(p, ']');
-                if (end && strncasecmp(p, target_section, end - p + 1) == 0) {
+                if (end && (size_t)(end - p + 1) == target_len &&
+                    strncasecmp(p, target_section, target_len) == 0) {
                     in_sec = true;
                     section_idx = line_count;
                 } else {
@@ -686,7 +729,7 @@ BOOL WritePrivateProfileStringA(LPCSTR lpAppName, LPCSTR lpKeyName, LPCSTR lpStr
         fclose(f);
     }
 
-    FILE *out = fopen(lpFileName, "w");
+    FILE *out = zp_macos_fopen(lpFileName, "w");
     if (!out) {
         for (int i = 0; i < line_count; ++i) free(lines[i]);
         free(lines);

@@ -1,8 +1,8 @@
 # Digital Signing, Verification & OS Trust Guide (`ZuPather`)
 
-Guide for configuring automated **SignPath Foundation** HSM Authenticode signing, **GitLab CI/CD** / **GitHub Actions** release pipelines, and OS trust submissions for **ZuPather**.
+Guide for configuring planned **SignPath Foundation** HSM Authenticode signing, **GitLab CI/CD** / **GitHub Actions** release pipelines, and OS trust verification for **ZuPather** across **Windows**, **Linux**, and **macOS**.
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+> **Status Note (SignPath Foundation):** **Planned / Pending Re-Application (not yet active).** Automated CI signing jobs are pre-wired and remain gated until the project meets SignPath Foundation's community visibility requirements and re-application is approved. Current Windows release binaries are unsigned and verified via SHA-256 + GPG2 `.asc`.
 
 ---
 
@@ -21,10 +21,12 @@ Configure the following secrets/variables in **GitLab** (`Settings -> CI/CD -> V
 
 ---
 
-## 2. Windows Trust (`SignPath Foundation` + Microsoft WDSI)
+## 2. Windows Trust (`SignPath Foundation` — Planned + Microsoft WDSI)
 
-### Step A — Apply to SignPath Foundation (Free Official Authenticode)
-1. Apply at **SignPath Foundation**: <https://signpath.org/> (link your **GitHub** / **GitLab** account).
+### Step A — SignPath Foundation Re-Application (Planned / Not Yet Active)
+> SignPath Foundation is **not yet active** for ZuPather (initial application was deferred pending community visibility / public activity signals). Until approved, official Windows binaries are unsigned and verified via `SHA256SUMS.txt` + GPG2 `.asc`.
+
+1. Apply / re-apply at **SignPath Foundation**: <https://signpath.org/> (link your **GitHub** / **GitLab** account).
 2. Submit **`https://github.com/rizkybayuu/ZuPather`** and/or **`https://gitlab.com/rizkybayuu/ZuPather`** (`project_slug: zupather`, `signing_policy_slug: release-signing`).
 3. Verify prerequisites already present in this repository:
    - OSI license: [`LICENSE.md`](../LICENSE.md) (GNU GPLv3)
@@ -37,11 +39,11 @@ Configure the following secrets/variables in **GitLab** (`Settings -> CI/CD -> V
    ```
 
 ### Step B — Clear Microsoft Defender Heuristics (Free WDSI)
-Submit every signed release `.exe` at **Microsoft Security Intelligence**: <https://www.microsoft.com/en-us/wdsi/filesubmission>
+Submit every release `.exe` at **Microsoft Security Intelligence**: <https://www.microsoft.com/en-us/wdsi/filesubmission>
 - Select **Software Developer** -> **Incorrectly detected as malware/PUA**.
 - Suggested description:
   ```text
-  ZuPather (https://github.com/rizkybayuu/ZuPather) is an open-source GPLv3 vector path editor, SVG/Adobe/Affinity converter, and level layout composer written in C11. It edits user-owned vector project files (.zupath), images, and local level XML/CURV .dat files only upon explicit user action. Zero telemetry, zero external credential reading, and zero background network activity. Built reproducibly in CI from public source and Authenticode-signed via SignPath Foundation.
+  ZuPather (https://github.com/rizkybayuu/ZuPather) is an open-source GPLv3 vector path editor, SVG/Adobe/Affinity converter, and level layout composer written in C11. It edits user-owned vector project files (.zupath), images, and local level XML/CURV .dat files only upon explicit user action. Zero telemetry, zero external credential reading, and zero background network activity. Built reproducibly in CI from public source (SignPath Foundation Authenticode signing planned / pending re-application).
   ```
 
 ---
@@ -57,15 +59,27 @@ Submit every signed release `.exe` at **Microsoft Security Intelligence**: <http
    sha256sum -c SHA256SUMS.txt
    gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
    cosign verify-blob \
-     --bundle ZuPather-v0.6.1.2-linux-x86_64-64bit.tar.gz.sigstore.json \
+     --bundle ZuPather-v0.6.2-linux-x86_64-64bit.tar.gz.sigstore.json \
      --certificate-oidc-issuer https://gitlab.com \
      --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" \
-     ZuPather-v0.6.1.2-linux-x86_64-64bit.tar.gz
+     ZuPather-v0.6.2-linux-x86_64-64bit.tar.gz
    ```
 3. Optional **Free Official Linux Store**: submit a **Flatpak** manifest referencing the public source repository to **Flathub** (<https://flathub.org/>) so desktop software centers (GNOME Software / KDE Discover) install verified signed builds automatically.
 
 ---
 
-## 4. Platform Support Note (macOS Deprecated)
+## 4. macOS Trust (`ZuPather-<tag>-macos-<arch>-64bit.tar.gz` & Ad-hoc Signing)
 
-Starting with **v0.6**, **macOS** support is **deprecated / unsupported** (legacy Cocoa source remains archived in `compat/macos/win32_macos_*` only; no official CI builds or code signing are maintained for macOS).
+Official macOS releases (`ZuPather.app` for **macOS 10.14+ Intel `x86_64`** and **macOS 11.0+ Apple Silicon `arm64`** through **macOS 26 Tahoe**) are built reproducibly via `compat/macos/build_macos.sh` with strict `otool -L` standalone dependency verification and signed locally with an **ad-hoc signature** (`codesign --force --deep --sign -`; Apple Developer ID notarization is not yet configured).
+
+Verify downloaded macOS bundles locally:
+```bash
+sha256sum -c SHA256SUMS.txt
+codesign --verify --deep --strict ZuPather.app
+```
+
+If macOS Gatekeeper blocks first launch of a browser-downloaded ad-hoc bundle, clear the quarantine attribute once:
+```bash
+xattr -dr com.apple.quarantine ZuPather.app
+open ZuPather.app
+```

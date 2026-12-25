@@ -1,22 +1,23 @@
 # Security & Code Signing Policy (`ZuPather`)
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+> **Code Signing Status (Windows):** **Planned / Pending Re-Application** — automated **SignPath Foundation** HSM Authenticode signing is configured in CI, but **not yet active**. Current Windows release binaries are unsigned (verify via SHA-256 checksums and GPG2 signatures). SignPath Foundation attribution applies once approved.
 
 ## Code Signing Policy
 
-### Scope of Signed Artifacts
+### Scope of Artifacts
 
-Official release binaries built from public source (`https://github.com/rizkybayuu/ZuPather` / `https://gitlab.com/rizkybayuu/ZuPather`) cover both actively supported desktop platforms (note: macOS is **deprecated / unsupported** starting v0.6):
+Official release binaries built from public source (`https://github.com/rizkybayuu/ZuPather` / `https://gitlab.com/rizkybayuu/ZuPather`) cover all three supported desktop platforms (**Windows**, **Linux**, and **macOS** — desktop-only, no iOS):
 
 | Platform | Artifact(s) | Signing Authority / Mechanism | Verification Details |
 | :--- | :--- | :--- | :--- |
-| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-<tag>-windows-x86-32bit.zip` (`ZuPather.exe` standalone zero-dependency C11 vector path & level composer) | **SignPath Foundation** (HSM Authenticode via automated CI) | Subject / Issuer: `SignPath Foundation`; compiled reproducibly from clean-room C11 sources with statically linked `libwebp`, `libzstd`, `zlib`, and `BearSSL`. |
+| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-<tag>-windows-x86-32bit.zip` (`ZuPather.exe` standalone zero-dependency C11 vector path & level composer) | **Planned:** SignPath Foundation (HSM Authenticode — *pending re-application, currently unsigned*); **Active:** SHA-256 + GPG2 `.asc` | Compiled reproducibly from clean-room C11 sources with statically linked `libwebp`, `libzstd`, `zlib`, and `BearSSL`. |
 | **Linux** (`x86_64`) | `ZuPather-<tag>-linux-x86_64-64bit.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **Sigstore `cosign`** (keyless CI OIDC `.sigstore.json`) + **GPG2** detached signature (`.asc`) | Verified against public CI OIDC identity and `SHA256SUMS.txt`. |
+| **macOS** (`x86_64` 10.14+ / `arm64` 11.0+) | `ZuPather-<tag>-macos-<arch>-64bit.tar.gz` (`ZuPather.app`) | **Ad-hoc local signature** (`codesign --sign -`, not Apple Developer ID notarized) + SHA-256 / GPG2 `.asc` | Verify with `codesign --verify --deep --strict ZuPather.app` and `sha256sum -c SHA256SUMS.txt`. |
 
 ### Build Provenance
 
 - Every official release binary is compiled exclusively from tagged commits or protected branches on automated **GitLab CI/CD** (`.gitlab-ci.yml`) and **GitHub Actions** (`.github/workflows/build.yml`) pipelines directly from public source in this repository.
-- Artifacts are transferred directly from CI build jobs to SignPath HSM without manual local tampering or third-party uploaders.
+- Once SignPath Foundation approval is granted, Windows artifacts will transfer directly from CI build jobs to SignPath HSM without manual local tampering or third-party uploaders.
 
 ### Team Roles & Access Control
 

@@ -11,7 +11,7 @@
 #include "zupather_state.h"
 #include "ui/clay.h"
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 #include <unistd.h>
 #include <sys/stat.h>
 #endif
@@ -139,6 +139,8 @@ static BOOL zer_detect_dark_mode(void) {
         }
         RegCloseKey(hKey);
     }
+#elif defined(__APPLE__)
+    if (zp_macos_is_system_dark_mode()) return TRUE;
 #elif defined(__linux__)
     const char *gtk = getenv("GTK_THEME");
     if (gtk && (strstr(gtk, "dark") || strstr(gtk, "Dark"))) return TRUE;
@@ -332,6 +334,9 @@ static void zer_copy_to_clipboard(HWND hwnd, const char *text) {
         GlobalFree(hMem);
     }
     if (crlf) free(crlf);
+#elif defined(__APPLE__)
+    (void)hwnd;
+    zp_macos_set_clipboard_text(text);
 #else
     (void)hwnd;
     extern BOOL zp_linux_set_clipboard_text(const char *text);
@@ -365,6 +370,8 @@ static bool zer_open_issue_url(HWND hwnd, bool is_github) {
         if (os_maj < 6u) max_url_bytes = 2000u;
     }
     const char *plat = "Windows";
+#elif defined(__APPLE__)
+    const char *plat = "macOS";
 #elif defined(__linux__)
     const char *plat = "Linux";
 #else

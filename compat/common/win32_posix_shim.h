@@ -1546,6 +1546,12 @@ BOOL      zp_macos_decode_image_memory(const void *buf, size_t len, int *out_w, 
 BOOL      zp_macos_encode_image_file(const char *path, int w, int h, const uint32_t *bgra, int format_type);
 BOOL      zp_macos_pick_folder(HWND hwndParent, char *out_path, size_t max_len);
 void      zp_macos_install_crash_handler(void);
+#if defined(__APPLE__)
+int       zp_macos_remove(const char *path);
+#define remove(p) zp_macos_remove(p)
+BOOL      zp_macos_set_clipboard_text(const char *text);
+BOOL      zp_macos_is_system_dark_mode(void);
+#endif
 
 /* =========================================================================
  * 8. Convenience Macro Aliases

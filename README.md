@@ -1,9 +1,9 @@
-# ZuPather (v0.6.1.2)
+# ZuPather (v0.6.2)
 
-> **Version:** 0.6.1.2 (Cross-Platform Windows & Linux Native Release — Win32 GDI & Linux GTK3/Cairo AppImage; *macOS deprecated starting v0.6*)  
+> **Version:** 0.6.2 (Cross-Platform Windows, Linux & macOS Native Release — Win32 GDI, Linux GTK3/Cairo AppImage & macOS Cocoa/CoreGraphics App; desktop-only, no iOS)  
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 & *ZuCompleluxe* Multi-Curve Framework  
 > **Project Scope:** High-Precision Vector Path Editor, Asset Composer & Direct-to-Engine Exporter  
-> **Core Language:** Pure C (C11 / Win32 GDI & Linux GTK3/Cairo)  
+> **Core Language:** Pure C (C11 / Win32 GDI, Linux GTK3/Cairo & macOS Cocoa/CoreGraphics)  
 > **Website:** [rizkybayuu.github.io/projects/ZuPather](https://rizkybayuu.github.io/projects/ZuPather)  
 > **Changelog:** [CHANGELOG.md](CHANGELOG.md)  
 > **Security & Signing Policy:** [SECURITY.md](SECURITY.md)  
@@ -11,7 +11,7 @@
 
 **ZuPather** is an open-source, high-precision visual vector path creation suite, level asset composer, and binary curve compiler engineered specifically for *Zuma Deluxe* (v1.0.0.1) and the extended *ZuCompleluxe* multi-curve engine. It bridges professional vector graphic design suites (such as **Affinity**, **Canva**, and **Adobe Illustrator**) with the proprietary binary curve format (`.dat`, `CURV`) required by the 2003 PopCap engine.
 
-Built entirely in standalone C11 using native Win32 GDI/User32 APIs on Windows and GTK3/Cairo/PangoCairo (`ZuPather.AppImage`) on Linux (*macOS deprecated starting v0.6*), ZuPather operates with zero Electron/Qt/.NET overhead, providing sub-pixel accuracy, real-time physics roll simulation, multi-layer visual composition, **ExtraVar (`when="..."` / `<Variant>`)** conditional level authoring (`ZuCompleluxe v0.8.1+`), and direct-to-game level synchronization.
+Built entirely in standalone C11 using native Win32 GDI/User32 APIs on Windows, GTK3/Cairo/PangoCairo (`ZuPather.AppImage`) on Linux, and Cocoa/CoreGraphics/CoreText/ImageIO (`ZuPather.app`) on macOS, ZuPather operates with zero Electron/Qt/.NET overhead, providing sub-pixel accuracy, real-time physics roll simulation, multi-layer visual composition, **ExtraVar (`when="..."` / `<Variant>`)** conditional level authoring (`ZuCompleluxe v0.8.1+`), and direct-to-game level synchronization.
 
 ---
 
@@ -30,9 +30,9 @@ In the *Zuma Deluxe* engine, rolling balls must traverse paths at a strictly uni
   ZuPather maintains an internal fractional accumulator during rasterization, guaranteeing **zero cumulative floating-point rounding drift** across thousands of waypoints.
 
 ### 2. Standalone Single-Binary Architecture (Zero External Dependencies)
-- **Native Win32 & Linux GTK3/Cairo Subsystems**: ZuPather compiles directly into a standalone binary (`~5 MB` on Windows, `~6 MB` `ZuPather.AppImage` on Linux; *macOS deprecated starting v0.6*) with zero third-party GUI framework overhead (no Electron, no Qt, no .NET runtime).
-- **Embedded Asset Pipeline**: All required UI fonts (Atkinson Hyperlegible, JetBrains Mono), graphical controls, and application icons are compiled directly into the executable via native resource scripts (`res/zupather.rc` on Windows and bundled `AppDir` resources on Linux).
-- **System-RAM 32-bit DIB Rendering & Streaming WebP Playback**: Persistent 32-bit DIB backbuffer compositing, 16:16 fixed-point direct software blitting/rotation, lightweight RIFF `ANMF` streaming animated WebP decoding with SSE2 compositing and automatic hibernation when hidden or paused, and lazy active-theme overlay masking deliver low-RAM zero-stall interaction on Windows XP SP3 through Windows 11 and Linux (`ZuPather.AppImage`).
+- **Native Win32, Linux GTK3/Cairo & macOS Cocoa/CoreGraphics Subsystems**: ZuPather compiles directly into a standalone binary (`~5 MB` on Windows, `~6 MB` `ZuPather.AppImage` on Linux, and a self-contained `ZuPather.app` bundle on macOS) with zero third-party GUI framework overhead (no Electron, no Qt, no .NET runtime).
+- **Embedded Asset Pipeline**: All required UI fonts (Atkinson Hyperlegible, JetBrains Mono), graphical controls, and application icons are compiled directly into the executable via native resource scripts (`res/zupather.rc` on Windows, bundled `AppDir` resources on Linux, and `Contents/Resources/` on macOS).
+- **System-RAM 32-bit DIB Rendering & Streaming WebP Playback**: Persistent 32-bit DIB backbuffer compositing, 16:16 fixed-point direct software blitting/rotation, lightweight RIFF `ANMF` streaming animated WebP decoding with SSE2 compositing and automatic hibernation when hidden or paused, and lazy active-theme overlay masking deliver low-RAM zero-stall interaction on Windows XP SP3 through Windows 11, Linux (`ZuPather.AppImage`), and macOS (`10.14+` Intel / `11.0+` Apple Silicon through `macOS 26 Tahoe`).
 
 ### 3. Non-Destructive Canvas Project Model (`.zupath`) & Live Layer Compositing
 - **Lossless Project State**: Working designs are stored as structured JSON projects (`.zupath`), preserving original Bézier control anchors, tangent handles, Frog shooter anchors, Treasure Point coin waypoints, Cutout overlays, Sprites, and background Alpha masks, including non-destructive **Replace Image...** artwork swapping on existing overlays.
@@ -54,7 +54,7 @@ In the *Zuma Deluxe* engine, rolling balls must traverse paths at a strictly uni
 
 ## Keyboard Shortcuts & Controls Reference
 
-ZuPather features a streamlined, context-sensitive hotkey architecture strictly adhering to the **One Function = One Shortcut** standard across both Windows and Linux (*macOS deprecated starting v0.6*).
+ZuPather features a streamlined, context-sensitive hotkey architecture strictly adhering to the **One Function = One Shortcut** standard across Windows, Linux, and macOS.
 
 All shortcuts are documented interactively inside the application's 6-card reference dialog via **Help -> Keyboard Shortcuts...** (or by pressing **`Ctrl + H`**), covering editing tools, curve submodes, **Views & Layers**, and numbered **Variants (When)** toggles.
 
@@ -162,9 +162,10 @@ ZuPather/
 │   │   ├── win32_linux_gdi.c
 │   │   ├── win32_linux_io.c
 │   │   └── win32_linux_user.c
-│   ├── macos/                    # Legacy macOS Cocoa/CoreGraphics backend (deprecated v0.6+)
+│   ├── macos/                    # Native macOS Cocoa/CoreGraphics backend & .app packager
 │   │   ├── README.md
 │   │   ├── build_macos.command
+│   │   ├── build_macos.sh
 │   │   ├── win32_macos_gdi.m
 │   │   ├── win32_macos_io.m
 │   │   └── win32_macos_user.m
@@ -243,14 +244,33 @@ Run in Terminal:
 ```bash
 bash compat/linux/build_linux.sh
 ```
-Builds and signs **`compat/linux/build/ZuPather.AppImage`** plus **`compat/linux/build/ZuPather-v0.6.1.2-linux-x86_64-64bit.tar.gz`** (and mirrors a ready-to-launch copy to `~/ZuPather-Linux/ZuPather.AppImage`). On non-exec/NTFS mounts, compilation automatically stages in `/tmp/zupather_linux_build` before publishing into `compat/linux/build/`.
+Builds and signs **`compat/linux/build/ZuPather.AppImage`** plus **`compat/linux/build/ZuPather-v0.6.2-linux-x86_64-64bit.tar.gz`** (and mirrors a ready-to-launch copy to `~/ZuPather-Linux/ZuPather.AppImage`). On non-exec/NTFS mounts, compilation automatically stages in `/tmp/zupather_linux_build` before publishing into `compat/linux/build/`.
 
-### 4. macOS Legacy Build (`compat/macos/build_macos.command`) *(Deprecated v0.6+)*
-Run in Terminal from repository root:
+### 4. macOS Native Build (`compat/macos/build_macos.sh`)
+Run in Terminal from repository root (requires CMake, Xcode Command Line Tools, `libwebp`, and `zstd`):
 ```bash
-bash compat/macos/build_macos.command --no-pause
+# Apple Silicon (arm64, min macOS 11.0)
+bash compat/macos/build_macos.sh --arm64
+
+# Intel (x86_64, min macOS 10.14)
+bash compat/macos/build_macos.sh --x86_64 --minos 10.14
+
+# Universal binary (arm64 + x86_64)
+bash compat/macos/build_macos.sh --universal
 ```
-Builds a native/universal macOS application bundle at **`compat/macos/build/ZuPather.app`** using Apple Clang and Cocoa/CoreGraphics frameworks.
+Builds, audits (`otool -L`), ad-hoc signs, and packages **`compat/macos/build/ZuPather.app`** plus **`compat/macos/build/ZuPather-v0.6.2-macos-<arch>-64bit.tar.gz`**. A direct Clang fallback script is also provided at `compat/macos/build_macos.command --no-pause`.
+
+---
+
+## Supported Operating Systems & Minimum / Maximum Specifications
+
+ZuPather targets **3 desktop operating systems only** (**Windows**, **Linux**, and **macOS** — no iOS/mobile build):
+
+| Operating System | Minimum Specification | Maximum / Latest Supported | Official Package |
+| :--- | :--- | :--- | :--- |
+| **Windows** (`x86` / `x64`) | **Windows XP SP3** (32-bit `x86`, non-SSE2 `i686`, zero non-system DLLs) | **Windows 11** (`x64` / WoW64) | `ZuPather-v0.6.2-windows-x86-32bit.zip` (`ZuPather.exe`) |
+| **Linux** (`x86_64`) | **64-bit `x86_64` distro with `GLIBC 2.35+`** (Ubuntu 22.04+, Debian 12+, Fedora 36+, Void, Arch, SteamOS) | **Current Rolling / Latest Linux `x86_64`** | `ZuPather-v0.6.2-linux-x86_64-64bit.tar.gz` (`ZuPather.AppImage`) |
+| **macOS** (`x86_64` / `arm64`) | **macOS 10.14 Mojave** (Intel `x86_64`) / **macOS 11.0 Big Sur** (Apple Silicon `arm64`) | **macOS 26 Tahoe** (`x86_64` & `arm64`) | `ZuPather-v0.6.2-macos-<arch>-64bit.tar.gz` (`ZuPather.app`) |
 
 ### Running Regression & Unit Tests
 ZuPather includes an automated test runner validating layout roundtrip integrity, word-boundary preservation, and curve safeguards:
@@ -305,17 +325,20 @@ ZuPather links and utilizes the following verified open-source libraries and typ
 
 ## Code Signing, Digital Signatures & Binary Verification
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). Full policy and OS trust verification instructions are documented in [SECURITY.md](SECURITY.md) and [docs/SIGNING_AND_TRUST.md](docs/SIGNING_AND_TRUST.md).
+> **Code Signing Status (Windows — SignPath Foundation):** **Planned / Pending Re-Application (not yet active).** Automated CI signing jobs are pre-wired in GitHub Actions and GitLab CI, but current Windows release binaries are unsigned while initial community-visibility criteria are met. Verify all downloads via `SHA256SUMS.txt` and GPG2 `.asc` signatures.
+
+Full policy and OS trust verification instructions are documented in [SECURITY.md](SECURITY.md) and [docs/SIGNING_AND_TRUST.md](docs/SIGNING_AND_TRUST.md).
 
 | Platform | Artifact | Signature Authority & Scheme | Fingerprint / Verification Command |
 | :--- | :--- | :--- | :--- |
-| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-v0.6.1.2-windows-x86-32bit.zip` (`ZuPather.exe`) | **SignPath Foundation** HSM Authenticode (GitLab CI / GitHub Actions) | `Get-AuthenticodeSignature .\ZuPather.exe` |
-| **Linux** (`x86_64`) | `ZuPather-v0.6.1.2-linux-x86_64-64bit.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **SHA-256**, **GPG2** (`.asc`, [KEYS.asc](KEYS.asc)), keyless **Sigstore `cosign`** (`.sigstore.json`) | `gpg --import KEYS.asc && sha256sum -c SHA256SUMS.txt && gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`<br>`cosign verify-blob --bundle ZuPather-v0.6.1.2-linux-x86_64-64bit.tar.gz.sigstore.json --certificate-oidc-issuer https://gitlab.com --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" ZuPather-v0.6.1.2-linux-x86_64-64bit.tar.gz` |
+| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-v0.6.2-windows-x86-32bit.zip` (`ZuPather.exe`) | **Planned:** SignPath Foundation HSM Authenticode (*pending re-application, currently unsigned*); **Active:** SHA-256 + GPG2 `.asc` | `gpg --import KEYS.asc && gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt` *(future: `Get-AuthenticodeSignature .\ZuPather.exe`)* |
+| **Linux** (`x86_64`) | `ZuPather-v0.6.2-linux-x86_64-64bit.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **SHA-256**, **GPG2** (`.asc`, [KEYS.asc](KEYS.asc)), keyless **Sigstore `cosign`** (`.sigstore.json`) | `gpg --import KEYS.asc && sha256sum -c SHA256SUMS.txt && gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt`<br>`cosign verify-blob --bundle ZuPather-v0.6.2-linux-x86_64-64bit.tar.gz.sigstore.json --certificate-oidc-issuer https://gitlab.com --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" ZuPather-v0.6.2-linux-x86_64-64bit.tar.gz` |
+| **macOS** (`x86_64` 10.14+ / `arm64` 11.0+) | `ZuPather-v0.6.2-macos-<arch>-64bit.tar.gz` (`ZuPather.app`) | **Ad-hoc signature** (`codesign --sign -`, not Apple Developer ID notarized) + **SHA-256** / **GPG2** (`.asc`) | `codesign --verify --deep --strict ZuPather.app`<br>`xattr -dr com.apple.quarantine ZuPather.app` *(first launch if downloaded via browser)* |
 
 **Security & Clean-Room Properties:**
 - **Official AppImage & Auto-Desktop Integration:** `ZuPather.AppImage` automatically registers `~/.local/share/applications/zupather.desktop` and `~/.local/share/icons/hicolor/256x256/apps/zupather.png` on launch, and verifies `ELF64` + `AI\x02` headers before atomic POSIX self-updates.
+- **Self-Contained macOS App Bundle:** `compat/macos/build_macos.sh` enforces strict `otool -L` auditing and ad-hoc signing across `Contents/MacOS/ZuPather` and any bundled `Contents/Frameworks/*.dylib`.
 - **Zero Telemetry & Clean-Room Only:** Zero bundled commercial game files, zero external credential reading, zero ad/analytics SDKs.
-- *(Note: **macOS** support is deprecated starting v0.6; legacy Cocoa sources remain archived in `compat/macos/win32_macos_*`.)*
 
 ---
 

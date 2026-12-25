@@ -2,7 +2,7 @@ name: Build ZuPather CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "test/*" ]
     tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
@@ -261,6 +261,41 @@ jobs:
           path: |
             compat/linux/build/ZuPather.AppImage
             compat/linux/build/ZuPather-*-linux-x86_64-64bit.tar.gz
+
+  build-macos:
+    name: macOS - Cocoa/CoreGraphics App (arm64, macOS 11.0+)
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Homebrew Dependencies
+        run: brew install cmake webp zstd
+
+      - name: Build & Package ZuPather.app (arm64)
+        run: bash compat/macos/build_macos.sh --arm64
+
+      - name: Verify Bundle, Linkage, Signature & CLI Version
+        run: |
+          APP="compat/macos/build/ZuPather.app"
+          BIN="$APP/Contents/MacOS/ZuPather"
+          PLIST="$APP/Contents/Info.plist"
+          file "$BIN"
+          otool -L "$BIN"
+          codesign --verify --deep --strict "$APP"
+          SHORT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+          echo "CFBundleShortVersionString=$SHORT_VER"
+          test "$SHORT_VER" = "0.6.2"
+          VER_OUT="$("$BIN" --version)"
+          echo "CLI --version: $VER_OUT"
+          test "$VER_OUT" = "ZuPather v0.6.2 (macOS arm64)"
+
+      - name: Upload macOS App Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZuPather-macOS-arm64
+          path: compat/macos/build/ZuPather-*-macos-arm64-64bit.tar.gz
 
   sign-windows-signpath:
     name: Sign Windows Binary (SignPath Foundation)

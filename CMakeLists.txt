@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 if(WIN32)
-    project(ZuPather VERSION 0.6.1.2 LANGUAGES C RC)
+    project(ZuPather VERSION 0.6.2 LANGUAGES C RC)
 elseif(APPLE)
-    project(ZuPather VERSION 0.6.1.2 LANGUAGES C OBJC)
+    project(ZuPather VERSION 0.6.2 LANGUAGES C OBJC)
 else()
-    project(ZuPather VERSION 0.6.1.2 LANGUAGES C)
+    project(ZuPather VERSION 0.6.2 LANGUAGES C)
 endif()
 
 set(CMAKE_C_STANDARD 11)
@@ -133,7 +133,12 @@ elseif(APPLE)
         "-framework CoreGraphics"
         "-framework CoreText"
         "-framework ImageIO"
-        "-framework UniformTypeIdentifiers"
+    )
+    add_custom_command(TARGET ZuPather POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_SOURCE_DIR}/assets"
+            "$<TARGET_FILE_DIR:ZuPather>/../Resources/assets"
+        COMMENT "Copying runtime assets into ZuPather.app/Contents/Resources/assets"
     )
 elseif(UNIX AND NOT APPLE)
     find_package(PkgConfig REQUIRED)
