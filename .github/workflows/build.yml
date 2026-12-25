@@ -2,7 +2,7 @@ name: Build ZuPather CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [ "main", "test/*" ]
     tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
