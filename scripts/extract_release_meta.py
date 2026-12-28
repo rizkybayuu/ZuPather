@@ -7,7 +7,7 @@ import re
 import sys
 
 RELEASE_SUBTITLES = {
-    "0.6.2": "macOS Native Support Restored (10.14-26), Cocoa Parity Fixes & 3-OS Desktop CI",
+    "0.7": "macOS Native Support Restored (10.14-26), Cocoa Parity Fixes & 3-OS Desktop CI",
     "0.6.1.2": "CCW Skull Rotation Engine Parity (Zuma Deluxe, ZuCompleluxe & Zuma's Revenge)",
     "0.6.1.1": "Portable GLIBC 2.35 Linux AppImage, Automated GLIBC CI Gate & Uniform Release Packaging",
     "0.6.1": "3D Rolling Balls, Uncapped Streaming WebP Export, Conflict-Free Shortcuts & Complete Views Settings",

@@ -59,10 +59,10 @@ Submit every release `.exe` at **Microsoft Security Intelligence**: <https://www
    sha256sum -c SHA256SUMS.txt
    gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
    cosign verify-blob \
-     --bundle ZuPather-v0.6.2-linux-x86_64-64bit.tar.gz.sigstore.json \
+     --bundle ZuPather-v0.7-linux-x86_64-64bit.tar.gz.sigstore.json \
      --certificate-oidc-issuer https://gitlab.com \
      --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" \
-     ZuPather-v0.6.2-linux-x86_64-64bit.tar.gz
+     ZuPather-v0.7-linux-x86_64-64bit.tar.gz
    ```
 3. Optional **Free Official Linux Store**: submit a **Flatpak** manifest referencing the public source repository to **Flathub** (<https://flathub.org/>) so desktop software centers (GNOME Software / KDE Discover) install verified signed builds automatically.
 

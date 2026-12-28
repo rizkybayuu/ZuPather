@@ -3607,7 +3607,7 @@ extern void load_zuma_config(void);
 extern bool zupather_show_crash_report_from_file(const char *log_path);
 
 #ifndef ZP_MACOS_VERSION_STR
-#define ZP_MACOS_VERSION_STR "v0.6.2"
+#define ZP_MACOS_VERSION_STR "v0.7"
 #endif
 
 int main(int argc, char **argv) {

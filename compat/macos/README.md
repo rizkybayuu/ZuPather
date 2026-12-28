@@ -19,7 +19,7 @@ bash compat/macos/build_macos.sh --universal
 
 Outputs:
 - `compat/macos/build/ZuPather.app` (ad-hoc signed, self-contained bundle with `otool -L` audit)
-- `compat/macos/build/ZuPather-v0.6.2-macos-<arch>-64bit.tar.gz`
+- `compat/macos/build/ZuPather-v0.7-macos-<arch>-64bit.tar.gz`
 
 You can pass `--deps-prefix <dir>` when linking against custom static `libwebp`/`zstd` builds (for example when targeting `macOS 10.14` from a newer host).
 

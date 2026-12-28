@@ -5,14 +5,14 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.2] - 2026-12-28
+## [0.7] - 2026-12-28
 
 ### Added
 - **ZuLauncher Synced Linked-Folder Mode & Layered Asset Resolution (`src/zupather_state.{h,c}`, `src/layout_editor.c`, `src/level_io.c`, `src/dialog_modals.c`, `src/ui/zupather_clay.{h,c}`)**:
   - Auto-detects ZuLauncher host environments (`ZULAUNCHER_ROOT` or parent directory walk up to 4 levels), adds a 2-mode **Link Mode** selector in Settings (**ZuLauncher (Synced)** with an `extras/mods/*` **Mod Target** dropdown vs **External Zuma Folder**), and persists both modes independently in `canvas/zupathconf.inf` (`LinkMode`, `ZuLauncherMod`, `ExternalLevelsDir`, `ExternalRootDir`).
   - Resolves sprites (`SMALLFROGonPAD`, `COIN`, balls, skull, `_baSymbol`, `_ballalpha`), dual manifests (`properties/resources.xml` + `properties/resources_extra.xml`), `cached_images/`, and `layout.xml` across the full layered stack (`Mod -> Patch -> Vanilla Base`).
 - **Native macOS Support (`macOS 10.14+` Intel `x86_64` & `macOS 11.0+` Apple Silicon `arm64`, up to `macOS 26 Tahoe`) (`compat/macos/win32_macos_{gdi,user,io}.m`, `compat/common/win32_posix_shim.h`, `compat/macos/build_macos.sh`, `CMakeLists.txt`, `.github/workflows/build.yml`)**:
-  - Restored full desktop macOS support using the native Cocoa, CoreGraphics, CoreText, and ImageIO backend (`ZuPather.app`) with an in-window menu bar, keyboard shortcuts, owned modal parent handling, and the `compat/macos/build_macos.sh` CMake packager (`--arm64`, `--x86_64`, `--universal`, `--minos`, `--deps-prefix`), automated `Info.plist` HiDPI/version stamping, non-system `.dylib` bundling with a strict `otool -L` audit gate, and ad-hoc code signing producing `ZuPather-v0.6.2-macos-<arch>-64bit.tar.gz`.
+  - Restored full desktop macOS support using the native Cocoa, CoreGraphics, CoreText, and ImageIO backend (`ZuPather.app`) with an in-window menu bar, keyboard shortcuts, owned modal parent handling, and the `compat/macos/build_macos.sh` CMake packager (`--arm64`, `--x86_64`, `--universal`, `--minos`, `--deps-prefix`), automated `Info.plist` HiDPI/version stamping, non-system `.dylib` bundling with a strict `otool -L` audit gate, and ad-hoc code signing producing `ZuPather-v0.7-macos-<arch>-64bit.tar.gz`.
   - Added the `build-macos` GitHub Actions CI job (`macos-26`, `arm64`) verifying bundle metadata, standalone library linkage, `codesign --verify --deep --strict`, and `--version` execution.
   - Added `--version`/`-v`, `--help`/`-h`, and `--crash-report <log_path>` CLI flag handling on macOS.
 - **Dual-Manifest (`resources_extra.xml` -> `resources.xml`) Asset Resolution (`src/zupather_state.{h,c}`, `src/layout_editor.c`)**:
@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Cross-Platform Glue, Updater & Release Metadata (`src/zupather_error_report.c`, `src/zupather_state.c`, `src/dialog_modals.c`, `src/zupather_state.h`, `res/zupather.rc`, `compat/linux/build_linux.sh`, `compat/macos/build_macos.command`, `scripts/extract_release_meta.py`, `.gitlab-ci.yml`)**:
-  - Added macOS system Dark Mode detection, native clipboard export, crash reporter platform labeling (`macOS`), and architecture-aware macOS release asset scoring (`arm64` / `x86_64` / `universal`), and bumped version metadata from `v0.6.1.2` to `v0.6.2`.
+  - Added macOS system Dark Mode detection, native clipboard export, crash reporter platform labeling (`macOS`), and architecture-aware macOS release asset scoring (`arm64` / `x86_64` / `universal`), and bumped version metadata from `v0.6.1.2` to `v0.7`.
 - **SignPath Foundation Status Clarification (`README.md`, `SECURITY.md`, `docs/SIGNING_AND_TRUST.md`)**:
   - Clarified that **SignPath Foundation** HSM Authenticode signing for Windows is **planned / pending re-application** (not currently active); Windows releases currently remain unsigned and are verified via SHA-256 checksums and GPG2 signatures.
 
