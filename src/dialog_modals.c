@@ -13783,6 +13783,12 @@ typedef struct {
     HWND hwnd_chk_animate_media;
     HWND hwnd_chk_use_zuma_assets;
     HWND hwnd_btn_change_zuma;
+    HWND hwnd_combo_link_mode;
+    HWND hwnd_combo_zl_mod;
+    ZumaLinkMode link_mode_val;
+    char zl_mod_names[64][128];
+    int zl_mod_count;
+    int zl_mod_sel_idx;
     HWND hwnd_combo_safeguard;
     HWND hwnd_chk_mute_session;
     HWND hwnd_chk_mute_perm;
@@ -14191,7 +14197,8 @@ static void settings_refresh_safeguards_ui(HWND hwnd, SettingsModalData *data) {
 static void settings_compute_clay_in_view(const SettingsModalData *data, ZupatherClaySettingsLayout *clay, int *out_dy) {
     int cw = (data && data->view_w > 0) ? data->view_w : SETTINGS_DIALOG_W;
     int layout_w = cw - ((data && data->max_scroll > 0) ? 8 : 0);
-    zupather_clay_layout_settings(layout_w, 0, clay);
+    bool is_zl = (data && g_zulauncher_detected && data->link_mode_val == ZUMA_LINK_ZULAUNCHER);
+    zupather_clay_layout_settings(layout_w, 0, g_zulauncher_detected, is_zl, clay);
     int dy = 8 - clay->rc_card_perf.top - (data ? data->scroll_y : 0);
     if (out_dy) *out_dy = dy;
 }
@@ -14244,7 +14251,36 @@ static void settings_reposition_scroll_children(SettingsModalData *data) {
     MOVE_COMBO(data->hwnd_combo_theme, clay.rc_combo_theme);
     MOVE_COMBO(data->hwnd_combo_auto_update, clay.rc_combo_auto_update);
     MOVE_CHILD(data->hwnd_chk_use_zuma_assets, clay.rc_chk_use_zuma_assets);
-    MOVE_CHILD(data->hwnd_btn_change_zuma, clay.rc_btn_change_zuma);
+    if (g_zulauncher_detected) {
+        bool is_zl = (data->link_mode_val == ZUMA_LINK_ZULAUNCHER);
+        if (data->hwnd_combo_link_mode) {
+            ShowWindow(data->hwnd_combo_link_mode, SW_SHOW);
+            SetWindowPos(data->hwnd_combo_link_mode, NULL,
+                         clay.rc_combo_link_mode.left, clay.rc_combo_link_mode.top + dy,
+                         clay.rc_combo_link_mode.right - clay.rc_combo_link_mode.left, 24,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (data->hwnd_combo_zl_mod) {
+            ShowWindow(data->hwnd_combo_zl_mod, is_zl ? SW_SHOW : SW_HIDE);
+            if (is_zl) {
+                SetWindowPos(data->hwnd_combo_zl_mod, NULL,
+                             clay.rc_combo_zl_mod.left, clay.rc_combo_zl_mod.top + dy,
+                             clay.rc_combo_zl_mod.right - clay.rc_combo_zl_mod.left, 24,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        if (data->hwnd_btn_change_zuma) {
+            ShowWindow(data->hwnd_btn_change_zuma, is_zl ? SW_HIDE : SW_SHOW);
+            if (!is_zl) MOVE_CHILD(data->hwnd_btn_change_zuma, clay.rc_btn_change_zuma);
+        }
+    } else {
+        if (data->hwnd_combo_link_mode) ShowWindow(data->hwnd_combo_link_mode, SW_HIDE);
+        if (data->hwnd_combo_zl_mod) ShowWindow(data->hwnd_combo_zl_mod, SW_HIDE);
+        if (data->hwnd_btn_change_zuma) {
+            ShowWindow(data->hwnd_btn_change_zuma, SW_SHOW);
+            MOVE_CHILD(data->hwnd_btn_change_zuma, clay.rc_btn_change_zuma);
+        }
+    }
 
     MOVE_CHILD(data->hwnd_chk_show_grid, clay.rc_chk_show_grid);
     MOVE_CHILD(data->hwnd_chk_rolling_balls, clay.rc_chk_rolling_balls);
@@ -14290,6 +14326,8 @@ static void settings_invalidate_scroll_children(const SettingsModalData *data) {
         data->hwnd_chk_colorblind,
         data->hwnd_chk_animate_media,
         data->hwnd_chk_use_zuma_assets,
+        data->hwnd_combo_link_mode,
+        data->hwnd_combo_zl_mod,
         data->hwnd_btn_change_zuma,
         data->hwnd_combo_safeguard,
         data->hwnd_chk_mute_session,
@@ -14469,21 +14507,59 @@ static LRESULT CALLBACK SettingsScrollViewWndProc(HWND hwnd, UINT msg, WPARAM wP
             SelectObject(mem_dc, g_font_primary_regular);
             RECT rc_lt = SHIFT_RC(clay.rc_lbl_theme);
             RECT rc_la = SHIFT_RC(clay.rc_lbl_auto_update);
-            RECT rc_lz = SHIFT_RC(clay.rc_lbl_zuma_dir);
             DrawTextA(mem_dc, "Theme:", -1, &rc_lt, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
             DrawTextA(mem_dc, "Auto-Update:", -1, &rc_la, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-            DrawTextA(mem_dc, "Zuma Folder:", -1, &rc_lz, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
-            char zuma_disp[MAX_PATH];
-            if (g_has_zuma_dir && g_zuma_levels_dir[0]) {
-                snprintf(zuma_disp, sizeof(zuma_disp), "%s", g_zuma_levels_dir);
+            if (g_zulauncher_detected) {
+                RECT rc_lm = SHIFT_RC(clay.rc_lbl_link_mode);
+                DrawTextA(mem_dc, "Link Mode:", -1, &rc_lm, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+                if (data->link_mode_val == ZUMA_LINK_ZULAUNCHER) {
+                    RECT rc_lmod = SHIFT_RC(clay.rc_lbl_zl_mod);
+                    DrawTextA(mem_dc, "Mod Target:", -1, &rc_lmod, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+                    char info_buf[MAX_PATH + 128];
+                    const char *mname = (data->zl_mod_sel_idx > 0 && data->zl_mod_sel_idx <= data->zl_mod_count)
+                        ? data->zl_mod_names[data->zl_mod_sel_idx - 1]
+                        : "Vanilla Base";
+                    if (g_zulauncher_patch[0]) {
+                        snprintf(info_buf, sizeof(info_buf), "Active: %s (+ Patch: %s)", mname, g_zulauncher_patch);
+                    } else {
+                        snprintf(info_buf, sizeof(info_buf), "Active: %s", mname);
+                    }
+                    SetTextColor(mem_dc, th->text_accent_green);
+                    SelectObject(mem_dc, g_font_mono_regular);
+                    RECT rc_info = SHIFT_RC(clay.rc_txt_zl_info);
+                    DrawTextA(mem_dc, info_buf, -1, &rc_info, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS | DT_NOPREFIX);
+                } else {
+                    RECT rc_lz = SHIFT_RC(clay.rc_lbl_zuma_dir);
+                    DrawTextA(mem_dc, "Zuma Folder:", -1, &rc_lz, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+                    char zuma_disp[MAX_PATH];
+                    if (g_zuma_ext_levels_dir[0]) {
+                        snprintf(zuma_disp, sizeof(zuma_disp), "%s", g_zuma_ext_levels_dir);
+                    } else {
+                        snprintf(zuma_disp, sizeof(zuma_disp), "(No external Zuma folder configured)");
+                    }
+                    SetTextColor(mem_dc, g_zuma_ext_levels_dir[0] ? th->text_accent_green : th->text_secondary);
+                    SelectObject(mem_dc, g_font_mono_regular);
+                    RECT rc_tz = SHIFT_RC(clay.rc_txt_zuma_dir);
+                    DrawTextA(mem_dc, zuma_disp, -1, &rc_tz, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS | DT_NOPREFIX);
+                }
             } else {
-                snprintf(zuma_disp, sizeof(zuma_disp), "(No Zuma folder configured)");
+                RECT rc_lz = SHIFT_RC(clay.rc_lbl_zuma_dir);
+                DrawTextA(mem_dc, "Zuma Folder:", -1, &rc_lz, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+
+                char zuma_disp[MAX_PATH];
+                if (g_has_zuma_dir && g_zuma_levels_dir[0]) {
+                    snprintf(zuma_disp, sizeof(zuma_disp), "%s", g_zuma_levels_dir);
+                } else {
+                    snprintf(zuma_disp, sizeof(zuma_disp), "(No Zuma folder configured)");
+                }
+                SetTextColor(mem_dc, (g_has_zuma_dir && g_zuma_levels_dir[0]) ? th->text_accent_green : th->text_secondary);
+                SelectObject(mem_dc, g_font_mono_regular);
+                RECT rc_tz = SHIFT_RC(clay.rc_txt_zuma_dir);
+                DrawTextA(mem_dc, zuma_disp, -1, &rc_tz, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS | DT_NOPREFIX);
             }
-            SetTextColor(mem_dc, (g_has_zuma_dir && g_zuma_levels_dir[0]) ? th->text_accent_green : th->text_secondary);
-            SelectObject(mem_dc, g_font_mono_regular);
-            RECT rc_tz = SHIFT_RC(clay.rc_txt_zuma_dir);
-            DrawTextA(mem_dc, zuma_disp, -1, &rc_tz, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_PATH_ELLIPSIS | DT_NOPREFIX);
 
             /* Card 4: VIEWS & LAYER VISIBILITY */
             draw_settings_card(mem_dc, clay.rc_card_views.left, clay.rc_card_views.top + dy,
@@ -14560,7 +14636,9 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
             if (data->view_h < 200) data->view_h = 200;
 
             ZupatherClaySettingsLayout clay_probe;
-            zupather_clay_layout_settings(cli_w, 0, &clay_probe);
+            zupather_clay_layout_settings(cli_w, 0, g_zulauncher_detected,
+                                          g_zulauncher_detected && data->link_mode_val == ZUMA_LINK_ZULAUNCHER,
+                                          &clay_probe);
             data->cards_content_h = clay_probe.cards_total_height;
             data->max_scroll = (data->cards_content_h > data->view_h) ? (data->cards_content_h - data->view_h) : 0;
             if (data->scroll_y < 0) data->scroll_y = 0;
@@ -14672,8 +14750,42 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                      "Use Assets from Linked Zuma Folder",
                      clay.rc_chk_use_zuma_assets, &data->use_zuma_assets);
 
+            if (g_zulauncher_detected) {
+                data->hwnd_combo_link_mode = CreateWindowA(
+                    "COMBOBOX", "",
+                    WS_CHILD | WS_VISIBLE | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
+                    clay.rc_combo_link_mode.left, clay.rc_combo_link_mode.top + dy,
+                    clay.rc_combo_link_mode.right - clay.rc_combo_link_mode.left, 100,
+                    card_parent, (HMENU)ID_SETTINGS_COMBO_LINK_MODE, hinst, NULL
+                );
+                SendMessage(data->hwnd_combo_link_mode, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
+                SetWindowLongPtrA(data->hwnd_combo_link_mode, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
+                SendMessageA(data->hwnd_combo_link_mode, CB_ADDSTRING, 0, (LPARAM)"ZuLauncher (Synced)");
+                SendMessageA(data->hwnd_combo_link_mode, CB_ADDSTRING, 0, (LPARAM)"External Zuma Folder");
+                SendMessage(data->hwnd_combo_link_mode, CB_SETCURSEL,
+                            (data->link_mode_val == ZUMA_LINK_ZULAUNCHER) ? 0 : 1, 0);
+                apply_control_dark_mode(data->hwnd_combo_link_mode, is_dark);
+
+                data->hwnd_combo_zl_mod = CreateWindowA(
+                    "COMBOBOX", "",
+                    WS_CHILD | (data->link_mode_val == ZUMA_LINK_ZULAUNCHER ? WS_VISIBLE : 0) | CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS | WS_VSCROLL | WS_TABSTOP,
+                    clay.rc_combo_zl_mod.left, clay.rc_combo_zl_mod.top + dy,
+                    clay.rc_combo_zl_mod.right - clay.rc_combo_zl_mod.left, 220,
+                    card_parent, (HMENU)ID_SETTINGS_COMBO_ZL_MOD, hinst, NULL
+                );
+                SendMessage(data->hwnd_combo_zl_mod, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
+                SetWindowLongPtrA(data->hwnd_combo_zl_mod, GWLP_WNDPROC, (LONG_PTR)SettingsThemedComboSubclassProc);
+                SendMessageA(data->hwnd_combo_zl_mod, CB_ADDSTRING, 0, (LPARAM)"(Vanilla / Base Game)");
+                for (int mi = 0; mi < data->zl_mod_count; ++mi) {
+                    SendMessageA(data->hwnd_combo_zl_mod, CB_ADDSTRING, 0, (LPARAM)data->zl_mod_names[mi]);
+                }
+                SendMessage(data->hwnd_combo_zl_mod, CB_SETCURSEL, data->zl_mod_sel_idx, 0);
+                apply_control_dark_mode(data->hwnd_combo_zl_mod, is_dark);
+            }
+
             data->hwnd_btn_change_zuma = CreateWindowA(
-                "BUTTON", "Change...", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
+                "BUTTON", "Change...",
+                WS_CHILD | ((!g_zulauncher_detected || data->link_mode_val != ZUMA_LINK_ZULAUNCHER) ? WS_VISIBLE : 0) | BS_OWNERDRAW | WS_TABSTOP,
                 clay.rc_btn_change_zuma.left, clay.rc_btn_change_zuma.top + dy,
                 clay.rc_btn_change_zuma.right - clay.rc_btn_change_zuma.left,
                 clay.rc_btn_change_zuma.bottom - clay.rc_btn_change_zuma.top,
@@ -14765,7 +14877,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_MEASUREITEM: {
             LPMEASUREITEMSTRUCT mis = (LPMEASUREITEMSTRUCT)lParam;
-            if (mis->CtlType == ODT_COMBOBOX && (mis->CtlID == ID_SETTINGS_COMBO_THEME || mis->CtlID == ID_SETTINGS_COMBO_AUTO_UPDATE || mis->CtlID == ID_SETTINGS_COMBO_SAFEGUARD_RULE)) {
+            if (mis->CtlType == ODT_COMBOBOX && (mis->CtlID == ID_SETTINGS_COMBO_THEME || mis->CtlID == ID_SETTINGS_COMBO_AUTO_UPDATE || mis->CtlID == ID_SETTINGS_COMBO_SAFEGUARD_RULE || mis->CtlID == ID_SETTINGS_COMBO_LINK_MODE || mis->CtlID == ID_SETTINGS_COMBO_ZL_MOD)) {
                 mis->itemHeight = 18;
                 return TRUE;
             }
@@ -14857,7 +14969,7 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
 
         case WM_DRAWITEM: {
             LPDRAWITEMSTRUCT dis = (LPDRAWITEMSTRUCT)lParam;
-            if (dis->CtlType == ODT_COMBOBOX && (dis->CtlID == ID_SETTINGS_COMBO_THEME || dis->CtlID == ID_SETTINGS_COMBO_AUTO_UPDATE || dis->CtlID == ID_SETTINGS_COMBO_SAFEGUARD_RULE)) {
+            if (dis->CtlType == ODT_COMBOBOX && (dis->CtlID == ID_SETTINGS_COMBO_THEME || dis->CtlID == ID_SETTINGS_COMBO_AUTO_UPDATE || dis->CtlID == ID_SETTINGS_COMBO_SAFEGUARD_RULE || dis->CtlID == ID_SETTINGS_COMBO_LINK_MODE || dis->CtlID == ID_SETTINGS_COMBO_ZL_MOD)) {
                 if (dis->itemID == (UINT)-1) return TRUE;
                 bool is_dark = (g_current_theme == THEME_DARK);
                 bool is_sel = (dis->itemState & ODS_SELECTED) != 0;
@@ -14960,12 +15072,14 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     in_sv = (PtInRect(&rc_sv_scr, pt_scr) != 0);
                 }
                 if (in_sv) {
-                    HWND combos[3] = {
+                    HWND combos[5] = {
                         data->hwnd_combo_theme,
                         data->hwnd_combo_auto_update,
+                        data->hwnd_combo_link_mode,
+                        data->hwnd_combo_zl_mod,
                         data->hwnd_combo_safeguard
                     };
-                    for (int i = 0; i < 3; ++i) {
+                    for (int i = 0; i < 5; ++i) {
                         HWND c = combos[i];
                         if (c && SendMessageA(c, CB_GETDROPPEDSTATE, 0, 0) != 0) {
                             break; /* Do not steal wheel while a dropdown list is open */
@@ -15070,6 +15184,8 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                         bool new_dark = (sel == 1) || (sel == 2 && is_system_dark_mode()) || (sel == 0 ? false : (g_current_theme == THEME_DARK));
                         apply_control_dark_mode(data->hwnd_combo_theme, new_dark);
                         apply_control_dark_mode(data->hwnd_combo_auto_update, new_dark);
+                        if (data->hwnd_combo_link_mode) apply_control_dark_mode(data->hwnd_combo_link_mode, new_dark);
+                        if (data->hwnd_combo_zl_mod) apply_control_dark_mode(data->hwnd_combo_zl_mod, new_dark);
                         apply_control_dark_mode(data->hwnd_combo_safeguard, new_dark);
                         apply_control_dark_mode(data->hwnd_edit_undo_limit, new_dark);
                         update_window_theme_attributes(hwnd, new_dark);
@@ -15084,6 +15200,30 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     if (sel >= 0 && sel <= 2) {
                         data->auto_update_mode_val = (AutoUpdateMode)sel;
                         InvalidateRect(data->hwnd_combo_auto_update, NULL, TRUE);
+                    }
+                }
+            } else if (cmd == ID_SETTINGS_COMBO_LINK_MODE) {
+                if (HIWORD(wParam) == CBN_SELCHANGE && data && g_zulauncher_detected) {
+                    int sel = (int)SendMessage(data->hwnd_combo_link_mode, CB_GETCURSEL, 0, 0);
+                    data->link_mode_val = (sel == 0) ? ZUMA_LINK_ZULAUNCHER : ZUMA_LINK_EXTERNAL;
+                    ZupatherClaySettingsLayout clay_recalc;
+                    zupather_clay_layout_settings(data->view_w > 0 ? data->view_w : SETTINGS_DIALOG_W, 0,
+                                                  true, data->link_mode_val == ZUMA_LINK_ZULAUNCHER, &clay_recalc);
+                    data->cards_content_h = clay_recalc.cards_total_height;
+                    data->max_scroll = (data->cards_content_h > data->view_h) ? (data->cards_content_h - data->view_h) : 0;
+                    if (data->scroll_y > data->max_scroll) data->scroll_y = data->max_scroll;
+                    settings_reposition_scroll_children(data);
+                    if (data->hwnd_scroll_view) InvalidateRect(data->hwnd_scroll_view, NULL, TRUE);
+                    settings_invalidate_scroll_children(data);
+                    InvalidateRect(hwnd, NULL, TRUE);
+                }
+            } else if (cmd == ID_SETTINGS_COMBO_ZL_MOD) {
+                if (HIWORD(wParam) == CBN_SELCHANGE && data && g_zulauncher_detected) {
+                    int sel = (int)SendMessage(data->hwnd_combo_zl_mod, CB_GETCURSEL, 0, 0);
+                    if (sel >= 0 && sel <= data->zl_mod_count) {
+                        data->zl_mod_sel_idx = sel;
+                        if (data->hwnd_scroll_view) InvalidateRect(data->hwnd_scroll_view, NULL, TRUE);
+                        InvalidateRect(data->hwnd_combo_zl_mod, NULL, TRUE);
                     }
                 }
             } else if (cmd == ID_SETTINGS_COMBO_SAFEGUARD_RULE) {
@@ -15146,6 +15286,12 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                 if (!IsWindow(hwnd)) return 0;
                 if (data) {
                     g_use_zuma_assets = data->use_zuma_assets;
+                    data->link_mode_val = g_zuma_link_mode;
+                    if (data->hwnd_combo_link_mode) {
+                        SendMessage(data->hwnd_combo_link_mode, CB_SETCURSEL,
+                                    (data->link_mode_val == ZUMA_LINK_ZULAUNCHER) ? 0 : 1, 0);
+                    }
+                    settings_reposition_scroll_children(data);
                 }
                 reload_all_game_assets();
                 if (g_hwnd_main && IsWindow(g_hwnd_main)) {
@@ -15171,6 +15317,12 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     data->colorblind_mode = false;
                     data->animate_media = true;
                     data->use_zuma_assets = true;
+                    data->link_mode_val = g_zulauncher_detected ? ZUMA_LINK_ZULAUNCHER : ZUMA_LINK_EXTERNAL;
+                    if (data->hwnd_combo_link_mode) {
+                        SendMessage(data->hwnd_combo_link_mode, CB_SETCURSEL,
+                                    (data->link_mode_val == ZUMA_LINK_ZULAUNCHER) ? 0 : 1, 0);
+                    }
+                    settings_reposition_scroll_children(data);
                     data->theme_pref_val = THEME_PREF_SYSTEM;
                     if (data->hwnd_combo_theme) {
                         SendMessage(data->hwnd_combo_theme, CB_SETCURSEL, (WPARAM)THEME_PREF_SYSTEM, 0);
@@ -15238,9 +15390,28 @@ static LRESULT CALLBACK SettingsModalWndProc(HWND hwnd, UINT msg, WPARAM wParam,
                     hibernate_hidden_or_paused_media(g_animate_media, !g_animate_media);
 
                     bool old_use_assets = g_use_zuma_assets;
+                    ZumaLinkMode old_link_mode = g_zuma_link_mode;
+                    char old_zl_mod[128];
+                    strncpy(old_zl_mod, g_zulauncher_mod, sizeof(old_zl_mod) - 1);
+                    old_zl_mod[sizeof(old_zl_mod) - 1] = '\0';
+
                     g_use_zuma_assets = data->use_zuma_assets;
-                    if (old_use_assets != g_use_zuma_assets || g_use_zuma_assets) {
+                    if (g_zulauncher_detected) {
+                        g_zuma_link_mode = data->link_mode_val;
+                        if (data->zl_mod_sel_idx > 0 && data->zl_mod_sel_idx <= data->zl_mod_count) {
+                            strncpy(g_zulauncher_mod, data->zl_mod_names[data->zl_mod_sel_idx - 1], sizeof(g_zulauncher_mod) - 1);
+                            g_zulauncher_mod[sizeof(g_zulauncher_mod) - 1] = '\0';
+                        } else {
+                            g_zulauncher_mod[0] = '\0';
+                        }
+                        zp_apply_zuma_link_state();
+                    }
+                    bool link_changed = (old_link_mode != g_zuma_link_mode) || (_stricmp(old_zl_mod, g_zulauncher_mod) != 0);
+                    if (old_use_assets != g_use_zuma_assets || link_changed || g_use_zuma_assets) {
                         reload_all_game_assets();
+                    }
+                    if (link_changed) {
+                        update_status_bar();
                     }
 
                     int sel_th = (int)SendMessage(data->hwnd_combo_theme, CB_GETCURSEL, 0, 0);
@@ -15339,7 +15510,9 @@ void show_settings_dialog(HWND parent_hwnd) {
     }
 
     ZupatherClaySettingsLayout clay_calc;
-    zupather_clay_layout_settings(SETTINGS_DIALOG_W, 0, &clay_calc);
+    zupather_clay_layout_settings(SETTINGS_DIALOG_W, 0, g_zulauncher_detected,
+                                  g_zulauncher_detected && g_zuma_link_mode == ZUMA_LINK_ZULAUNCHER,
+                                  &clay_calc);
     int full_h = SETTINGS_HEADER_H + clay_calc.cards_total_height + SETTINGS_FOOTER_H;
 
     int work_h = GetSystemMetrics(SM_CYSCREEN);
@@ -15396,6 +15569,17 @@ void show_settings_dialog(HWND parent_hwnd) {
     data.colorblind_mode = g_colorblind_mode;
     data.animate_media = g_animate_media;
     data.use_zuma_assets = g_use_zuma_assets;
+    data.link_mode_val = g_zulauncher_detected ? g_zuma_link_mode : ZUMA_LINK_EXTERNAL;
+    data.zl_mod_count = g_zulauncher_detected ? zp_list_zulauncher_mods(data.zl_mod_names, 64) : 0;
+    data.zl_mod_sel_idx = 0;
+    if (g_zulauncher_detected && g_zulauncher_mod[0]) {
+        for (int mi = 0; mi < data.zl_mod_count; ++mi) {
+            if (_stricmp(data.zl_mod_names[mi], g_zulauncher_mod) == 0) {
+                data.zl_mod_sel_idx = mi + 1;
+                break;
+            }
+        }
+    }
 
     data.warn_session[0] = g_suppress_warn_teleport_session;
     data.warn_perm[0]    = g_suppress_warn_teleport_perm;

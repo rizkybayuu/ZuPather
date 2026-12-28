@@ -6010,8 +6010,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
                 /* Check coins hover (Element Mode only) */
                 if (g_has_canvas && g_show_coin && g_treasure_point_count > 0) {
-                    int coin_half_w = g_has_coin_img ? (g_coin_img.width / 2) : 18;
-                    int coin_h_raw = g_has_coin_img ? ((g_coin_img.height > g_coin_img.width && g_coin_img.width > 0) ? g_coin_img.width : g_coin_img.height) : 36;
+                    int coin_w_raw = 36, coin_h_raw = 36;
+                    zupather_get_coin_frame_dims(&coin_w_raw, &coin_h_raw, NULL, NULL);
+                    int coin_half_w = coin_w_raw / 2;
                     int coin_half_h = coin_h_raw / 2;
                     int hit_idx = -1;
                     for (int i = g_treasure_point_count - 1; i >= 0; i--) {

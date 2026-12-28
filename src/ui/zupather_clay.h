@@ -104,6 +104,11 @@ typedef struct {
     RECT rc_lbl_zuma_dir;
     RECT rc_txt_zuma_dir;
     RECT rc_btn_change_zuma;
+    RECT rc_lbl_link_mode;
+    RECT rc_combo_link_mode;
+    RECT rc_lbl_zl_mod;
+    RECT rc_combo_zl_mod;
+    RECT rc_txt_zl_info;
 
     /* Card 4: Views & Layer Visibility */
     RECT rc_card_views;
@@ -140,6 +145,8 @@ typedef struct {
 bool zupather_clay_layout_settings(
     int width,
     int top_offset,
+    bool zulauncher_detected,
+    bool is_zl_mode,
     ZupatherClaySettingsLayout *out_layout
 );
 

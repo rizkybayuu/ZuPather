@@ -530,6 +530,8 @@ bool zupather_clay_layout_modal(
 bool zupather_clay_layout_settings(
     int width,
     int top_offset,
+    bool zulauncher_detected,
+    bool is_zl_mode,
     ZupatherClaySettingsLayout *out_layout
 ) {
     if (!out_layout) return false;
@@ -654,17 +656,60 @@ bool zupather_clay_layout_settings(
             CLAY(CLAY_ID("SettingsChkUseZumaAssets"), {
                 .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(20) } }
             }) {}
-            CLAY(CLAY_ID("SettingsWorkRow4"), {
-                .layout = {
-                    .layoutDirection = CLAY_LEFT_TO_RIGHT,
-                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
-                    .childGap = 8,
-                    .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+            if (zulauncher_detected) {
+                CLAY(CLAY_ID("SettingsWorkRowLinkMode"), {
+                    .layout = {
+                        .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                        .childGap = 8,
+                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                    }
+                }) {
+                    CLAY(CLAY_ID("SettingsLblLinkMode"), { .layout = { .sizing = { CLAY_SIZING_FIXED(86), CLAY_SIZING_FIXED(24) } } }) {}
+                    CLAY(CLAY_ID("SettingsComboLinkMode"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
                 }
-            }) {
-                CLAY(CLAY_ID("SettingsLblZumaDir"), { .layout = { .sizing = { CLAY_SIZING_FIXED(86), CLAY_SIZING_FIXED(24) } } }) {}
-                CLAY(CLAY_ID("SettingsTxtZumaDir"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
-                CLAY(CLAY_ID("SettingsBtnChangeZuma"), { .layout = { .sizing = { CLAY_SIZING_FIXED(80), CLAY_SIZING_FIXED(24) } } }) {}
+                if (is_zl_mode) {
+                    CLAY(CLAY_ID("SettingsWorkRowZlMod"), {
+                        .layout = {
+                            .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                            .childGap = 8,
+                            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                        }
+                    }) {
+                        CLAY(CLAY_ID("SettingsLblZlMod"), { .layout = { .sizing = { CLAY_SIZING_FIXED(86), CLAY_SIZING_FIXED(24) } } }) {}
+                        CLAY(CLAY_ID("SettingsComboZlMod"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
+                    }
+                    CLAY(CLAY_ID("SettingsTxtZlInfo"), {
+                        .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(18) } }
+                    }) {}
+                } else {
+                    CLAY(CLAY_ID("SettingsWorkRow4"), {
+                        .layout = {
+                            .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                            .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                            .childGap = 8,
+                            .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                        }
+                    }) {
+                        CLAY(CLAY_ID("SettingsLblZumaDir"), { .layout = { .sizing = { CLAY_SIZING_FIXED(86), CLAY_SIZING_FIXED(24) } } }) {}
+                        CLAY(CLAY_ID("SettingsTxtZumaDir"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
+                        CLAY(CLAY_ID("SettingsBtnChangeZuma"), { .layout = { .sizing = { CLAY_SIZING_FIXED(80), CLAY_SIZING_FIXED(24) } } }) {}
+                    }
+                }
+            } else {
+                CLAY(CLAY_ID("SettingsWorkRow4"), {
+                    .layout = {
+                        .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                        .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) },
+                        .childGap = 8,
+                        .childAlignment = { .y = CLAY_ALIGN_Y_CENTER }
+                    }
+                }) {
+                    CLAY(CLAY_ID("SettingsLblZumaDir"), { .layout = { .sizing = { CLAY_SIZING_FIXED(86), CLAY_SIZING_FIXED(24) } } }) {}
+                    CLAY(CLAY_ID("SettingsTxtZumaDir"), { .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(24) } } }) {}
+                    CLAY(CLAY_ID("SettingsBtnChangeZuma"), { .layout = { .sizing = { CLAY_SIZING_FIXED(80), CLAY_SIZING_FIXED(24) } } }) {}
+                }
             }
         }
 
@@ -813,9 +858,23 @@ bool zupather_clay_layout_settings(
     out_layout->rc_combo_auto_update = GET_RECT("SettingsComboAutoUpdate");
     out_layout->rc_chk_show_grid = GET_RECT("SettingsChkShowGrid");
     out_layout->rc_chk_use_zuma_assets = GET_RECT("SettingsChkUseZumaAssets");
-    out_layout->rc_lbl_zuma_dir = GET_RECT("SettingsLblZumaDir");
-    out_layout->rc_txt_zuma_dir = GET_RECT("SettingsTxtZumaDir");
-    out_layout->rc_btn_change_zuma = GET_RECT("SettingsBtnChangeZuma");
+    if (zulauncher_detected) {
+        out_layout->rc_lbl_link_mode = GET_RECT("SettingsLblLinkMode");
+        out_layout->rc_combo_link_mode = GET_RECT("SettingsComboLinkMode");
+        if (is_zl_mode) {
+            out_layout->rc_lbl_zl_mod = GET_RECT("SettingsLblZlMod");
+            out_layout->rc_combo_zl_mod = GET_RECT("SettingsComboZlMod");
+            out_layout->rc_txt_zl_info = GET_RECT("SettingsTxtZlInfo");
+        } else {
+            out_layout->rc_lbl_zuma_dir = GET_RECT("SettingsLblZumaDir");
+            out_layout->rc_txt_zuma_dir = GET_RECT("SettingsTxtZumaDir");
+            out_layout->rc_btn_change_zuma = GET_RECT("SettingsBtnChangeZuma");
+        }
+    } else {
+        out_layout->rc_lbl_zuma_dir = GET_RECT("SettingsLblZumaDir");
+        out_layout->rc_txt_zuma_dir = GET_RECT("SettingsTxtZumaDir");
+        out_layout->rc_btn_change_zuma = GET_RECT("SettingsBtnChangeZuma");
+    }
 
     out_layout->rc_card_views = GET_RECT("SettingsCardViews");
     out_layout->rc_chk_show_grid = GET_RECT("SettingsChkShowGrid");

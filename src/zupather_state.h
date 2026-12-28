@@ -318,6 +318,8 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_SETTINGS_CHK_COLORBLIND         5848
 #define ID_SETTINGS_CHK_ANIMATE_MEDIA      5849
 #define ID_SETTINGS_CHK_3D_BALLS           5850
+#define ID_SETTINGS_COMBO_LINK_MODE        5851
+#define ID_SETTINGS_COMBO_ZL_MOD           5852
 
 /* About ZuPather Modal Control IDs */
 #define ID_ABOUT_BTN_CHECK_UPDATES      5831
@@ -636,6 +638,8 @@ extern bool          g_picked_up_coin;
 extern int           g_hovered_coin_idx;
 extern CanvasImage   g_coin_img;
 extern bool          g_has_coin_img;
+extern int           g_coin_rows;
+extern int           g_coin_cols;
 
 extern LevelBackgroundAlpha g_bg_alphas[MAX_BG_ALPHAS];
 extern int           g_bg_alpha_count;
@@ -1316,13 +1320,43 @@ void set_open_progress_handler(OpenProgressFn fn);
 void update_open_progress(const char *status_msg, int pct);
 
 /* Zuma Deluxe Directory Configuration */
+typedef enum {
+    ZUMA_LINK_EXTERNAL = 0,
+    ZUMA_LINK_ZULAUNCHER = 1
+} ZumaLinkMode;
+
 extern char g_zuma_levels_dir[MAX_PATH];
 extern char g_zuma_root_dir[MAX_PATH];
 extern bool g_has_zuma_dir;
 extern bool g_use_zuma_assets;
 
+extern bool g_zulauncher_detected;
+extern char g_zulauncher_root[MAX_PATH];
+extern ZumaLinkMode g_zuma_link_mode;
+extern char g_zulauncher_mod[128];
+extern char g_zulauncher_patch[128];
+extern char g_zuma_ext_levels_dir[MAX_PATH];
+extern char g_zuma_ext_root_dir[MAX_PATH];
+
+void zp_detect_zulauncher_host(void);
+void zp_apply_zuma_link_state(void);
+int  zp_list_zulauncher_mods(char out_names[][128], int max_items);
+int  zp_get_zuma_search_roots(char out_roots[][MAX_PATH], int max_roots);
+int  zp_get_zuma_sub_dirs(const char *subdir_name, char out_dirs[][MAX_PATH], int max_dirs);
+void zp_format_active_zuma_summary(char *out_buf, size_t max_len);
+
 bool get_zuma_images_dir(char *out_dir, size_t max_len);
 bool get_zuma_properties_dir(char *out_dir, size_t max_len);
+bool zp_is_zuma_module_enabled(const char *root_dir, const char *requires_list);
+bool zp_find_resource_manifest_image(
+    const char *root_dir,
+    const char *name,
+    char *out_path, size_t max_path_len,
+    char *out_alpha, size_t max_alpha_len,
+    char *out_subdir, size_t max_subdir_len,
+    int *out_cols, int *out_rows
+);
+void zupather_get_coin_frame_dims(int *out_w, int *out_h, int *out_rows, int *out_cols);
 bool load_zuma_game_image_with_alpha(const char *images_dir, const char *base_name, const char *alpha_name, CanvasImage *out_img);
 void reload_all_game_assets(void);
 

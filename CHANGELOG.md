@@ -5,13 +5,18 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.6.2] - 2026-12-25
+## [0.6.2] - 2026-12-28
 
 ### Added
+- **ZuLauncher Synced Linked-Folder Mode & Layered Asset Resolution (`src/zupather_state.{h,c}`, `src/layout_editor.c`, `src/level_io.c`, `src/dialog_modals.c`, `src/ui/zupather_clay.{h,c}`)**:
+  - Auto-detects ZuLauncher host environments (`ZULAUNCHER_ROOT` or parent directory walk up to 4 levels), adds a 2-mode **Link Mode** selector in Settings (**ZuLauncher (Synced)** with an `extras/mods/*` **Mod Target** dropdown vs **External Zuma Folder**), and persists both modes independently in `canvas/zupathconf.inf` (`LinkMode`, `ZuLauncherMod`, `ExternalLevelsDir`, `ExternalRootDir`).
+  - Resolves sprites (`SMALLFROGonPAD`, `COIN`, balls, skull, `_baSymbol`, `_ballalpha`), dual manifests (`properties/resources.xml` + `properties/resources_extra.xml`), `cached_images/`, and `layout.xml` across the full layered stack (`Mod -> Patch -> Vanilla Base`).
 - **Native macOS Support (`macOS 10.14+` Intel `x86_64` & `macOS 11.0+` Apple Silicon `arm64`, up to `macOS 26 Tahoe`) (`compat/macos/win32_macos_{gdi,user,io}.m`, `compat/common/win32_posix_shim.h`, `compat/macos/build_macos.sh`, `CMakeLists.txt`, `.github/workflows/build.yml`)**:
-  - Restored full desktop macOS support using the native Cocoa, CoreGraphics, CoreText, and ImageIO backend (`ZuPather.app`), paired with the `compat/macos/build_macos.sh` CMake packager (`--arm64`, `--x86_64`, `--universal`, `--minos`, `--deps-prefix`), automated `Info.plist` HiDPI/version stamping, non-system `.dylib` bundling with a strict `otool -L` audit gate, and ad-hoc code signing producing `ZuPather-v0.6.2-macos-<arch>-64bit.tar.gz`.
+  - Restored full desktop macOS support using the native Cocoa, CoreGraphics, CoreText, and ImageIO backend (`ZuPather.app`) with an in-window menu bar, keyboard shortcuts, owned modal parent handling, and the `compat/macos/build_macos.sh` CMake packager (`--arm64`, `--x86_64`, `--universal`, `--minos`, `--deps-prefix`), automated `Info.plist` HiDPI/version stamping, non-system `.dylib` bundling with a strict `otool -L` audit gate, and ad-hoc code signing producing `ZuPather-v0.6.2-macos-<arch>-64bit.tar.gz`.
   - Added the `build-macos` GitHub Actions CI job (`macos-26`, `arm64`) verifying bundle metadata, standalone library linkage, `codesign --verify --deep --strict`, and `--version` execution.
   - Added `--version`/`-v`, `--help`/`-h`, and `--crash-report <log_path>` CLI flag handling on macOS.
+- **Dual-Manifest (`resources_extra.xml` -> `resources.xml`) Asset Resolution (`src/zupather_state.{h,c}`, `src/layout_editor.c`)**:
+  - Added `zp_is_zuma_module_enabled()` and `zp_find_resource_manifest_image()` to inspect `properties/resources_extra.xml` (respecting `requires="..."` active sidecar modules) before `properties/resources.xml`, probing `imagescustomres/` -> manifest subdir -> `images/` across canvas preview and Layout Editor.
 - **3-OS Minimum & Maximum Specifications (`README.md`)**:
   - Documented supported desktop OS targets and minimum/maximum version requirements across Windows, Linux, and macOS (desktop 3-OS scope only; no iOS).
 
@@ -20,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added macOS system Dark Mode detection, native clipboard export, crash reporter platform labeling (`macOS`), and architecture-aware macOS release asset scoring (`arm64` / `x86_64` / `universal`), and bumped version metadata from `v0.6.1.2` to `v0.6.2`.
 - **SignPath Foundation Status Clarification (`README.md`, `SECURITY.md`, `docs/SIGNING_AND_TRUST.md`)**:
   - Clarified that **SignPath Foundation** HSM Authenticode signing for Windows is **planned / pending re-application** (not currently active); Windows releases currently remain unsigned and are verified via SHA-256 checksums and GPG2 signatures.
+
+### Fixed
+- **Pure-Delta `baDotz_extra` Support in Linked Zuma Folder (`src/layout_editor.c`)**:
+  - Updated `baDotz_extra` metadata from `11` to `6` cols, added fallback to `baDotz` when `baDotz_extra` is absent on disk (Patch-Only linked folders), and derived `sp->cols = sp->img.width / sp->img.height` dynamically so `90x15` (6-col ZuCompleluxe pure-delta), `15x15` (1-col ZuLuxer pure-delta), and `180x15` (legacy 12-col) sheets all slice cleanly.
+- **Dynamic Multi-Grid Coin Spritesheet Dimensions & Alignment (`src/zupather_state.{h,c}`, `src/canvas_render.c`, `src/zupather_ui.c`, `src/layout_editor.c`)**:
+  - Replaced fixed `36x36` single-column coin assumptions with `zupather_get_coin_frame_dims()` and manifest-driven `g_coin_cols`/`g_coin_rows` (`finalize_coin_grid_dims`), fixing misaligned coin sprites, marquee selection bounds, hover hit-testing/badges, ghost placement, and `HelpScreen` coin previews for custom multi-column or non-square coin sheets.
+- **Widescreen `HelpScreen` & `DevHelpScreen` Layout Scaling & Dynamic Element Positioning (`src/layout_editor.c`)**:
+  - Aligned `HelpScreen` (`scr == 8`) widget-origin math (`update_all_elements_canvas_rects`, `LayoutCanvasProc` drag offsets) with `Zuma.exe` / `zumareshandler.dll`, wired `Skull`, `Coin`, `Frog`, `SwapMouse`, `DoneBtn`/`WhateverBtn`, and `DontShowCheckbox` to dynamic `layout.xml` rects, and switched `HelpScreen`/`DevHelpScreen` compartment and typography scaling from vertical `vscale` to horizontal `hscale` (`rw / 900.0f`) for non-4:3 aspect ratios.
 
 ## [0.6.1.2] - 2026-12-10
 

@@ -4445,10 +4445,13 @@ void handle_set_zuma_folder(HWND hwnd) {
         return;
     }
 
-    /* Validated successfully! Save to global state and config */
-    strncpy(g_zuma_levels_dir, candidate_levels_dir, sizeof(g_zuma_levels_dir) - 1);
-    strncpy(g_zuma_root_dir, candidate_root_dir, sizeof(g_zuma_root_dir) - 1);
-    g_has_zuma_dir = true;
+    /* Validated successfully! Save to external link slot, switch to External mode, and persist */
+    strncpy(g_zuma_ext_levels_dir, candidate_levels_dir, sizeof(g_zuma_ext_levels_dir) - 1);
+    g_zuma_ext_levels_dir[sizeof(g_zuma_ext_levels_dir) - 1] = '\0';
+    strncpy(g_zuma_ext_root_dir, candidate_root_dir, sizeof(g_zuma_ext_root_dir) - 1);
+    g_zuma_ext_root_dir[sizeof(g_zuma_ext_root_dir) - 1] = '\0';
+    g_zuma_link_mode = ZUMA_LINK_EXTERNAL;
+    zp_apply_zuma_link_state();
     save_zuma_config();
     reload_all_game_assets();
     if (g_hwnd_main && IsWindow(g_hwnd_main)) InvalidateRect(g_hwnd_main, NULL, TRUE);

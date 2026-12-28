@@ -339,8 +339,30 @@ static bool get_zuma_game_root_dir(char *out_dir, size_t max_len) {
     return false;
 }
 
-/* Check whether properties/layout.xml is available in the linked Zuma folder */
+/* Check whether properties/layout.xml is available in the linked Zuma folder(s) */
 bool layout_editor_is_available(char *out_path, size_t max_len) {
+    char roots[6][MAX_PATH];
+    int nr = zp_get_zuma_search_roots(roots, 6);
+    for (int i = 0; i < nr; ++i) {
+        char candidate[MAX_PATH];
+        snprintf(candidate, sizeof(candidate), "%s/properties/layout.xml", roots[i]);
+        if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
+            if (out_path && max_len > 0) {
+                strncpy(out_path, candidate, max_len - 1);
+                out_path[max_len - 1] = '\0';
+            }
+            return true;
+        }
+        snprintf(candidate, sizeof(candidate), "%s/layout.xml", roots[i]);
+        if (GetFileAttributesA(candidate) != INVALID_FILE_ATTRIBUTES) {
+            if (out_path && max_len > 0) {
+                strncpy(out_path, candidate, max_len - 1);
+                out_path[max_len - 1] = '\0';
+            }
+            return true;
+        }
+    }
+
     char root_dir[MAX_PATH] = {0};
     if (get_zuma_game_root_dir(root_dir, sizeof(root_dir))) {
         char candidate[MAX_PATH];
@@ -406,7 +428,7 @@ static const SpriteMetadata g_sprite_metadata_table[] = {
     { "checkbutton", 2, 1, 0 },
     { "tut_mouse_m", 2, 1, 0 },
     { "tut_mouse_r", 2, 1, 0 },
-    { "baDotz_extra", 11, 1, 0 },
+    { "baDotz_extra", 6, 1, 0 },
     { "baDotz", 6, 1, 0 },
     { "sparkle", 14, 1, 0 },
     { "baBallBlue", 1, 47, 0 },
@@ -530,7 +552,7 @@ static bool layout_get_zuma_asset_path(const char *filename, char *out_path, siz
 static bool extract_xml_attr_int(const char *tag_str, const char *attr_name, int *out_val);
 static bool extract_xml_attr_str(const char *tag_str, const char *attr_name, char *out_str, size_t max_len);
 
-/* Find Image element in resources_extra.xml (fallback to resources.xml) */
+/* Find Image element in resources_extra.xml (respecting requires=...) with fallback to resources.xml */
 static bool layout_find_resource_manifest_image(
     const char *name,
     char *out_path, size_t max_path_len,
@@ -542,83 +564,27 @@ static bool layout_find_resource_manifest_image(
     char root_dir[MAX_PATH] = {0};
     get_zuma_game_root_dir(root_dir, sizeof(root_dir));
 
-    const char *manifest_names[] = {
-        "properties\\resources_extra.xml",
-        "properties\\resources.xml"
-    };
-
-    for (int m = 0; m < 2; ++m) {
-        char full_manifest_path[MAX_PATH];
-        if (root_dir[0] != '\0') {
-            snprintf(full_manifest_path, sizeof(full_manifest_path), "%s\\%s", root_dir, manifest_names[m]);
-        } else {
-            snprintf(full_manifest_path, sizeof(full_manifest_path), "%s", manifest_names[m]);
-        }
-
-        FILE *fp = fopen(full_manifest_path, "r");
-        if (!fp) continue;
-
-        char line[512];
-        char cur_idprefix[32] = "IMAGE_";
-
-        while (fgets(line, sizeof(line), fp)) {
-            char *p = line;
-            while (*p && isspace((unsigned char)*p)) p++;
-            if (*p == '<') {
-                if (_strnicmp(p + 1, "SetDefaults", 11) == 0) {
-                    char pre[32] = {0};
-                    if (extract_xml_attr_str(p, "idprefix", pre, sizeof(pre))) {
-                        strncpy(cur_idprefix, pre, sizeof(cur_idprefix) - 1);
-                    }
-                    continue;
-                }
-
-                if (_strnicmp(p + 1, "Image", 5) == 0) {
-                    char id_str[64] = {0};
-                    char path_str[128] = {0};
-                    char alpha_str[128] = {0};
-                    int cols = 1;
-                    int rows = 1;
-
-                    extract_xml_attr_str(p, "id", id_str, sizeof(id_str));
-                    extract_xml_attr_str(p, "path", path_str, sizeof(path_str));
-                    if (!extract_xml_attr_str(p, "alphaimage", alpha_str, sizeof(alpha_str))) {
-                        if (!extract_xml_attr_str(p, "alphapath", alpha_str, sizeof(alpha_str))) {
-                            extract_xml_attr_str(p, "alphagrid", alpha_str, sizeof(alpha_str));
-                        }
-                    }
-                    extract_xml_attr_int(p, "cols", &cols);
-                    extract_xml_attr_int(p, "rows", &rows);
-
-                    bool match = false;
-                    if (_stricmp(path_str, name) == 0) match = true;
-                    if (_stricmp(id_str, name) == 0) match = true;
-                    char prefixed_id[64];
-                    snprintf(prefixed_id, sizeof(prefixed_id), "%s%s", cur_idprefix, name);
-                    if (_stricmp(id_str, prefixed_id) == 0) match = true;
-                    if (strncmp(name, "IMAGE_", 6) == 0 && _stricmp(id_str, name + 6) == 0) match = true;
-
-                    if (match) {
-                        if (out_path && max_path_len > 0) {
-                            strncpy(out_path, path_str[0] ? path_str : name, max_path_len - 1);
-                            out_path[max_path_len - 1] = '\0';
-                        }
-                        if (out_alpha && max_alpha_len > 0) {
-                            strncpy(out_alpha, alpha_str, max_alpha_len - 1);
-                            out_alpha[max_alpha_len - 1] = '\0';
-                        }
-                        if (out_cols) *out_cols = (cols > 0) ? cols : 1;
-                        if (out_rows) *out_rows = (rows > 0) ? rows : 1;
-                        fclose(fp);
-                        return true;
-                    }
-                }
-            }
-        }
-        fclose(fp);
+    char raw_path[MAX_PATH] = {0};
+    char raw_subdir[MAX_PATH] = {0};
+    if (!zp_find_resource_manifest_image(
+            root_dir, name,
+            raw_path, sizeof(raw_path),
+            out_alpha, max_alpha_len,
+            raw_subdir, sizeof(raw_subdir),
+            out_cols, out_rows)) {
+        return false;
     }
 
-    return false;
+    if (out_path && max_path_len > 0) {
+        bool has_sep = (strchr(raw_path, '\\') != NULL || strchr(raw_path, '/') != NULL);
+        if (raw_subdir[0] != '\0' && _stricmp(raw_subdir, "images") != 0 && !has_sep) {
+            snprintf(out_path, max_path_len, "%s\\%s", raw_subdir, raw_path);
+        } else {
+            strncpy(out_path, raw_path, max_path_len - 1);
+            out_path[max_path_len - 1] = '\0';
+        }
+    }
+    return true;
 }
 
 /* Helper to build PopCap mask filename preserving subdirectory prefix (e.g. "fonts\_Name.gif") */
@@ -710,12 +676,30 @@ static LayoutSprite* layout_get_cached_sprite(const char *name, int requested_co
         }
     }
 
+    if (!found_base && (_stricmp(name, "baDotz_extra") == 0 || _stricmp(lookup_name, "baDotz_extra") == 0)) {
+        for (int e = 0; e < 5; ++e) {
+            char test_name[MAX_PATH];
+            if (exts[e][0] != '\0') snprintf(test_name, sizeof(test_name), "baDotz%s", exts[e]);
+            else snprintf(test_name, sizeof(test_name), "baDotz");
+            if (layout_get_zuma_asset_path(test_name, base_path, sizeof(base_path))) {
+                found_base = true;
+                break;
+            }
+        }
+    }
+
     if (!found_base) return NULL;
 
     if (!image_load_from_file(base_path, &sp->img)) {
         return NULL;
     }
     sp->from_customres = (strstr(base_path, "imagescustomres") != NULL);
+
+    /* Pure-delta baDotz_extra can be 6-col (90x15), 1-col (15x15 ZuLuxer), or legacy 12-col (180x15). */
+    if ((_stricmp(name, "baDotz_extra") == 0 || _stricmp(lookup_name, "baDotz_extra") == 0) &&
+        sp->img.width > 0 && sp->img.height > 0 && sp->img.width >= sp->img.height) {
+        sp->cols = sp->img.width / sp->img.height;
+    }
 
     /* 4. Locate PopCap Alpha Mask */
     char mask_path[MAX_PATH] = {0};
@@ -999,7 +983,7 @@ static const char* get_element_sprite_name(const LayoutElement *el, int *out_col
         if (_stricmp(el->tag, "SwapMouse") == 0) { if (out_cols) *out_cols = 2; return "tut_mouse_r"; }
         if (_stricmp(el->tag, "DevMouseM") == 0) { if (out_cols) *out_cols = 2; return "tut_mouse_m"; }
         if (_stricmp(el->tag, "DontShowCheckbox") == 0) { if (out_cols) *out_cols = 2; return "checkbutton"; }
-        if (_stricmp(el->tag, "WhateverBtn") == 0) { if (out_cols) *out_cols = 3; return "Dialogbutton"; }
+        if (_stricmp(el->tag, "DoneBtn") == 0 || _stricmp(el->tag, "WhateverBtn") == 0) { if (out_cols) *out_cols = 3; return "Dialogbutton"; }
     }
 
     /* 10. DevHelpScreen */
@@ -1672,7 +1656,7 @@ static void assign_element_default_bounds(LayoutElement *el, const LayoutEditorS
             if (!(el->flags & ATTR_HAS_X)) { el->x = 65;  }
             if (!(el->flags & ATTR_HAS_Y)) { el->y = 20;  }
         } else if (_stricmp(el->tag, "Coin") == 0) {
-            el->def_w = 48; el->def_h = 48;
+            el->def_w = 36; el->def_h = 36;
             if (!(el->flags & ATTR_HAS_X)) { el->x = 282;  }
             if (!(el->flags & ATTR_HAS_Y)) { el->y = 45;  }
         } else if (_stricmp(el->tag, "Frog") == 0) {
@@ -1712,8 +1696,8 @@ static void assign_element_default_bounds(LayoutElement *el, const LayoutEditorS
             el->def_w = 260; el->def_h = 24;
             if (!(el->flags & ATTR_HAS_X)) { el->x = 60;  }
             if (!(el->flags & ATTR_HAS_Y)) { el->y = 430;  }
-        } else if (_stricmp(el->tag, "WhateverBtn") == 0) {
-            el->def_w = 140; el->def_h = 40;
+        } else if (_stricmp(el->tag, "DoneBtn") == 0 || _stricmp(el->tag, "WhateverBtn") == 0) {
+            el->def_w = 180; el->def_h = 48;
             if (!(el->flags & ATTR_HAS_X)) { el->x = 450;  }
             if (!(el->flags & ATTR_HAS_Y)) { el->y = 422;  }
         } else { el->def_w = 110; el->def_h = 32; }
@@ -2948,7 +2932,28 @@ static void update_all_elements_canvas_rects(LayoutEditorState *st, int cv_w, in
 
             int target_x = 0, target_y = 0;
 
-            if (scr == 6) {
+            if (scr == 8) {
+                /* HelpScreen: exact Zuma.exe / zumareshandler.dll hk_help_resize + 9p widget math.
+                   Child widget origin (wx, wy) scales from 640x480 by zscale inside (xo, yo).
+                   Explicit X/Y attributes are already target-resolution widget pixels;
+                   AUTO defaults are canonical 640x480 and scale by zscale. */
+                int wx = 0, wy = 0;
+                if (_stricmp(el->tag, "TopText1") == 0 || _stricmp(el->tag, "BallTarget") == 0) {
+                    wx = (int)roundf(10.0f * zscale); wy = (int)roundf(25.0f * zscale);
+                } else if (_stricmp(el->tag, "TopText2") == 0) {
+                    wx = (int)roundf(325.0f * zscale); wy = (int)roundf(25.0f * zscale);
+                } else if (_stricmp(el->tag, "Skull") == 0 || _stricmp(el->tag, "Coin") == 0 ||
+                           _stricmp(el->tag, "Frog") == 0 || _stricmp(el->tag, "SwapClick") == 0 ||
+                           _stricmp(el->tag, "SwapMouse") == 0) {
+                    wx = (int)roundf(10.0f * zscale); wy = (int)roundf(255.0f * zscale);
+                }
+                bool has_explicit_x = (el->flags & (ATTR_HAS_X | ATTR_HAS_CENTER_X)) != 0;
+                bool has_explicit_y = (el->flags & (ATTR_HAS_Y | ATTR_HAS_CENTER_Y)) != 0;
+                int lx = has_explicit_x ? in_x : (int)roundf((float)in_x * zscale);
+                int ly = has_explicit_y ? in_y : (int)roundf((float)in_y * zscale);
+                target_x = xo + wx + lx;
+                target_y = yo + wy + ly;
+            } else if (scr == 6) {
                 /* Mode C: TempleCleared */
                 int delta_x = (st->target_w - 640) / 2;
                 int delta_y = (st->target_h - 480) / 2;
@@ -2984,18 +2989,6 @@ static void update_all_elements_canvas_rects(LayoutEditorState *st, int cv_w, in
                 }
             } else {
                 /* Mode A: Menu 4:3 with outscreen pillars */
-                if (scr == 8) {
-                    /* HelpScreen child widget offsets */
-                    if (_stricmp(el->tag, "TopText1") == 0 || _stricmp(el->tag, "BallTarget") == 0) {
-                        in_x += 11; in_y += 25;
-                    } else if (_stricmp(el->tag, "TopText2") == 0) {
-                        in_x += 325; in_y += 25;
-                    } else if (_stricmp(el->tag, "Skull") == 0 || _stricmp(el->tag, "Coin") == 0 ||
-                               _stricmp(el->tag, "Frog") == 0 || _stricmp(el->tag, "SwapClick") == 0 ||
-                               _stricmp(el->tag, "SwapMouse") == 0) {
-                        in_x += 11; in_y += 255;
-                    }
-                }
                 if (scr == 2 && el->section && _stricmp(el->section, "AdventureLabels") == 0) {
                     if (_stricmp(el->tag, "HighscoreNames") == 0 || _stricmp(el->tag, "HighscoreScores") == 0) {
                         in_y -= 8;
@@ -3242,6 +3235,7 @@ static void render_layout_sprite_element(
                     _stricmp(el->tag, "ScoreText") == 0 ||
                     _stricmp(el->tag, "HelpBack") == 0 ||
                     _stricmp(el->tag, "DontShowCheckbox") == 0 ||
+                    _stricmp(el->tag, "DoneBtn") == 0 ||
                     _stricmp(el->tag, "WhateverBtn") == 0 ||
                     _stricmp(el->tag, "FrogWriting") == 0 ||
                     (el->section && (_stricmp(el->section, "HelpScreen") == 0 || _stricmp(el->section, "DevHelpScreen") == 0) &&
@@ -4946,6 +4940,9 @@ static void layout_canvas_paint(LayoutEditorState *st, HWND hwnd) {
     SelectObject(mem_dc, old_pen);
     DeleteObject(frame_pen);
 
+    /* Update element bounding boxes BEFORE Step 2 so composite pass reads dynamic rects */
+    update_all_elements_canvas_rects(st, cv_w, cv_h);
+
     /* 2. Draw Canonical Content Area / Screen Composites */
     SetStretchBltMode(mem_dc, HALFTONE);
     SetBrushOrgEx(mem_dc, 0, 0, NULL);
@@ -5210,6 +5207,7 @@ static void layout_canvas_paint(LayoutEditorState *st, HWND hwnd) {
         }
     } else if (st->cur_screen_idx == 8) {
         /* Screen 8: HelpScreen / Instructions Authentic Stone Tablet Dialog */
+        float hscale = (float)rw / 900.0f;
         LayoutSprite *sp_back = layout_get_cached_sprite("helpback", 1);
         if (sp_back && sp_back->loaded && sp_back->img.hbm) {
             float hb_s = vscale;
@@ -5237,152 +5235,208 @@ static void layout_canvas_paint(LayoutEditorState *st, HWND hwnd) {
         if (!sp_frog || !sp_frog->loaded) sp_frog = layout_get_cached_sprite("frog", 1);
 
         /* Compartment 1: Aiming Frog + Ball + Text */
-        RECT rc_c1_t1 = { cx + (int)roundf(25.0f * vscale), cy + (int)roundf(90.0f * vscale),
-                          cx + (int)roundf(435.0f * vscale), cy + (int)roundf(130.0f * vscale) };
+        RECT rc_c1_t1 = { cx + (int)roundf(25.0f * hscale), cy + (int)roundf(90.0f * hscale),
+                          cx + (int)roundf(435.0f * hscale), cy + (int)roundf(130.0f * hscale) };
         if (g_popcap_cancun_10.loaded) {
             popcap_font_draw_text(mem_dc, &g_popcap_cancun_10,
                 "SHOOT BALLS BY CLICKING ON SCREEN WHERE YOU WANT THE\nBALL TO GO.",
-                &rc_c1_t1, RGB(255, 234, 1), vscale, DT_CENTER);
+                &rc_c1_t1, RGB(255, 234, 1), hscale, DT_CENTER);
         }
-        int c1_fx = cx + (int)roundf(74.0f * vscale);
-        int c1_fy = cy + (int)roundf(154.0f * vscale);
+        int c1_fx = cx + (int)roundf(74.0f * hscale);
+        int c1_fy = cy + (int)roundf(154.0f * hscale);
         if (sp_frog && sp_frog->loaded && sp_frog->img.hbm) {
-            draw_rotated_sprite(mem_dc, sp_frog, 0, 0, 108, 108,
+            draw_rotated_sprite(mem_dc, sp_frog, 0, 0, sp_frog->img.width, sp_frog->img.height,
                                 c1_fx, c1_fy, vscale, 125.0f);
         }
-        /* Green ball in mouth (1:1 native 32x32) */
+        /* Green ball in mouth */
         LayoutSprite *sp_bgrn = layout_get_cached_sprite("baBallGreen", 1);
-        int bsz = (int)roundf(32.0f * vscale);
+        int bsz = (int)roundf(32.0f * hscale);
         if (sp_bgrn && sp_bgrn->loaded && sp_bgrn->img.hbm) {
-            int cell_h = sp_bgrn->img.height / sp_bgrn->rows;
-            AlphaBlend(mem_dc, c1_fx + (int)roundf(28.0f * vscale), c1_fy + (int)roundf(20.0f * vscale),
+            int cell_h = sp_bgrn->img.height / (sp_bgrn->rows > 0 ? sp_bgrn->rows : 1);
+            AlphaBlend(mem_dc, c1_fx + (int)roundf(28.0f * hscale), c1_fy + (int)roundf(20.0f * hscale),
                        bsz, bsz, sp_bgrn->img.hdc_mem, 0, 0, sp_bgrn->img.width, cell_h, bf);
         }
         /* Green gem on back */
         if (sp_bgrn && sp_bgrn->loaded && sp_bgrn->img.hbm) {
-            int gem_sz = (int)roundf(14.0f * vscale);
-            int cell_h = sp_bgrn->img.height / sp_bgrn->rows;
-            AlphaBlend(mem_dc, c1_fx - (int)roundf(24.0f * vscale), c1_fy - (int)roundf(18.0f * vscale),
+            int gem_sz = (int)roundf(14.0f * hscale);
+            int cell_h = sp_bgrn->img.height / (sp_bgrn->rows > 0 ? sp_bgrn->rows : 1);
+            AlphaBlend(mem_dc, c1_fx - (int)roundf(24.0f * hscale), c1_fy - (int)roundf(18.0f * hscale),
                        gem_sz, gem_sz, sp_bgrn->img.hdc_mem, 0, 0, sp_bgrn->img.width, cell_h, bf);
         }
-        RECT rc_c1_t2 = { cx + (int)roundf(25.0f * vscale), cy + (int)roundf(260.0f * vscale),
-                          cx + (int)roundf(435.0f * vscale), cy + (int)roundf(300.0f * vscale) };
+        RECT rc_c1_t2 = { cx + (int)roundf(25.0f * hscale), cy + (int)roundf(260.0f * hscale),
+                          cx + (int)roundf(435.0f * hscale), cy + (int)roundf(300.0f * hscale) };
         if (g_popcap_cancun_10.loaded) {
             popcap_font_draw_text(mem_dc, &g_popcap_cancun_10,
                 "THE GEM IN THE BACK OF THE FROG SHOWS THE COLOR OF THE\nNEXT BALL.",
-                &rc_c1_t2, RGB(255, 185, 45), vscale, DT_CENTER);
+                &rc_c1_t2, RGB(255, 185, 45), hscale, DT_CENTER);
         }
 
         /* Compartment 2: Clear Balls + Chain Reactions */
-        RECT rc_c2_t1 = { cx + (int)roundf(465.0f * vscale), cy + (int)roundf(90.0f * vscale),
-                          cx + (int)roundf(875.0f * vscale), cy + (int)roundf(130.0f * vscale) };
+        RECT rc_c2_t1 = { cx + (int)roundf(465.0f * hscale), cy + (int)roundf(90.0f * hscale),
+                          cx + (int)roundf(875.0f * hscale), cy + (int)roundf(130.0f * hscale) };
         if (g_popcap_cancun_10.loaded) {
             popcap_font_draw_text(mem_dc, &g_popcap_cancun_10,
                 "CLEAR BALLS BY GETTING THREE OR MORE OF THE SAME\nCOLOR IN A ROW.",
-                &rc_c2_t1, RGB(255, 234, 1), vscale, DT_CENTER);
+                &rc_c2_t1, RGB(255, 234, 1), hscale, DT_CENTER);
         }
         const char *c2_balls[] = { "baBallYellow", "baBallYellow", "baBallBlue", "baBallBlue", "baBallBlue", "baBallRed" };
         for (int b = 0; b < 6; ++b) {
             LayoutSprite *sp_b = layout_get_cached_sprite(c2_balls[b], 1);
             if (sp_b && sp_b->loaded && sp_b->img.hbm) {
-                int bx = cx + (int)roundf((513.0f + b * 28.0f) * vscale);
-                int by = cy + (int)roundf(170.0f * vscale);
-                int cell_h = sp_b->img.height / sp_b->rows;
+                int bx = cx + (int)roundf((513.0f + b * 28.0f) * hscale);
+                int by = cy + (int)roundf(170.0f * hscale);
+                int cell_h = sp_b->img.height / (sp_b->rows > 0 ? sp_b->rows : 1);
                 AlphaBlend(mem_dc, bx, by, bsz, bsz, sp_b->img.hdc_mem, 0, 0, sp_b->img.width, cell_h, bf);
             }
         }
-        RECT rc_c2_t2 = { cx + (int)roundf(465.0f * vscale), cy + (int)roundf(260.0f * vscale),
-                          cx + (int)roundf(875.0f * vscale), cy + (int)roundf(300.0f * vscale) };
+        RECT rc_c2_t2 = { cx + (int)roundf(465.0f * hscale), cy + (int)roundf(260.0f * hscale),
+                          cx + (int)roundf(875.0f * hscale), cy + (int)roundf(300.0f * hscale) };
         if (g_popcap_cancun_10.loaded) {
             popcap_font_draw_text(mem_dc, &g_popcap_cancun_10,
                 "LIKE COLORED BALLS ATTRACT AND CAN CREATE CHAIN\nREACTIONS!",
-                &rc_c2_t2, RGB(255, 185, 45), vscale, DT_CENTER);
+                &rc_c2_t2, RGB(255, 185, 45), hscale, DT_CENTER);
         }
 
-        /* Compartment 3: Sun Skull (Hole.gif 88x88 + pitcover frame 0) */
+        /* Compartment 3: Sun Skull (dynamic HelpScreen/Skull rect) */
+        LayoutElement *el_skull = find_element_by_tag(st, "HelpScreen", "Skull");
         LayoutSprite *sp_gh = layout_get_cached_sprite("Hole", 1);
         if (!sp_gh || !sp_gh->loaded) sp_gh = layout_get_cached_sprite("godhead", 1);
-        int gh_sz = (int)roundf(88.0f * vscale);
-        int gh_x = cx + (int)roundf(150.0f * vscale) - gh_sz / 2;
-        int gh_y = cy + (int)roundf(432.0f * vscale) - gh_sz / 2;
+        int gh_sz = (int)roundf(88.0f * hscale);
+        int gh_x = cx + (int)roundf(150.0f * hscale) - gh_sz / 2;
+        int gh_y = cy + (int)roundf(432.0f * hscale) - gh_sz / 2;
+        int gh_w = gh_sz, gh_h = gh_sz;
+        if (el_skull && !IsRectEmpty(&el_skull->canvas_rect)) {
+            gh_x = el_skull->canvas_rect.left;
+            gh_y = el_skull->canvas_rect.top;
+            gh_w = el_skull->canvas_rect.right - el_skull->canvas_rect.left;
+            gh_h = el_skull->canvas_rect.bottom - el_skull->canvas_rect.top;
+        }
         if (sp_gh && sp_gh->loaded && sp_gh->img.hbm) {
-            AlphaBlend(mem_dc, gh_x, gh_y, gh_sz, gh_sz,
+            AlphaBlend(mem_dc, gh_x, gh_y, gh_w, gh_h,
                        sp_gh->img.hdc_mem, 0, 0, sp_gh->img.width, sp_gh->img.height, bf);
         }
         LayoutSprite *sp_pcover = layout_get_cached_sprite("pitcover", 1);
         if (sp_pcover && sp_pcover->loaded && sp_pcover->img.hbm) {
             int pch = sp_pcover->img.height / (sp_pcover->rows > 0 ? sp_pcover->rows : 12);
-            AlphaBlend(mem_dc, gh_x, gh_y, gh_sz, gh_sz,
+            AlphaBlend(mem_dc, gh_x, gh_y, gh_w, gh_h,
                        sp_pcover->img.hdc_mem, 0, 0, sp_pcover->img.width, pch, bf);
         }
-        RECT rc_c3_t = { cx + (int)roundf(25.0f * vscale), cy + (int)roundf(540.0f * vscale),
-                         cx + (int)roundf(325.0f * vscale), cy + (int)roundf(580.0f * vscale) };
+        RECT rc_c3_t = { cx + (int)roundf(25.0f * hscale), cy + (int)roundf(540.0f * hscale),
+                         cx + (int)roundf(325.0f * hscale), cy + (int)roundf(580.0f * hscale) };
         if (g_popcap_cancun_10.loaded) {
             popcap_font_draw_text(mem_dc, &g_popcap_cancun_10,
                 "DON'T LET THE BALLS REACH THE\nSKULL!",
-                &rc_c3_t, RGB(255, 234, 1), vscale, DT_CENTER);
+                &rc_c3_t, RGB(255, 234, 1), hscale, DT_CENTER);
         }
 
-        /* Compartment 4: Gold Coin (coin.gif 36x36 frame 0) */
+        /* Compartment 4: Gold Coin (dynamic HelpScreen/Coin rect & sprite frame dimensions) */
+        LayoutElement *el_coin = find_element_by_tag(st, "HelpScreen", "Coin");
         LayoutSprite *sp_coin = layout_get_cached_sprite("coin", 1);
-        if (sp_coin && sp_coin->loaded && sp_coin->img.hbm) {
-            int c_sz = (int)roundf(36.0f * vscale);
-            int c_x = cx + (int)roundf(428.0f * vscale) - c_sz / 2;
-            int c_y = cy + (int)roundf(432.0f * vscale) - c_sz / 2;
-            AlphaBlend(mem_dc, c_x, c_y, c_sz, c_sz,
-                       sp_coin->img.hdc_mem, 0, 0, 36, 36, bf);
+        if (sp_coin && sp_coin->loaded && sp_coin->img.hbm && sp_coin->img.width > 0 && sp_coin->img.height > 0) {
+            int c_cols = (sp_coin->cols > 0) ? sp_coin->cols : 1;
+            int cell_w = sp_coin->img.width / c_cols;
+            if (cell_w <= 0) cell_w = sp_coin->img.width;
+            int c_rows = (sp_coin->rows > 1)
+                ? sp_coin->rows
+                : ((sp_coin->img.height > cell_w && cell_w > 0) ? (sp_coin->img.height / cell_w) : 1);
+            if (c_rows <= 0) c_rows = 1;
+            int src_w = cell_w;
+            int src_h = sp_coin->img.height / c_rows;
+            if (src_h <= 0) src_h = sp_coin->img.height;
+            int c_x, c_y, c_w, c_h;
+            if (el_coin && !IsRectEmpty(&el_coin->canvas_rect)) {
+                c_x = el_coin->canvas_rect.left;
+                c_y = el_coin->canvas_rect.top;
+                c_w = el_coin->canvas_rect.right - el_coin->canvas_rect.left;
+                c_h = el_coin->canvas_rect.bottom - el_coin->canvas_rect.top;
+            } else {
+                c_w = (int)roundf((float)src_w * vscale);
+                c_h = (int)roundf((float)src_h * vscale);
+                c_x = cx + (int)roundf(411.0f * hscale);
+                c_y = cy + (int)roundf(422.0f * hscale);
+            }
+            AlphaBlend(mem_dc, c_x, c_y, c_w, c_h,
+                       sp_coin->img.hdc_mem, 0, 0, src_w, src_h, bf);
         }
-        RECT rc_c4_t = { cx + (int)roundf(335.0f * vscale), cy + (int)roundf(540.0f * vscale),
-                         cx + (int)roundf(535.0f * vscale), cy + (int)roundf(570.0f * vscale) };
+        RECT rc_c4_t = { cx + (int)roundf(335.0f * hscale), cy + (int)roundf(540.0f * hscale),
+                         cx + (int)roundf(535.0f * hscale), cy + (int)roundf(570.0f * hscale) };
         if (g_popcap_cancun_10.loaded) {
             popcap_font_draw_text(mem_dc, &g_popcap_cancun_10,
                 "SHOOT COINS FOR EXTRA POINTS!",
-                &rc_c4_t, RGB(255, 234, 1), vscale, DT_CENTER);
+                &rc_c4_t, RGB(255, 234, 1), hscale, DT_CENTER);
         }
 
-        /* Compartment 5: Right-Click Ball Swap */
-        int c5_fx = cx + (int)roundf(713.0f * vscale);
-        int c5_fy = cy + (int)roundf(456.0f * vscale);
+        /* Compartment 5: Right-Click Ball Swap (dynamic HelpScreen/Frog & SwapMouse rects) */
+        LayoutElement *el_frog = find_element_by_tag(st, "HelpScreen", "Frog");
+        int c5_fx = cx + (int)roundf(713.0f * hscale);
+        int c5_fy = cy + (int)roundf(456.0f * hscale);
+        if (el_frog && !IsRectEmpty(&el_frog->canvas_rect)) {
+            c5_fx = (el_frog->canvas_rect.left + el_frog->canvas_rect.right) / 2;
+            c5_fy = (el_frog->canvas_rect.top + el_frog->canvas_rect.bottom) / 2;
+        }
         if (sp_frog && sp_frog->loaded && sp_frog->img.hbm) {
-            draw_rotated_sprite(mem_dc, sp_frog, 0, 0, 108, 108,
+            draw_rotated_sprite(mem_dc, sp_frog, 0, 0, sp_frog->img.width, sp_frog->img.height,
                                 c5_fx, c5_fy, vscale, 180.0f);
         }
         /* Green ball in mouth */
         if (sp_bgrn && sp_bgrn->loaded && sp_bgrn->img.hbm) {
-            int cell_h = sp_bgrn->img.height / sp_bgrn->rows;
-            AlphaBlend(mem_dc, c5_fx - bsz / 2, c5_fy + (int)roundf(38.0f * vscale) - bsz / 2,
+            int cell_h = sp_bgrn->img.height / (sp_bgrn->rows > 0 ? sp_bgrn->rows : 1);
+            AlphaBlend(mem_dc, c5_fx - bsz / 2, c5_fy + (int)roundf(38.0f * hscale) - bsz / 2,
                        bsz, bsz, sp_bgrn->img.hdc_mem, 0, 0, sp_bgrn->img.width, cell_h, bf);
         }
         /* Mouse icon */
+        LayoutElement *el_mouser = find_element_by_tag(st, "HelpScreen", "SwapMouse");
         LayoutSprite *sp_mouser = layout_get_cached_sprite("tut_mouse_r", 2);
         if (sp_mouser && sp_mouser->loaded && sp_mouser->img.hbm) {
-            int mw = (int)roundf(20.0f * vscale);
-            int mh = (int)roundf(29.0f * vscale);
             int m_src_w = sp_mouser->img.width / 2;
-            AlphaBlend(mem_dc, cx + (int)roundf(834.0f * vscale), cy + (int)roundf(445.0f * vscale),
+            int mx_d = cx + (int)roundf(834.0f * hscale);
+            int my_d = cy + (int)roundf(445.0f * hscale);
+            int mw = (int)roundf((float)m_src_w * vscale);
+            int mh = (int)roundf((float)sp_mouser->img.height * vscale);
+            if (el_mouser && !IsRectEmpty(&el_mouser->canvas_rect)) {
+                mx_d = el_mouser->canvas_rect.left;
+                my_d = el_mouser->canvas_rect.top;
+                mw = el_mouser->canvas_rect.right - el_mouser->canvas_rect.left;
+                mh = el_mouser->canvas_rect.bottom - el_mouser->canvas_rect.top;
+            }
+            AlphaBlend(mem_dc, mx_d, my_d,
                        mw, mh, sp_mouser->img.hdc_mem, 0, 0, m_src_w, sp_mouser->img.height, bf);
         }
-        RECT rc_c5_t = { cx + (int)roundf(550.0f * vscale), cy + (int)roundf(540.0f * vscale),
-                         cx + (int)roundf(875.0f * vscale), cy + (int)roundf(580.0f * vscale) };
+        RECT rc_c5_t = { cx + (int)roundf(550.0f * hscale), cy + (int)roundf(540.0f * hscale),
+                         cx + (int)roundf(875.0f * hscale), cy + (int)roundf(580.0f * hscale) };
         if (g_popcap_cancun_10.loaded) {
             popcap_font_draw_text(mem_dc, &g_popcap_cancun_10,
                 "RIGHT MOUSE BUTTON WILL SWAP\nTHE BALLS.",
-                &rc_c5_t, RGB(255, 234, 1), vscale, DT_CENTER);
+                &rc_c5_t, RGB(255, 234, 1), hscale, DT_CENTER);
         }
 
-        /* Checkbox Tray and OK Button at bottom matching reference */
-        int btn_w = (int)roundf(180.0f * vscale);
-        int btn_h = (int)roundf(44.0f * vscale);
-        int btn_x = cx + rw - btn_w - (int)roundf(30.0f * vscale);
-        int btn_y = cy + (int)roundf(612.0f * vscale);
-        int cb_x = cx + (int)roundf(14.0f * vscale);
-        int cb_y = cy + (int)roundf(606.0f * vscale);
+        /* Checkbox Tray and OK Button at bottom (dynamic rects when defined) */
+        LayoutElement *el_done = find_element_by_tag(st, "HelpScreen", "DoneBtn");
+        if (!el_done) el_done = find_element_by_tag(st, "HelpScreen", "WhateverBtn");
+        int btn_w = (int)roundf(180.0f * hscale);
+        int btn_h = (int)roundf(44.0f * hscale);
+        int btn_x = cx + rw - btn_w - (int)roundf(30.0f * hscale);
+        int btn_y = cy + (int)roundf(612.0f * hscale);
+        if (el_done && !IsRectEmpty(&el_done->canvas_rect)) {
+            btn_x = el_done->canvas_rect.left;
+            btn_y = el_done->canvas_rect.top;
+            btn_w = el_done->canvas_rect.right - el_done->canvas_rect.left;
+            btn_h = el_done->canvas_rect.bottom - el_done->canvas_rect.top;
+        }
+        LayoutElement *el_cb = find_element_by_tag(st, "HelpScreen", "DontShowCheckbox");
+        int cb_x = cx + (int)roundf(14.0f * hscale);
+        int cb_y = cy + (int)roundf(606.0f * hscale);
+        if (el_cb && !IsRectEmpty(&el_cb->canvas_rect)) {
+            cb_x = el_cb->canvas_rect.left;
+            cb_y = el_cb->canvas_rect.top;
+        }
 
         draw_popcap_checkbox_tray(mem_dc, cb_x, cb_y,
-                                  "DON'T SHOW THIS SCREEN AT STARTUP.", true, vscale);
-        draw_popcap_dialogbutton(mem_dc, btn_x, btn_y, btn_w, btn_h, "OK", 0, vscale);
+                                  "DON'T SHOW THIS SCREEN AT STARTUP.", true, hscale);
+        draw_popcap_dialogbutton(mem_dc, btn_x, btn_y, btn_w, btn_h, "OK", 0, hscale);
     } else if (st->cur_screen_idx == 11) {
         /* Screen 11: DevHelpScreen Authentic Stone Tablet Dialog */
+        float hscale = (float)rw / 900.0f;
         LayoutSprite *sp_back = layout_get_cached_sprite("helpback_dev", 1);
         if (!sp_back || !sp_back->loaded) sp_back = layout_get_cached_sprite("helpback", 1);
         if (sp_back && sp_back->loaded && sp_back->img.hbm) {
@@ -5409,29 +5463,29 @@ static void layout_canvas_paint(LayoutEditorState *st, HWND hwnd) {
         }
 
         /* Header Title "DEVELOPER MODE" */
-        RECT rc_devtitle = { cx, cy + (int)roundf(36.0f * vscale), cx + rw, cy + (int)roundf(72.0f * vscale) };
-        draw_sandy_glow_text(mem_dc, &g_popcap_native_alien_16, "DEVELOPER MODE", &rc_devtitle, vscale);
+        RECT rc_devtitle = { cx, cy + (int)roundf(36.0f * hscale), cx + rw, cy + (int)roundf(72.0f * hscale) };
+        draw_sandy_glow_text(mem_dc, &g_popcap_native_alien_16, "DEVELOPER MODE", &rc_devtitle, hscale);
 
         /* Header Subtitle */
-        RECT rc_devsub = { cx, cy + (int)roundf(74.0f * vscale), cx + rw, cy + (int)roundf(98.0f * vscale) };
+        RECT rc_devsub = { cx, cy + (int)roundf(74.0f * hscale), cx + rw, cy + (int)roundf(98.0f * hscale) };
         if (g_popcap_cancun_10.loaded) {
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "SPECIAL TESTING PROFILE - UNRESTRICTED GAME ACCESS", &rc_devsub, RGB(255, 234, 1), vscale, DT_CENTER);
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "SPECIAL TESTING PROFILE - UNRESTRICTED GAME ACCESS", &rc_devsub, RGB(255, 234, 1), hscale, DT_CENTER);
         }
 
         /* Left Column: ADVENTURE MODE */
-        RECT rc_c1_hdr = { cx + (int)roundf(75.0f * vscale), cy + (int)roundf(106.0f * vscale),
-                           cx + (int)roundf(445.0f * vscale), cy + (int)roundf(130.0f * vscale) };
+        RECT rc_c1_hdr = { cx + (int)roundf(75.0f * hscale), cy + (int)roundf(106.0f * hscale),
+                           cx + (int)roundf(445.0f * hscale), cy + (int)roundf(130.0f * hscale) };
         if (g_popcap_cancun_14.loaded) {
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_14, "ADVENTURE MODE", &rc_c1_hdr, RGB(255, 234, 1), vscale, DT_CENTER);
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_14, "ADVENTURE MODE", &rc_c1_hdr, RGB(255, 234, 1), hscale, DT_CENTER);
         }
 
-        /* advtemple5_tut.jpg (190x75 1:1 native size) */
+        /* advtemple5_tut.jpg (190x75 scaled by hscale) */
         LayoutSprite *sp_t5 = layout_get_cached_sprite("advtemple5_tut", 1);
         if (sp_t5 && sp_t5->loaded && sp_t5->img.hbm) {
-            int tp_w = (int)roundf(190.0f * vscale);
-            int tp_h = (int)roundf(75.0f * vscale);
-            int tp_x = cx + (int)roundf(260.0f * vscale) - tp_w / 2;
-            int tp_y = cy + (int)roundf(140.0f * vscale);
+            int tp_w = (int)roundf(190.0f * hscale);
+            int tp_h = (int)roundf(75.0f * hscale);
+            int tp_x = cx + (int)roundf(260.0f * hscale) - tp_w / 2;
+            int tp_y = cy + (int)roundf(140.0f * hscale);
             AlphaBlend(mem_dc, tp_x, tp_y, tp_w, tp_h,
                        sp_t5->img.hdc_mem, 0, 0, sp_t5->img.width, sp_t5->img.height, bf);
             HPEN frame_p = CreatePen(PS_SOLID, 1, RGB(180, 150, 80));
@@ -5445,100 +5499,100 @@ static void layout_canvas_paint(LayoutEditorState *st, HWND hwnd) {
         /* Left Column Bullet Points */
         if (g_popcap_cancun_10.loaded) {
             RECT rc_t;
-            rc_t = (RECT){ cx + (int)roundf(120.0f * vscale), cy + (int)roundf(236.0f * vscale), cx + (int)roundf(460.0f * vscale), cy + (int)roundf(256.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* ALL 13 STAGES UNLOCKED FROM START", &rc_t, RGB(255, 255, 255), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(120.0f * hscale), cy + (int)roundf(236.0f * hscale), cx + (int)roundf(460.0f * hscale), cy + (int)roundf(256.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* ALL 13 STAGES UNLOCKED FROM START", &rc_t, RGB(255, 255, 255), hscale, DT_LEFT);
 
-            rc_t = (RECT){ cx + (int)roundf(120.0f * vscale), cy + (int)roundf(264.0f * vscale), cx + (int)roundf(460.0f * vscale), cy + (int)roundf(284.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* DIRECT TEMPLE 5 ACCESS TO SECRET", &rc_t, RGB(255, 255, 255), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(120.0f * hscale), cy + (int)roundf(264.0f * hscale), cx + (int)roundf(460.0f * hscale), cy + (int)roundf(284.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* DIRECT TEMPLE 5 ACCESS TO SECRET", &rc_t, RGB(255, 255, 255), hscale, DT_LEFT);
 
-            rc_t = (RECT){ cx + (int)roundf(138.0f * vscale), cy + (int)roundf(290.0f * vscale), cx + (int)roundf(460.0f * vscale), cy + (int)roundf(310.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "STAGE 13 (\"THE VOID\")", &rc_t, RGB(0, 229, 255), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(138.0f * hscale), cy + (int)roundf(290.0f * hscale), cx + (int)roundf(460.0f * hscale), cy + (int)roundf(310.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "STAGE 13 (\"THE VOID\")", &rc_t, RGB(0, 229, 255), hscale, DT_LEFT);
 
             /* Middle Mouse Button Section */
-            RECT rc_mmb_hdr = { cx + (int)roundf(75.0f * vscale), cy + (int)roundf(340.0f * vscale),
-                                cx + (int)roundf(445.0f * vscale), cy + (int)roundf(364.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_14, "MIDDLE MOUSE BUTTON", &rc_mmb_hdr, RGB(0, 229, 255), vscale, DT_CENTER);
+            RECT rc_mmb_hdr = { cx + (int)roundf(75.0f * hscale), cy + (int)roundf(340.0f * hscale),
+                                cx + (int)roundf(445.0f * hscale), cy + (int)roundf(364.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_14, "MIDDLE MOUSE BUTTON", &rc_mmb_hdr, RGB(0, 229, 255), hscale, DT_CENTER);
 
-            rc_t = (RECT){ cx + (int)roundf(120.0f * vscale), cy + (int)roundf(380.0f * vscale), cx + (int)roundf(460.0f * vscale), cy + (int)roundf(418.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "JUST PLAY NORMALLY, OR CLICK MIDDLE MOUSE\nBUTTON AT ANY TIME TO END IT ALL AND ADVANCE!", &rc_t, RGB(255, 255, 255), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(120.0f * hscale), cy + (int)roundf(380.0f * hscale), cx + (int)roundf(460.0f * hscale), cy + (int)roundf(418.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "JUST PLAY NORMALLY, OR CLICK MIDDLE MOUSE\nBUTTON AT ANY TIME TO END IT ALL AND ADVANCE!", &rc_t, RGB(255, 255, 255), hscale, DT_LEFT);
 
-            rc_t = (RECT){ cx + (int)roundf(120.0f * vscale), cy + (int)roundf(432.0f * vscale), cx + (int)roundf(460.0f * vscale), cy + (int)roundf(452.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* INSTANTLY AWARDS FULL TARGET SCORE", &rc_t, RGB(255, 215, 0), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(120.0f * hscale), cy + (int)roundf(432.0f * hscale), cx + (int)roundf(460.0f * hscale), cy + (int)roundf(452.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* INSTANTLY AWARDS FULL TARGET SCORE", &rc_t, RGB(255, 215, 0), hscale, DT_LEFT);
 
-            rc_t = (RECT){ cx + (int)roundf(120.0f * vscale), cy + (int)roundf(458.0f * vscale), cx + (int)roundf(460.0f * vscale), cy + (int)roundf(478.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* TRIGGERS ZUMA DESTROYALL & CLEARS ALL BALLS", &rc_t, RGB(255, 215, 0), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(120.0f * hscale), cy + (int)roundf(458.0f * hscale), cx + (int)roundf(460.0f * hscale), cy + (int)roundf(478.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* TRIGGERS ZUMA DESTROYALL & CLEARS ALL BALLS", &rc_t, RGB(255, 215, 0), hscale, DT_LEFT);
 
-            rc_t = (RECT){ cx + (int)roundf(120.0f * vscale), cy + (int)roundf(484.0f * vscale), cx + (int)roundf(460.0f * vscale), cy + (int)roundf(504.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* AUTOMATICALLY COMPLETES THE CURRENT STAGE", &rc_t, RGB(255, 215, 0), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(120.0f * hscale), cy + (int)roundf(484.0f * hscale), cx + (int)roundf(460.0f * hscale), cy + (int)roundf(504.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* AUTOMATICALLY COMPLETES THE CURRENT STAGE", &rc_t, RGB(255, 215, 0), hscale, DT_LEFT);
         }
 
         /* Right Column: GAUNTLET MODE */
-        RECT rc_c2_hdr = { cx + (int)roundf(475.0f * vscale), cy + (int)roundf(106.0f * vscale),
-                           cx + (int)roundf(845.0f * vscale), cy + (int)roundf(130.0f * vscale) };
+        RECT rc_c2_hdr = { cx + (int)roundf(475.0f * hscale), cy + (int)roundf(106.0f * hscale),
+                           cx + (int)roundf(845.0f * hscale), cy + (int)roundf(130.0f * hscale) };
         if (g_popcap_cancun_14.loaded) {
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_14, "GAUNTLET MODE", &rc_c2_hdr, RGB(255, 234, 1), vscale, DT_CENTER);
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_14, "GAUNTLET MODE", &rc_c2_hdr, RGB(255, 234, 1), hscale, DT_CENTER);
         }
 
         if (g_popcap_cancun_10.loaded) {
             RECT rc_t;
-            rc_t = (RECT){ cx + (int)roundf(520.0f * vscale), cy + (int)roundf(146.0f * vscale), cx + (int)roundf(860.0f * vscale), cy + (int)roundf(166.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* ALL LEVELS UNLOCKED IN GAUNTLET", &rc_t, RGB(255, 255, 255), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(520.0f * hscale), cy + (int)roundf(146.0f * hscale), cx + (int)roundf(860.0f * hscale), cy + (int)roundf(166.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* ALL LEVELS UNLOCKED IN GAUNTLET", &rc_t, RGB(255, 255, 255), hscale, DT_LEFT);
 
-            rc_t = (RECT){ cx + (int)roundf(520.0f * vscale), cy + (int)roundf(176.0f * vscale), cx + (int)roundf(860.0f * vscale), cy + (int)roundf(196.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* PRACTICE & SURVIVAL MODES ACTIVE", &rc_t, RGB(255, 255, 255), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(520.0f * hscale), cy + (int)roundf(176.0f * hscale), cx + (int)roundf(860.0f * hscale), cy + (int)roundf(196.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* PRACTICE & SURVIVAL MODES ACTIVE", &rc_t, RGB(255, 255, 255), hscale, DT_LEFT);
 
-            rc_t = (RECT){ cx + (int)roundf(520.0f * vscale), cy + (int)roundf(206.0f * vscale), cx + (int)roundf(860.0f * vscale), cy + (int)roundf(226.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* FULL SUN GOD RANK ACCESS UNLOCKED", &rc_t, RGB(255, 215, 0), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(520.0f * hscale), cy + (int)roundf(206.0f * hscale), cx + (int)roundf(860.0f * hscale), cy + (int)roundf(226.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* FULL SUN GOD RANK ACCESS UNLOCKED", &rc_t, RGB(255, 215, 0), hscale, DT_LEFT);
 
-            rc_t = (RECT){ cx + (int)roundf(520.0f * vscale), cy + (int)roundf(236.0f * vscale), cx + (int)roundf(860.0f * vscale), cy + (int)roundf(256.0f * vscale) };
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* JUMP TO ANY DIFFICULTY TIER OR MAP", &rc_t, RGB(255, 215, 0), vscale, DT_LEFT);
+            rc_t = (RECT){ cx + (int)roundf(520.0f * hscale), cy + (int)roundf(236.0f * hscale), cx + (int)roundf(860.0f * hscale), cy + (int)roundf(256.0f * hscale) };
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "* JUMP TO ANY DIFFICULTY TIER OR MAP", &rc_t, RGB(255, 215, 0), hscale, DT_LEFT);
         }
 
         /* 5 Exploding Fireballs + "+100" */
         LayoutSprite *sp_exp = layout_get_cached_sprite("explosion", 1);
         if (!sp_exp || !sp_exp->loaded) sp_exp = layout_get_cached_sprite("badotz", 1);
-        int exp_sz = (int)roundf(44.0f * vscale);
+        int exp_sz = (int)roundf(44.0f * hscale);
         for (int e = 0; e < 5; ++e) {
-            int ex = cx + (int)roundf((545.0f + e * 42.0f) * vscale);
-            int ey = cy + (int)roundf(416.0f * vscale);
+            int ex = cx + (int)roundf((545.0f + e * 42.0f) * hscale);
+            int ey = cy + (int)roundf(416.0f * hscale);
             if (sp_exp && sp_exp->loaded && sp_exp->img.hbm) {
-                int cell_h = sp_exp->img.height / sp_exp->rows;
+                int cell_h = sp_exp->img.height / (sp_exp->rows > 0 ? sp_exp->rows : 1);
                 AlphaBlend(mem_dc, ex, ey, exp_sz, exp_sz,
                            sp_exp->img.hdc_mem, 0, 0, sp_exp->img.width, cell_h, bf);
             }
         }
-        RECT rc_scores = { cx + (int)roundf(540.0f * vscale), cy + (int)roundf(398.0f * vscale),
-                           cx + (int)roundf(760.0f * vscale), cy + (int)roundf(418.0f * vscale) };
+        RECT rc_scores = { cx + (int)roundf(540.0f * hscale), cy + (int)roundf(398.0f * hscale),
+                           cx + (int)roundf(760.0f * hscale), cy + (int)roundf(418.0f * hscale) };
         if (g_popcap_cancun_10.loaded) {
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "+100 +100 +100 +100 +100", &rc_scores, RGB(255, 234, 1), vscale, DT_CENTER);
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "+100 +100 +100 +100 +100", &rc_scores, RGB(255, 234, 1), hscale, DT_CENTER);
         }
 
         /* CLICK! label & middle mouse icon */
-        RECT rc_click = { cx + (int)roundf(540.0f * vscale), cy + (int)roundf(472.0f * vscale),
-                          cx + (int)roundf(640.0f * vscale), cy + (int)roundf(502.0f * vscale) };
+        RECT rc_click = { cx + (int)roundf(540.0f * hscale), cy + (int)roundf(472.0f * hscale),
+                          cx + (int)roundf(640.0f * hscale), cy + (int)roundf(502.0f * hscale) };
         if (g_popcap_cancun_10.loaded) {
-            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "CLICK!", &rc_click, RGB(255, 255, 255), vscale, DT_RIGHT | DT_VCENTER);
+            popcap_font_draw_text(mem_dc, &g_popcap_cancun_10, "CLICK!", &rc_click, RGB(255, 255, 255), hscale, DT_RIGHT | DT_VCENTER);
         }
         LayoutSprite *sp_mousem = layout_get_cached_sprite("tut_mouse_m", 2);
         if (sp_mousem && sp_mousem->loaded && sp_mousem->img.hbm) {
-            int mw = (int)roundf(20.0f * vscale);
-            int mh = (int)roundf(29.0f * vscale);
+            int mw = (int)roundf(20.0f * hscale);
+            int mh = (int)roundf(29.0f * hscale);
             int m_src_w = sp_mousem->img.width / 2;
-            AlphaBlend(mem_dc, cx + (int)roundf(655.0f * vscale), cy + (int)roundf(472.0f * vscale),
+            AlphaBlend(mem_dc, cx + (int)roundf(655.0f * hscale), cy + (int)roundf(472.0f * hscale),
                        mw, mh, sp_mousem->img.hdc_mem, 0, 0, m_src_w, sp_mousem->img.height, bf);
         }
 
         /* Checkbox Tray and OK Button at bottom */
-        int btn_w = (int)roundf(180.0f * vscale);
-        int btn_h = (int)roundf(44.0f * vscale);
-        int btn_x = cx + rw - btn_w - (int)roundf(30.0f * vscale);
-        int btn_y = cy + (int)roundf(612.0f * vscale);
-        int cb_x = cx + (int)roundf(14.0f * vscale);
-        int cb_y = cy + (int)roundf(606.0f * vscale);
+        int btn_w = (int)roundf(180.0f * hscale);
+        int btn_h = (int)roundf(44.0f * hscale);
+        int btn_x = cx + rw - btn_w - (int)roundf(30.0f * hscale);
+        int btn_y = cy + (int)roundf(612.0f * hscale);
+        int cb_x = cx + (int)roundf(14.0f * hscale);
+        int cb_y = cy + (int)roundf(606.0f * hscale);
 
         draw_popcap_checkbox_tray(mem_dc, cb_x, cb_y,
-                                  "DON'T SHOW THIS SCREEN AT STARTUP.", true, vscale);
-        draw_popcap_dialogbutton(mem_dc, btn_x, btn_y, btn_w, btn_h, "OK", 0, vscale);
+                                  "DON'T SHOW THIS SCREEN AT STARTUP.", true, hscale);
+        draw_popcap_dialogbutton(mem_dc, btn_x, btn_y, btn_w, btn_h, "OK", 0, hscale);
     } else if (st->cur_screen_idx == 5 || st->cur_screen_idx == 6) {
         /* Screens 5 & 6: StageComplete & TempleCleared Full Widescreen */
         if (st->has_bg_image && st->bg_image.hbm) {
@@ -5572,9 +5626,6 @@ static void layout_canvas_paint(LayoutEditorState *st, HWND hwnd) {
     Rectangle(mem_dc, cx, cy, cx + rw, cy + rh);
     SelectObject(mem_dc, old_pen);
     DeleteObject(safe_pen);
-
-    /* Update element bounding boxes */
-    update_all_elements_canvas_rects(st, cv_w, cv_h);
 
     /* 3. Render Elements sorted by PopCap engine Z-Order */
     HFONT font_ui = g_font_primary_regular ? g_font_primary_regular : (HFONT)GetStockObject(DEFAULT_GUI_FONT);
@@ -5926,7 +5977,7 @@ static LRESULT CALLBACK LayoutCanvasProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                 int delta_canvas_x = mx - st->drag_start_mx;
                 int delta_canvas_y = my - st->drag_start_my;
 
-                bool is_drag_1to1 = is_element_space_1to1(st->held_elem, st);
+                bool is_drag_1to1 = is_element_space_1to1(st->held_elem, st) || (st->cur_screen_idx == 8);
                 float denom = is_drag_1to1 ? vscale : (vscale * zscale);
                 int delta_canon_x = (denom > 0.0001f) ? (int)roundf((float)delta_canvas_x / denom) : 0;
                 int delta_canon_y = (denom > 0.0001f) ? (int)roundf((float)delta_canvas_y / denom) : 0;
@@ -6099,10 +6150,19 @@ static LRESULT CALLBACK LayoutCanvasProc(HWND hwnd, UINT msg, WPARAM wParam, LPA
                         st->drag_orig_frog_x = clicked_elem->frogX;
                         st->drag_orig_frog_y = clicked_elem->frogY;
                     } else {
-                        st->drag_orig_x = clicked_elem->x;
-                        st->drag_orig_y = clicked_elem->y;
-                        st->drag_orig_center_x = clicked_elem->centerX;
-                        st->drag_orig_center_y = clicked_elem->centerY;
+                        if (st->cur_screen_idx == 8) {
+                            float zscale = 1.0f;
+                            calculate_viewport_transforms(st, cv_w, cv_h, NULL, NULL, NULL, NULL, NULL, &zscale, NULL, NULL, NULL, NULL);
+                            st->drag_orig_x = (clicked_elem->flags & ATTR_HAS_X) ? clicked_elem->x : (int)roundf((float)clicked_elem->x * zscale);
+                            st->drag_orig_y = (clicked_elem->flags & ATTR_HAS_Y) ? clicked_elem->y : (int)roundf((float)clicked_elem->y * zscale);
+                            st->drag_orig_center_x = (clicked_elem->flags & ATTR_HAS_CENTER_X) ? clicked_elem->centerX : (int)roundf((float)clicked_elem->centerX * zscale);
+                            st->drag_orig_center_y = (clicked_elem->flags & ATTR_HAS_CENTER_Y) ? clicked_elem->centerY : (int)roundf((float)clicked_elem->centerY * zscale);
+                        } else {
+                            st->drag_orig_x = clicked_elem->x;
+                            st->drag_orig_y = clicked_elem->y;
+                            st->drag_orig_center_x = clicked_elem->centerX;
+                            st->drag_orig_center_y = clicked_elem->centerY;
+                        }
                     }
 
                     SetCapture(hwnd);

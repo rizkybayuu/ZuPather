@@ -737,8 +737,9 @@ void update_object_marquee_selection(float min_x, float min_y, float max_x, floa
             g_frog_selected = false;
         }
         /* Coins */
-        int coin_half_w = g_has_coin_img ? (g_coin_img.width / 2) : 18;
-        int coin_h_raw = g_has_coin_img ? ((g_coin_img.height > g_coin_img.width && g_coin_img.width > 0) ? g_coin_img.width : g_coin_img.height) : 36;
+        int coin_w_raw = 36, coin_h_raw = 36;
+        zupather_get_coin_frame_dims(&coin_w_raw, &coin_h_raw, NULL, NULL);
+        int coin_half_w = coin_w_raw / 2;
         int coin_half_h = coin_h_raw / 2;
         for (int i = 0; i < g_treasure_point_count; ++i) {
             if (!zupather_is_coin_visible(i)) {
@@ -5046,18 +5047,19 @@ static void render_placed_coins(HDC mem_dc, const RECT *rc_canvas, const ThemeCo
     if (!s_rendering_thumbnail && !g_show_coin) return;
     load_coin_sprite();
     if (!g_has_coin_img || !g_coin_img.hbm || !g_coin_img.hdc_mem) return;
-    int coin_w = g_coin_img.width;
-    int coin_h = (g_coin_img.height > g_coin_img.width && g_coin_img.width > 0) ? g_coin_img.width : g_coin_img.height;
+    int coin_w = 36, coin_h = 36, rows = 1, cols = 1;
+    zupather_get_coin_frame_dims(&coin_w, &coin_h, &rows, &cols);
     int cw = (int)roundf((float)coin_w * g_zoom);
     int ch = (int)roundf((float)coin_h * g_zoom);
 
-    int rows = (coin_h > 0) ? (g_coin_img.height / coin_h) : 1;
-    int cel = (rows > 1) ? (rows / 2) : 0;
-    if (rows > 1 && !s_rendering_thumbnail) {
+    int total_cels = rows * cols;
+    int cel = (total_cels > 1) ? (total_cels / 2) : 0;
+    if (total_cels > 1 && !s_rendering_thumbnail) {
         /* Zuma.exe Board::DrawTreasure (0x004041D0): 25 fps (40ms/frame) continuously when animated */
-        cel = (int)(g_coin_anim_elapsed_ms / 40u) % rows;
+        cel = (int)(g_coin_anim_elapsed_ms / 40u) % total_cels;
     }
-    int src_y = cel * coin_h;
+    int src_x = (cel % cols) * coin_w;
+    int src_y = (cel / cols) * coin_h;
 
     for (int i = 0; i < g_treasure_point_count; ++i) {
         if (!zupather_should_render_when(g_treasure_points[i].when_expr)) continue;
@@ -5071,17 +5073,17 @@ static void render_placed_coins(HDC mem_dc, const RECT *rc_canvas, const ThemeCo
 
         if (mem_dc == g_active_scene_dc && g_active_scene_bits && g_coin_img.bits) {
             scene_flush_gdi_if_needed();
-            const uint32_t *coin_cel = (const uint32_t *)g_coin_img.bits + (size_t)src_y * (size_t)coin_w;
+            const uint32_t *coin_cel = (const uint32_t *)g_coin_img.bits + (size_t)src_y * (size_t)g_coin_img.width + (size_t)src_x;
             blit_pbgra_scaled_direct(
                 g_active_scene_bits, g_active_scene_w, g_active_scene_w, g_active_scene_h,
                 0, TOOLBAR_HEIGHT, g_active_scene_w, g_active_scene_h,
-                coin_cel, coin_w, coin_w, coin_h,
+                coin_cel, g_coin_img.width, coin_w, coin_h,
                 cx, cy, cw, ch, alpha, NULL
             );
         } else {
             BLENDFUNCTION bf_coin = { AC_SRC_OVER, 0, alpha, AC_SRC_ALPHA };
             GdiAlphaBlend(mem_dc, cx, cy, cw, ch,
-                          g_coin_img.hdc_mem, 0, src_y, coin_w, coin_h, bf_coin);
+                          g_coin_img.hdc_mem, src_x, src_y, coin_w, coin_h, bf_coin);
             if (mem_dc == g_active_scene_dc) g_active_scene_gdi_dirty = true;
         }
 
@@ -5099,7 +5101,8 @@ static void render_placed_coin_hover_badge(HDC mem_dc, const RECT *rc_canvas, co
 
     int i = g_hovered_coin_idx;
     if (!zupather_is_coin_visible(i)) return;
-    int coin_h = (g_coin_img.height > g_coin_img.width && g_coin_img.width > 0) ? g_coin_img.width : g_coin_img.height;
+    int coin_h = 36;
+    zupather_get_coin_frame_dims(NULL, &coin_h, NULL, NULL);
     int ch = (int)roundf((float)coin_h * g_zoom);
     int center_sx = rc_canvas->left + (int)roundf((float)g_treasure_points[i].x * g_zoom);
     int center_sy = rc_canvas->top + (int)roundf((float)g_treasure_points[i].y * g_zoom);
@@ -6210,20 +6213,21 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
     /* 9.2 Ghost Coin (Follows hover cursor with 25% opacity in workspace during placement mode) */
     if (g_placing_coin && g_has_coin_img && g_coin_img.hbm && g_coin_img.hdc_mem) {
         if (g_mouse_screen_y >= TOOLBAR_HEIGHT && g_mouse_screen_x >= 0) {
-            int coin_w = g_coin_img.width;
-            int coin_h = (g_coin_img.height > g_coin_img.width && g_coin_img.width > 0) ? g_coin_img.width : g_coin_img.height;
+            int coin_w = 36, coin_h = 36, rows = 1, cols = 1;
+            zupather_get_coin_frame_dims(&coin_w, &coin_h, &rows, &cols);
             int cw = (int)roundf((float)coin_w * g_zoom);
             int ch = (int)roundf((float)coin_h * g_zoom);
             int cx = g_mouse_screen_x - cw / 2;
             int cy = g_mouse_screen_y - ch / 2;
 
-            int rows = (coin_h > 0) ? (g_coin_img.height / coin_h) : 1;
-            int cel = (rows > 1) ? ((int)(g_coin_anim_elapsed_ms / 40u) % rows) : 0;
-            int src_y = cel * coin_h;
+            int total_cels = rows * cols;
+            int cel = (total_cels > 1) ? ((int)(g_coin_anim_elapsed_ms / 40u) % total_cels) : 0;
+            int src_x = (cel % cols) * coin_w;
+            int src_y = (cel / cols) * coin_h;
 
             BLENDFUNCTION bf_ghost = { AC_SRC_OVER, 0, 64, AC_SRC_ALPHA };
             GdiAlphaBlend(mem_dc, cx, cy, cw, ch,
-                          g_coin_img.hdc_mem, 0, src_y, coin_w, coin_h, bf_ghost);
+                          g_coin_img.hdc_mem, src_x, src_y, coin_w, coin_h, bf_ghost);
 
             bool is_outside = (g_canvas_mouse_x < 0.0f || g_canvas_mouse_x > (float)g_canvas_w ||
                                g_canvas_mouse_y < 0.0f || g_canvas_mouse_y > (float)g_canvas_h);
