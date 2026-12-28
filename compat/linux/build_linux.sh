@@ -258,7 +258,7 @@ gcc -O2 -s -Wl,-z,relro,-z,now "$BUILD_DIR/AppRun.c" -o "$APPDIR/AppRun"
 rm -f "$BUILD_DIR/AppRun.c"
 chmod 0755 "$APPDIR/AppRun"
 
-mksquashfs "$APPDIR" "$SQUASH" -root-owned -noappend -no-xattrs -comp zstd -Xcompression-level 12 -b 256K >/dev/null
+mksquashfs "$APPDIR" "$SQUASH" -root-owned -noappend -no-xattrs -comp zstd -Xcompression-level 10 -b 128K >/dev/null
 cat "$RUNTIME_BIN" "$SQUASH" > "$OUT_APPIMAGE"
 chmod 0755 "$OUT_APPIMAGE"
 rm -f "$SQUASH"
