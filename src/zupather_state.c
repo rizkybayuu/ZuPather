@@ -184,11 +184,19 @@ char          g_pending_sprite_when[128]  = "";
 char          g_pending_bgalpha_when[128] = "";
 char          g_pending_coin_when[128]    = "";
 
-/* Level Variant Metadata & Preview Filter (ZuCompleluxe v0.8.1+ ExtraVar) */
-LevelVariantDef g_level_variants[MAX_LEVEL_VARIANTS];
-int           g_level_variant_count       = 0;
-char          g_hidden_preview_vars[MAX_LEVEL_VARIANTS * 2][64];
-int           g_hidden_preview_var_count  = 0;
+/* Level Variant Metadata & Preview Filter (ZuCompleluxe v0.8.3+ ExtraVar / ExtraSkin) */
+LevelVariantDef   g_level_variants[MAX_LEVEL_VARIANTS];
+int               g_level_variant_count       = 0;
+LevelExtraVarRule g_extravar_rules[MAX_EXTRAVAR_RULES];
+int               g_extravar_rule_count       = 0;
+char              g_hidden_preview_vars[MAX_LEVEL_VARIANTS * 2][64];
+int               g_hidden_preview_var_count  = 0;
+char              g_active_edit_variant[64]   = "";
+CanvasImage       g_variant_bg_override_img;
+bool              g_has_variant_bg_override   = false;
+char              g_variant_bg_override_stem[128] = "";
+char              g_active_skin_curve_name[64] = "";
+bool              g_active_skin_curve_dirty   = false;
 
 /* Canvas Mode State */
 bool          g_mode_canvas             = false;
@@ -881,6 +889,17 @@ int         g_ball_rows[MAX_PREVIEW_BALL_COLORS]      = { 1 };
 int         g_ball_cb_indices[MAX_PREVIEW_BALL_COLORS] = { 0 };
 CanvasImage g_skull_img;
 bool        g_has_skull_img                           = false;
+bool        g_luxor_pyramid_mode                      = false;
+CanvasImage g_luxor_hole_img;
+bool        g_has_luxor_hole_img                      = false;
+CanvasImage g_luxor_hole_rot_img;
+bool        g_has_luxor_hole_rot_img                  = false;
+int         g_luxor_hole_rot_rows                     = 19;
+CanvasImage g_luxor_pitcover_imgs[16];
+bool        g_has_luxor_pitcover_imgs[16]             = { false };
+CanvasImage g_nebula_img;
+bool        g_has_nebula_img                          = false;
+bool        g_in_map_attr_sync                        = false;
 CanvasImage g_cb_symbol_imgs[COLORBLIND_SYMBOL_COUNT];
 bool        g_has_cb_symbol_imgs[COLORBLIND_SYMBOL_COUNT] = { false };
 HWND        g_edit_preview_title                   = NULL;
@@ -2068,101 +2087,217 @@ bool load_zuma_game_image_with_alpha(const char *images_dir, const char *base_na
         return false;
     }
 
-    char alpha_path[MAX_PATH] = {0};
-    bool alpha_found = false;
-    bool used_shared_alpha = false;
+    /* Build ordered unique alpha search directories: images_dir first,
+     * then imagescustomres -> images -> cached_images across all Zuma search roots. */
+    char alpha_dirs[20][MAX_PATH];
+    int n_alpha_dirs = 0;
+    {
+        strncpy(alpha_dirs[n_alpha_dirs], images_dir, MAX_PATH - 1);
+        alpha_dirs[n_alpha_dirs][MAX_PATH - 1] = '\0';
+        n_alpha_dirs++;
 
-    for (int e = 0; e < 5; ++e) {
-        snprintf(alpha_path, sizeof(alpha_path), "%s\\_%s.%s", images_dir, base_name, exts[e]);
-        if (GetFileAttributesA(alpha_path) != INVALID_FILE_ATTRIBUTES) {
-            alpha_found = true;
-            break;
-        }
-    }
-
-    if (!alpha_found && alpha_name && alpha_name[0]) {
-        for (int e = 0; e < 5; ++e) {
-            snprintf(alpha_path, sizeof(alpha_path), "%s\\%s.%s", images_dir, alpha_name, exts[e]);
-            if (GetFileAttributesA(alpha_path) != INVALID_FILE_ATTRIBUTES) {
-                alpha_found = true;
-                used_shared_alpha = true;
-                break;
-            }
-        }
-        if (!alpha_found) {
-            char lower_alpha[64];
-            strncpy(lower_alpha, alpha_name, sizeof(lower_alpha) - 1);
-            lower_alpha[sizeof(lower_alpha) - 1] = '\0';
-            for (char *c = lower_alpha; *c; ++c) *c = (char)tolower((unsigned char)*c);
-            for (int e = 0; e < 5; ++e) {
-                snprintf(alpha_path, sizeof(alpha_path), "%s\\%s.%s", images_dir, lower_alpha, exts[e]);
-                if (GetFileAttributesA(alpha_path) != INVALID_FILE_ATTRIBUTES) {
-                    alpha_found = true;
-                    used_shared_alpha = true;
-                    break;
+        char roots[6][MAX_PATH];
+        int nr = zp_get_zuma_search_roots(roots, 6);
+        static const char *const k_sub[3] = { "imagescustomres", "images", "cached_images" };
+        for (int r = 0; r < nr && n_alpha_dirs < 20; ++r) {
+            for (int s = 0; s < 3 && n_alpha_dirs < 20; ++s) {
+                char cand[MAX_PATH];
+                snprintf(cand, sizeof(cand), "%s\\%s", roots[r], k_sub[s]);
+                if (!zp_dir_exists(cand)) continue;
+                bool dup = false;
+                for (int k = 0; k < n_alpha_dirs; ++k) {
+                    if (zupather_paths_equal(alpha_dirs[k], cand)) { dup = true; break; }
+                }
+                if (!dup) {
+                    strncpy(alpha_dirs[n_alpha_dirs], cand, MAX_PATH - 1);
+                    alpha_dirs[n_alpha_dirs][MAX_PATH - 1] = '\0';
+                    n_alpha_dirs++;
                 }
             }
         }
     }
 
-    if (alpha_found) {
-        CanvasImage mask_img;
-        memset(&mask_img, 0, sizeof(CanvasImage));
-        if (image_load_from_file(alpha_path, &mask_img)) {
-            int bw = out_img->width;
-            int bh = out_img->height;
-            int mw = mask_img.width;
-            int mh = mask_img.height;
-            if (used_shared_alpha && alpha_name && _stricmp(alpha_name, "_ballalpha") == 0 && bw != mw) {
-                image_free(&mask_img);
-                return true;
-            }
-            if (bw > 0 && bh > 0 && mw > 0 && mh > 0 && out_img->bits && mask_img.bits) {
-                uint32_t *dst_bits = (uint32_t*)out_img->bits;
-                const uint32_t *src_mask = (const uint32_t*)mask_img.bits;
+    char lower_base[96];
+    strncpy(lower_base, base_name, sizeof(lower_base) - 1);
+    lower_base[sizeof(lower_base) - 1] = '\0';
+    for (char *c = lower_base; *c; ++c) *c = (char)tolower((unsigned char)*c);
 
-                for (int y = 0; y < bh; ++y) {
-                    int my = y % mh;
-                    for (int x = 0; x < bw; ++x) {
+    char alpha_path[MAX_PATH] = {0};
+    bool alpha_found = false;
+    bool used_shared_alpha = false;
+
+    /* Detect native RGBA transparency BEFORE searching fallback directories so a mod's
+     * RGBA PNG (e.g. Zuma Luxor Enhanced hole.png / pitcover.png) NEVER pulls Vanilla _Hole.gif. */
+    bool has_native_alpha = (!out_img->is_opaque);
+    if (has_native_alpha && out_img->bits && out_img->width > 0 && out_img->height > 0) {
+        const uint32_t *chk = (const uint32_t *)out_img->bits;
+        size_t npx = (size_t)out_img->width * (size_t)out_img->height;
+        bool found_trans = false;
+        for (size_t i = 0; i < npx; ++i) {
+            if ((chk[i] >> 24) < 255u) { found_trans = true; break; }
+        }
+        if (!found_trans) has_native_alpha = false;
+    }
+    int scan_limit = has_native_alpha ? 1 : n_alpha_dirs;
+
+    /* 1. Per-file _<base_name>.* (restricted to images_dir when native RGBA alpha is present) */
+    for (int d = 0; d < scan_limit && !alpha_found; ++d) {
+        for (int e = 0; e < 5 && !alpha_found; ++e) {
+            snprintf(alpha_path, sizeof(alpha_path), "%s\\_%s.%s", alpha_dirs[d], base_name, exts[e]);
+            if (GetFileAttributesA(alpha_path) != INVALID_FILE_ATTRIBUTES) {
+                alpha_found = true;
+            }
+        }
+        if (!alpha_found && strcmp(lower_base, base_name) != 0) {
+            for (int e = 0; e < 5 && !alpha_found; ++e) {
+                snprintf(alpha_path, sizeof(alpha_path), "%s\\_%s.%s", alpha_dirs[d], lower_base, exts[e]);
+                if (GetFileAttributesA(alpha_path) != INVALID_FILE_ATTRIBUTES) {
+                    alpha_found = true;
+                }
+            }
+        }
+    }
+
+    /* 2. Shared alpha mask (e.g. _ballalpha) */
+    CanvasImage mask_img;
+    memset(&mask_img, 0, sizeof(CanvasImage));
+    bool mask_loaded = false;
+    if (alpha_found) {
+        mask_loaded = image_load_from_file(alpha_path, &mask_img);
+    } else if (alpha_name && alpha_name[0]) {
+        char lower_alpha[96];
+        strncpy(lower_alpha, alpha_name, sizeof(lower_alpha) - 1);
+        lower_alpha[sizeof(lower_alpha) - 1] = '\0';
+        for (char *c = lower_alpha; *c; ++c) *c = (char)tolower((unsigned char)*c);
+
+        /* For native RGBA PNGs (e.g. Zuma Luxor Enhanced), only apply shared mask if exact width match inside images_dir */
+        char fallback_alpha_path[MAX_PATH] = {0};
+        for (int d = 0; d < scan_limit && !mask_loaded; ++d) {
+            for (int pass = 0; pass < 2 && !mask_loaded; ++pass) {
+                const char *an = (pass == 0) ? alpha_name : lower_alpha;
+                if (pass == 1 && strcmp(lower_alpha, alpha_name) == 0) continue;
+                for (int e = 0; e < 5 && !mask_loaded; ++e) {
+                    char cand[MAX_PATH];
+                    snprintf(cand, sizeof(cand), "%s\\%s.%s", alpha_dirs[d], an, exts[e]);
+                    if (GetFileAttributesA(cand) == INVALID_FILE_ATTRIBUTES) continue;
+                    CanvasImage tmp_m;
+                    memset(&tmp_m, 0, sizeof(tmp_m));
+                    if (!image_load_from_file(cand, &tmp_m)) continue;
+                    if (tmp_m.width == out_img->width) {
+                        mask_img = tmp_m;
+                        mask_loaded = true;
+                        alpha_found = true;
+                        used_shared_alpha = true;
+                        strncpy(alpha_path, cand, sizeof(alpha_path) - 1);
+                        break;
+                    }
+                    if (!has_native_alpha && !fallback_alpha_path[0]) {
+                        strncpy(fallback_alpha_path, cand, sizeof(fallback_alpha_path) - 1);
+                    }
+                    image_free(&tmp_m);
+                }
+            }
+        }
+        if (!mask_loaded && !has_native_alpha && fallback_alpha_path[0]) {
+            if (image_load_from_file(fallback_alpha_path, &mask_img)) {
+                mask_loaded = true;
+                alpha_found = true;
+                used_shared_alpha = true;
+                strncpy(alpha_path, fallback_alpha_path, sizeof(alpha_path) - 1);
+            }
+        }
+    }
+
+    if (mask_loaded) {
+        int bw = out_img->width;
+        int bh = out_img->height;
+        int mw = mask_img.width;
+        int mh = mask_img.height;
+        if (bw > 0 && bh > 0 && mw > 0 && mh > 0 && out_img->bits && mask_img.bits) {
+            uint32_t *dst_bits = (uint32_t *)out_img->bits;
+            const uint32_t *src_mask = (const uint32_t *)mask_img.bits;
+            bool need_scale = (mw != bw);
+            int cell_h = need_scale
+                ? ((mw == mh) ? bw : (int)round((double)mh * (double)bw / (double)mw))
+                : mh;
+            if (cell_h < 1) cell_h = 1;
+            bool any_transparent = false;
+
+            for (int y = 0; y < bh; ++y) {
+                for (int x = 0; x < bw; ++x) {
+                    uint32_t lum = 255u;
+                    if (!need_scale) {
+                        int my = y % mh;
                         int mx = x % mw;
                         uint32_t m_px = src_mask[my * mw + mx];
                         uint8_t mb = (uint8_t)(m_px & 0xFF);
                         uint8_t mg = (uint8_t)((m_px >> 8) & 0xFF);
                         uint8_t mr = (uint8_t)((m_px >> 16) & 0xFF);
                         uint8_t ma = (uint8_t)((m_px >> 24) & 0xFF);
-
-                        uint32_t lum = (uint32_t)((mr * 299 + mg * 587 + mb * 114 + 500) / 1000);
-                        if (lum > 255) lum = 255;
-                        if (ma < 255) lum = (lum * ma) / 255;
-
-                        uint32_t d_px = dst_bits[y * bw + x];
-                        uint8_t db = (uint8_t)(d_px & 0xFF);
-                        uint8_t dg = (uint8_t)((d_px >> 8) & 0xFF);
-                        uint8_t dr = (uint8_t)((d_px >> 16) & 0xFF);
-                        uint8_t da = (uint8_t)((d_px >> 24) & 0xFF);
-
-                        uint32_t final_a = (da < 255) ? ((lum * da + 127) / 255) : lum;
-                        if (final_a > 255) final_a = 255;
-
-                        uint8_t out_b = (uint8_t)(((uint32_t)db * final_a + 127) / 255);
-                        uint8_t out_g = (uint8_t)(((uint32_t)dg * final_a + 127) / 255);
-                        uint8_t out_r = (uint8_t)(((uint32_t)dr * final_a + 127) / 255);
-
-                        dst_bits[y * bw + x] = ((uint32_t)final_a << 24) | ((uint32_t)out_r << 16) | ((uint32_t)out_g << 8) | out_b;
+                        lum = (uint32_t)((mr * 299 + mg * 587 + mb * 114 + 500) / 1000);
+                        if (lum > 255u) lum = 255u;
+                        if (ma < 255u) lum = (lum * ma + 127u) / 255u;
+                    } else {
+                        /* Bilinear sample scaled mask cell (bw x cell_h) -> (mw x mh) */
+                        int cy = y % cell_h;
+                        float fx = ((float)x + 0.5f) * (float)mw / (float)bw - 0.5f;
+                        float fy = ((float)cy + 0.5f) * (float)mh / (float)cell_h - 0.5f;
+                        if (fx < 0.0f) fx = 0.0f;
+                        if (fy < 0.0f) fy = 0.0f;
+                        int x0 = (int)fx; if (x0 >= mw) x0 = mw - 1;
+                        int y0 = (int)fy; if (y0 >= mh) y0 = mh - 1;
+                        int x1 = (x0 + 1 < mw) ? (x0 + 1) : x0;
+                        int y1 = (y0 + 1 < mh) ? (y0 + 1) : y0;
+                        float tx = fx - (float)x0; if (tx < 0.0f) tx = 0.0f; if (tx > 1.0f) tx = 1.0f;
+                        float ty = fy - (float)y0; if (ty < 0.0f) ty = 0.0f; if (ty > 1.0f) ty = 1.0f;
+                        uint32_t p00 = src_mask[y0 * mw + x0];
+                        uint32_t p10 = src_mask[y0 * mw + x1];
+                        uint32_t p01 = src_mask[y1 * mw + x0];
+                        uint32_t p11 = src_mask[y1 * mw + x1];
+                        float l00 = ((float)((p00 >> 16) & 0xFF) * 0.299f + (float)((p00 >> 8) & 0xFF) * 0.587f + (float)(p00 & 0xFF) * 0.114f) * ((float)((p00 >> 24) & 0xFF) / 255.0f);
+                        float l10 = ((float)((p10 >> 16) & 0xFF) * 0.299f + (float)((p10 >> 8) & 0xFF) * 0.587f + (float)(p10 & 0xFF) * 0.114f) * ((float)((p10 >> 24) & 0xFF) / 255.0f);
+                        float l01 = ((float)((p01 >> 16) & 0xFF) * 0.299f + (float)((p01 >> 8) & 0xFF) * 0.587f + (float)(p01 & 0xFF) * 0.114f) * ((float)((p01 >> 24) & 0xFF) / 255.0f);
+                        float l11 = ((float)((p11 >> 16) & 0xFF) * 0.299f + (float)((p11 >> 8) & 0xFF) * 0.587f + (float)(p11 & 0xFF) * 0.114f) * ((float)((p11 >> 24) & 0xFF) / 255.0f);
+                        float top = l00 + (l10 - l00) * tx;
+                        float bot = l01 + (l11 - l01) * tx;
+                        int lv = (int)(top + (bot - top) * ty + 0.5f);
+                        if (lv < 0) lv = 0; if (lv > 255) lv = 255;
+                        lum = (uint32_t)lv;
                     }
-                }
 
-                if (out_img->orig_bits) {
-                    memcpy(out_img->orig_bits, out_img->bits, (size_t)bw * bh * 4);
-                }
-                if (out_img->first_frame_bits) {
-                    memcpy(out_img->first_frame_bits, out_img->bits, (size_t)bw * bh * 4);
+                    uint32_t d_px = dst_bits[y * bw + x];
+                    uint8_t db = (uint8_t)(d_px & 0xFF);
+                    uint8_t dg = (uint8_t)((d_px >> 8) & 0xFF);
+                    uint8_t dr = (uint8_t)((d_px >> 16) & 0xFF);
+                    uint8_t da = (uint8_t)((d_px >> 24) & 0xFF);
+
+                    uint32_t final_a = (da < 255u) ? ((lum * da + 127u) / 255u) : lum;
+                    if (final_a > 255u) final_a = 255u;
+                    if (final_a < 255u) any_transparent = true;
+
+                    /* out_img->bits is premultiplied BGRA; scale by lum (not final_a) to avoid double premultiply */
+                    uint8_t out_b = (uint8_t)(((uint32_t)db * lum + 127u) / 255u);
+                    uint8_t out_g = (uint8_t)(((uint32_t)dg * lum + 127u) / 255u);
+                    uint8_t out_r = (uint8_t)(((uint32_t)dr * lum + 127u) / 255u);
+
+                    dst_bits[y * bw + x] = ((uint32_t)final_a << 24) | ((uint32_t)out_r << 16) | ((uint32_t)out_g << 8) | out_b;
                 }
             }
-            image_free(&mask_img);
+
+            if (any_transparent) {
+                out_img->is_opaque = false;
+            }
+            if (out_img->orig_bits) {
+                memcpy(out_img->orig_bits, out_img->bits, (size_t)bw * bh * 4);
+            }
+            if (out_img->first_frame_bits) {
+                memcpy(out_img->first_frame_bits, out_img->bits, (size_t)bw * bh * 4);
+            }
         }
+        image_free(&mask_img);
     }
 
+    (void)used_shared_alpha;
     return true;
 }
 
@@ -2444,6 +2579,76 @@ bool zp_is_zuma_module_enabled(const char *root_dir, const char *requires_list) 
     return true;
 }
 
+static bool zp_is_zuma_module_enabled_any(char roots[][MAX_PATH], int nr, const char *requires_list) {
+    if (!requires_list || !requires_list[0]) return true;
+    if (!roots || nr <= 0) return true;
+    const char *p = requires_list;
+    while (*p) {
+        while (*p && (isspace((unsigned char)*p) || *p == ',' || *p == ';')) p++;
+        if (!*p) break;
+        const char *ts = p;
+        while (*p && !isspace((unsigned char)*p) && *p != ',' && *p != ';') p++;
+        size_t tlen = (size_t)(p - ts);
+        if (tlen == 0) continue;
+        char tok[128];
+        if (tlen >= sizeof(tok)) tlen = sizeof(tok) - 1;
+        memcpy(tok, ts, tlen);
+        tok[tlen] = '\0';
+
+        bool any_explicit = false;
+        bool explicit_en = true;
+        bool any_modules_dir = false;
+        bool found_dll = false;
+        for (int r = 0; r < nr; ++r) {
+            if (!roots[r][0]) continue;
+            char ini_path[MAX_PATH];
+            bool found_key = false;
+            snprintf(ini_path, sizeof(ini_path), "%s/properties/zucomplexconf.ini", roots[r]);
+            bool en = zp_check_single_sidecar_ini(ini_path, tok, &found_key);
+            if (!found_key) {
+                snprintf(ini_path, sizeof(ini_path), "%s/properties/zucomplexconf.inf", roots[r]);
+                en = zp_check_single_sidecar_ini(ini_path, tok, &found_key);
+            }
+            if (found_key) {
+                any_explicit = true;
+                if (!en) {
+                    return false;
+                }
+                explicit_en = true;
+            }
+            char mod_dir[MAX_PATH];
+            snprintf(mod_dir, sizeof(mod_dir), "%s/modules", roots[r]);
+            if (zp_file_exists_any_sep(mod_dir, true)) {
+                any_modules_dir = true;
+                char dll_p[MAX_PATH];
+                snprintf(dll_p, sizeof(dll_p), "%s/modules/%s", roots[r], tok);
+                bool has_dll = zp_file_exists_any_sep(dll_p, false);
+                if (!has_dll) {
+                    size_t tl = strlen(tok);
+                    if (tl <= 4 || _stricmp(tok + tl - 4, ".dll") != 0) {
+                        snprintf(dll_p, sizeof(dll_p), "%s/modules/%s.dll", roots[r], tok);
+                        has_dll = zp_file_exists_any_sep(dll_p, false);
+                    }
+                }
+                if (has_dll) found_dll = true;
+            }
+            if (!found_dll) {
+                char direct_p[MAX_PATH];
+                snprintf(direct_p, sizeof(direct_p), "%s/%s", roots[r], tok);
+                if (zp_file_exists_any_sep(direct_p, false)) found_dll = true;
+            }
+        }
+        if (any_explicit) {
+            if (!explicit_en) return false;
+            continue;
+        }
+        if (any_modules_dir && !found_dll) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool zp_find_resource_manifest_image(
     const char *root_dir,
     const char *name,
@@ -2585,22 +2790,24 @@ bool zp_find_resource_manifest_image(
     return false;
 }
 
-static void parse_ball_candidates_from_xml(const char *xml_path, const char *root_dir,
-                                           bool is_extra_override,
-                                           PreviewBallCandidate *cands, int *cand_count) {
+static int parse_ball_candidates_from_xml(const char *xml_path,
+                                          char all_roots[][MAX_PATH], int all_nr,
+                                          bool is_extra_override,
+                                          PreviewBallCandidate *cands, int *cand_count) {
     FILE *f = fopen(xml_path, "rb");
-    if (!f) return;
+    if (!f) return 0;
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (sz <= 0 || sz > 10 * 1024 * 1024) { fclose(f); return; }
+    if (sz <= 0 || sz > 10 * 1024 * 1024) { fclose(f); return 0; }
 
     char *buf = (char*)malloc((size_t)sz + 1);
-    if (!buf) { fclose(f); return; }
+    if (!buf) { fclose(f); return 0; }
     size_t rd = fread(buf, 1, (size_t)sz, f);
     buf[rd] = '\0';
     fclose(f);
 
+    int touched = 0;
     char cur_def_path[MAX_PATH] = {0};
     bool res_enabled = true;
     const char *p = buf;
@@ -2624,7 +2831,7 @@ static void parse_ball_candidates_from_xml(const char *xml_path, const char *roo
         if (_strnicmp(lt, "<Resources", 10) == 0 && (isspace((unsigned char)lt[10]) || lt[10] == '/' || lt[10] == '>')) {
             char req[256] = {0};
             extract_xml_tag_attr(lt + 10, gt, "requires", req, sizeof(req));
-            res_enabled = zp_is_zuma_module_enabled(root_dir, req);
+            res_enabled = zp_is_zuma_module_enabled_any(all_roots, all_nr, req);
             cur_def_path[0] = '\0';
             p = gt + 1;
             continue;
@@ -2642,7 +2849,7 @@ static void parse_ball_candidates_from_xml(const char *xml_path, const char *roo
         } else if (_strnicmp(lt, "<Image", 6) == 0 && (isspace((unsigned char)lt[6]) || lt[6] == '/' || lt[6] == '>')) {
             char req[256] = {0};
             if (extract_xml_tag_attr(lt + 6, gt, "requires", req, sizeof(req)) &&
-                !zp_is_zuma_module_enabled(root_dir, req)) {
+                !zp_is_zuma_module_enabled_any(all_roots, all_nr, req)) {
                 p = gt + 1;
                 continue;
             }
@@ -2665,6 +2872,7 @@ static void parse_ball_candidates_from_xml(const char *xml_path, const char *roo
                         if (rv > 0) rows = rv;
                     }
                     add_ball_candidate(cands, cand_count, stem, dir_buf, rows, is_extra_override);
+                    touched++;
                 }
             }
         }
@@ -2672,6 +2880,7 @@ static void parse_ball_candidates_from_xml(const char *xml_path, const char *roo
     }
 
     free(buf);
+    return touched;
 }
 
 static int canonical_ball_rank(const char *stem) {
@@ -2747,6 +2956,8 @@ static void scan_ball_dir_candidates(const char *dir_path, PreviewBallCandidate 
     FindClose(hFind);
 }
 
+static void zp_free_luxor_pyramid_assets(void);
+
 void reload_all_game_assets(void) {
     if (g_has_frog_img) {
         image_free(&g_frog_img);
@@ -2761,6 +2972,11 @@ void reload_all_game_assets(void) {
     if (g_has_skull_img) {
         image_free(&g_skull_img);
         g_has_skull_img = false;
+    }
+    zp_free_luxor_pyramid_assets();
+    if (g_has_nebula_img) {
+        image_free(&g_nebula_img);
+        g_has_nebula_img = false;
     }
     for (int i = 0; i < MAX_PREVIEW_BALL_COLORS; ++i) {
         if (g_has_ball_imgs[i]) {
@@ -4411,6 +4627,327 @@ static int resolve_ball_cb_index_from_stem(const char *stem, int fallback_idx) {
     return ((fallback_idx % COLORBLIND_SYMBOL_COUNT) + COLORBLIND_SYMBOL_COUNT) % COLORBLIND_SYMBOL_COUNT;
 }
 
+static char s_nebula_search_sig[MAX_PATH * 2] = "";
+static bool s_nebula_attempted = false;
+
+static void zp_build_nebula_sig(char *out, size_t cap) {
+    snprintf(out, cap, "%d|%s|%s|%s|%s",
+             (int)g_zuma_link_mode, g_zulauncher_mod, g_zulauncher_patch,
+             g_zuma_root_dir, g_zuma_levels_dir);
+}
+
+static void zp_free_luxor_pyramid_assets(void) {
+    if (g_has_luxor_hole_img) {
+        image_free(&g_luxor_hole_img);
+        g_has_luxor_hole_img = false;
+    }
+    if (g_has_luxor_hole_rot_img) {
+        image_free(&g_luxor_hole_rot_img);
+        g_has_luxor_hole_rot_img = false;
+    }
+    g_luxor_hole_rot_rows = 19;
+    for (int i = 0; i < 16; ++i) {
+        if (g_has_luxor_pitcover_imgs[i]) {
+            image_free(&g_luxor_pitcover_imgs[i]);
+            g_has_luxor_pitcover_imgs[i] = false;
+        }
+    }
+    g_luxor_pyramid_mode = false;
+}
+
+static bool zp_crop_frame0_canvas_image(CanvasImage *src, int frame_h, CanvasImage *dst) {
+    if (!src || !dst || !src->bits || src->width <= 0 || src->height <= 0 || frame_h <= 0) return false;
+    if (frame_h > src->height) frame_h = src->height;
+    int w = src->width;
+    int h = frame_h;
+    BITMAPINFO bmi;
+    memset(&bmi, 0, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    void *nbits = NULL;
+    HDC sdc = GetDC(NULL);
+    HDC mdc = CreateCompatibleDC(sdc);
+    HBITMAP nhbm = CreateDIBSection(mdc, &bmi, DIB_RGB_COLORS, &nbits, NULL, 0);
+    if (nhbm) SelectObject(mdc, nhbm);
+    ReleaseDC(NULL, sdc);
+    if (!nhbm || !nbits) {
+        if (mdc) DeleteDC(mdc);
+        if (nhbm) DeleteObject(nhbm);
+        return false;
+    }
+    memcpy(nbits, src->bits, (size_t)w * (size_t)h * 4u);
+    memset(dst, 0, sizeof(*dst));
+    dst->hbm = nhbm;
+    dst->hdc_mem = mdc;
+    dst->bits = nbits;
+    dst->width = w;
+    dst->height = h;
+    dst->orig_width = w;
+    dst->orig_height = h;
+    dst->is_opaque = src->is_opaque;
+    dst->orig_bits = malloc((size_t)w * (size_t)h * 4u);
+    if (dst->orig_bits) memcpy(dst->orig_bits, nbits, (size_t)w * (size_t)h * 4u);
+    dst->first_frame_bits = malloc((size_t)w * (size_t)h * 4u);
+    if (dst->first_frame_bits) memcpy(dst->first_frame_bits, nbits, (size_t)w * (size_t)h * 4u);
+    return true;
+}
+
+static bool zp_file_exists_any_ext_ci(const char *dir, const char *stem) {
+    static const char *const k_exts[5] = { "png", "gif", "jpg", "jpeg", "bmp" };
+    char cand[MAX_PATH];
+    for (int e = 0; e < 5; ++e) {
+        snprintf(cand, sizeof(cand), "%s\\%s.%s", dir, stem, k_exts[e]);
+        if (GetFileAttributesA(cand) != INVALID_FILE_ATTRIBUTES) return true;
+    }
+    return false;
+}
+
+static void zp_try_load_luxor_pyramid_assets(char roots[][MAX_PATH], int nr, char scan_dirs[][MAX_PATH], int n_scan) {
+    bool has_luxor_dll = false;
+    for (int r = 0; r < nr; ++r) {
+        char p1[MAX_PATH], p2[MAX_PATH];
+        snprintf(p1, sizeof(p1), "%s/modules/zumaluxorport.dll", roots[r]);
+        snprintf(p2, sizeof(p2), "%s/zumaluxorport.dll", roots[r]);
+        if (zp_file_exists_any_sep(p1, false) || zp_file_exists_any_sep(p2, false)) {
+            has_luxor_dll = true;
+            break;
+        }
+    }
+    bool is_luxor = has_luxor_dll && zp_is_zuma_module_enabled_any(roots, nr, "zumaluxorport.dll");
+    if (!is_luxor) {
+        for (int d = 0; d < n_scan; ++d) {
+            if (zp_file_exists_any_ext_ci(scan_dirs[d], "hole_rot") ||
+                zp_file_exists_any_ext_ci(scan_dirs[d], "pitcover_t")) {
+                is_luxor = true;
+                break;
+            }
+        }
+    }
+    if (!is_luxor) {
+        g_luxor_pyramid_mode = false;
+        return;
+    }
+
+    /* 1. hole.png (upright base shadow fallback) */
+    for (int d = 0; d < n_scan && !g_has_luxor_hole_img; ++d) {
+        if (load_zuma_game_image_with_alpha(scan_dirs[d], "hole", "_hole", &g_luxor_hole_img) ||
+            load_zuma_game_image_with_alpha(scan_dirs[d], "Hole", "_Hole", &g_luxor_hole_img)) {
+            g_has_luxor_hole_img = true;
+        }
+    }
+    /* 2. hole_rot.png (19-frame fixed-sun shadow strip, 136x2584 -> 136x136/cel) */
+    for (int d = 0; d < n_scan && !g_has_luxor_hole_rot_img; ++d) {
+        if (load_zuma_game_image_with_alpha(scan_dirs[d], "hole_rot", NULL, &g_luxor_hole_rot_img)) {
+            int w = g_luxor_hole_rot_img.width;
+            int h = g_luxor_hole_rot_img.height;
+            g_luxor_hole_rot_rows = (w > 0 && h >= w * 19) ? 19 : ((w > 0 && h > w) ? (h / w) : 1);
+            if (g_luxor_hole_rot_rows < 1) g_luxor_hole_rot_rows = 1;
+            g_has_luxor_hole_rot_img = true;
+        }
+    }
+    /* 3. pitcover.png (slot 1 = B) & 14 directional variants pitcover_<tag>.png (slots 2..15) */
+    static const char *const k_tags[16] = {
+        NULL, NULL, "l", "bl", "r", "br", "lr", "blr",
+        "t", "tb", "tl", "tbl", "tr", "tbr", "tlr", "tblr"
+    };
+    for (int d = 0; d < n_scan && !g_has_luxor_pitcover_imgs[1]; ++d) {
+        CanvasImage full;
+        memset(&full, 0, sizeof(full));
+        if (load_zuma_game_image_with_alpha(scan_dirs[d], "pitcover", "_pitcover", &full) ||
+            load_zuma_game_image_with_alpha(scan_dirs[d], "PitCover", "_PitCover", &full)) {
+            int fh = (full.height > full.width && full.width > 0) ? full.width : full.height;
+            if (zp_crop_frame0_canvas_image(&full, fh, &g_luxor_pitcover_imgs[1])) {
+                g_has_luxor_pitcover_imgs[1] = true;
+            }
+            image_free(&full);
+        }
+    }
+    for (int m = 2; m < 16; ++m) {
+        char stem[32];
+        snprintf(stem, sizeof(stem), "pitcover_%s", k_tags[m]);
+        for (int d = 0; d < n_scan && !g_has_luxor_pitcover_imgs[m]; ++d) {
+            CanvasImage full;
+            memset(&full, 0, sizeof(full));
+            if (load_zuma_game_image_with_alpha(scan_dirs[d], stem, NULL, &full)) {
+                int fh = (full.height > full.width && full.width > 0) ? full.width : full.height;
+                if (zp_crop_frame0_canvas_image(&full, fh, &g_luxor_pitcover_imgs[m])) {
+                    g_has_luxor_pitcover_imgs[m] = true;
+                }
+                image_free(&full);
+            }
+        }
+    }
+    g_luxor_pyramid_mode = (g_has_luxor_pitcover_imgs[1] || g_has_luxor_hole_img || g_has_luxor_hole_rot_img);
+}
+
+static void zp_free_nebula_unused_placeholder(void) { }
+
+void load_zuma_nebula_asset(void) {
+    char sig[MAX_PATH * 2];
+    zp_build_nebula_sig(sig, sizeof(sig));
+    if (s_nebula_attempted && strcmp(sig, s_nebula_search_sig) == 0) {
+        return;
+    }
+    if (g_has_nebula_img) {
+        image_free(&g_nebula_img);
+        g_has_nebula_img = false;
+    }
+    snprintf(s_nebula_search_sig, sizeof(s_nebula_search_sig), "%s", sig);
+    s_nebula_attempted = true;
+
+    /* Collect unique candidate Zuma root directories (regardless of g_use_zuma_assets) */
+    char roots[10][MAX_PATH];
+    int nr = 0;
+    {
+        char sr[6][MAX_PATH];
+        int nsr = zp_get_zuma_search_roots(sr, 6);
+        for (int i = 0; i < nsr && nr < 10; ++i) {
+            bool dup = false;
+            for (int k = 0; k < nr; ++k) if (zupather_paths_equal(roots[k], sr[i])) { dup = true; break; }
+            if (!dup) snprintf(roots[nr++], MAX_PATH, "%s", sr[i]);
+        }
+        if (g_zuma_root_dir[0] && nr < 10) {
+            bool dup = false;
+            for (int k = 0; k < nr; ++k) if (zupather_paths_equal(roots[k], g_zuma_root_dir)) { dup = true; break; }
+            if (!dup) snprintf(roots[nr++], MAX_PATH, "%s", g_zuma_root_dir);
+        }
+        if (g_zuma_levels_dir[0] && nr < 10) {
+            char parent[MAX_PATH];
+            zp_parent_dir(g_zuma_levels_dir, parent, sizeof(parent));
+            if (parent[0]) {
+                bool dup = false;
+                for (int k = 0; k < nr; ++k) if (zupather_paths_equal(roots[k], parent)) { dup = true; break; }
+                if (!dup) snprintf(roots[nr++], MAX_PATH, "%s", parent);
+            }
+        }
+        /* Auto-detect parent Zuma dir when running inside extras/tools/ZuPather/ */
+        char exe_dir[MAX_PATH] = {0};
+        GetModuleFileNameA(NULL, exe_dir, MAX_PATH);
+        char *p1 = strrchr(exe_dir, '\\');
+        char *p2 = strrchr(exe_dir, '/');
+        char *ls = (p2 && (!p1 || p2 > p1)) ? p2 : p1;
+        if (ls) *ls = '\0';
+        char walk[MAX_PATH];
+        snprintf(walk, sizeof(walk), "%s", exe_dir);
+        for (int up = 0; up < 4 && walk[0] && nr < 10; ++up) {
+            if (zp_dir_exists(walk)) {
+                char probe_img[MAX_PATH], probe_cr[MAX_PATH];
+                snprintf(probe_img, sizeof(probe_img), "%s/images", walk);
+                snprintf(probe_cr, sizeof(probe_cr), "%s/imagescustomres", walk);
+                if (zp_dir_exists(probe_cr) || zp_dir_exists(probe_img)) {
+                    bool dup = false;
+                    for (int k = 0; k < nr; ++k) if (zupather_paths_equal(roots[k], walk)) { dup = true; break; }
+                    if (!dup) snprintf(roots[nr++], MAX_PATH, "%s", walk);
+                }
+            }
+            char up_dir[MAX_PATH];
+            zp_parent_dir(walk, up_dir, sizeof(up_dir));
+            if (!up_dir[0] || strcmp(up_dir, walk) == 0) break;
+            snprintf(walk, sizeof(walk), "%s", up_dir);
+        }
+    }
+
+    static const char *const k_subs[3] = { "imagescustomres", "images", "cached_images" };
+    static const char *const k_exts[6] = { "jpg", "png", "jpeg", "webp", "gif", "bmp" };
+    for (int r = 0; r < nr; ++r) {
+        for (int s = 0; s < 3; ++s) {
+            for (int e = 0; e < 6; ++e) {
+                char cand[MAX_PATH];
+                snprintf(cand, sizeof(cand), "%s/%s/nebula1.%s", roots[r], k_subs[s], k_exts[e]);
+                if (GetFileAttributesA(cand) != INVALID_FILE_ATTRIBUTES) {
+                    CanvasImage img;
+                    memset(&img, 0, sizeof(img));
+                    if (image_load_from_file(cand, &img)) {
+                        g_nebula_img = img;
+                        g_has_nebula_img = true;
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* Exact PopCap Zuma.exe space starfield & scroll state (0x004126B0, 0x004120D0, 0x00412190, 0x00412270) */
+static ZpSpaceStar s_space_stars[ZP_SPACE_STAR_COUNT];
+static bool        s_space_init       = false;
+static int         s_space_w          = 0;
+static int         s_space_h          = 0;
+static uint32_t    s_space_update_cnt = 0;
+static double      s_space_acc_ms     = 0.0;
+static uint32_t    s_space_rng        = 0x2F6E2B1Du;
+
+static uint32_t zp_space_rand(void) {
+    s_space_rng = s_space_rng * 214013u + 2531011u;
+    return (s_space_rng >> 16) & 0x7FFFu;
+}
+
+static void zp_space_spawn_star(ZpSpaceStar *st, int cw, int y_val) {
+    st->x = (float)(zp_space_rand() % (uint32_t)(cw > 0 ? cw : 640));
+    st->y = (float)y_val;
+    switch (zp_space_rand() % 3u) {
+        case 0:  st->vy = 0.2f; st->color = 0xFF404040u; break;
+        case 1:  st->vy = 0.6f; st->color = 0xFF909090u; break;
+        default: st->vy = 0.9f; st->color = 0xFFFFFFFFu; break;
+    }
+}
+
+void zupather_space_engine_init(int cw, int ch) {
+    if (cw <= 0) cw = 640;
+    if (ch <= 0) ch = 480;
+    s_space_rng = 0x2F6E2B1Du;
+    s_space_w = cw;
+    s_space_h = ch;
+    s_space_update_cnt = 0;
+    s_space_acc_ms = 0.0;
+    for (int i = 0; i < ZP_SPACE_STAR_COUNT; ++i) {
+        int y0 = (int)(zp_space_rand() % (uint32_t)ch);
+        zp_space_spawn_star(&s_space_stars[i], cw, y0);
+    }
+    s_space_init = true;
+}
+
+bool zupather_space_engine_step_ms(double dt_ms, int cw, int ch) {
+    if (cw <= 0) cw = 640;
+    if (ch <= 0) ch = 480;
+    if (!s_space_init || s_space_w != cw || s_space_h != ch) {
+        zupather_space_engine_init(cw, ch);
+    }
+    if (dt_ms < 0.0) dt_ms = 0.0;
+    if (dt_ms > 200.0) dt_ms = 200.0;
+    s_space_acc_ms += dt_ms;
+    bool stepped = false;
+    float y_scale = (float)ch / 480.0f;
+    float fch = (float)ch;
+    while (s_space_acc_ms >= 10.0) {
+        s_space_acc_ms -= 10.0;
+        s_space_update_cnt++;
+        for (int i = 0; i < ZP_SPACE_STAR_COUNT; ++i) {
+            s_space_stars[i].y += s_space_stars[i].vy * y_scale;
+            if (s_space_stars[i].y >= fch) {
+                zp_space_spawn_star(&s_space_stars[i], cw, 0);
+            }
+        }
+        stepped = true;
+    }
+    return stepped;
+}
+
+const ZpSpaceStar *zupather_space_get_stars(int *out_count, int *out_w, int *out_h, uint32_t *out_update_cnt) {
+    if (!s_space_init) {
+        zupather_space_engine_init(g_canvas_w > 0 ? g_canvas_w : 640, g_canvas_h > 0 ? g_canvas_h : 480);
+    }
+    if (out_count) *out_count = ZP_SPACE_STAR_COUNT;
+    if (out_w) *out_w = s_space_w;
+    if (out_h) *out_h = s_space_h;
+    if (out_update_cnt) *out_update_cnt = s_space_update_cnt;
+    return s_space_stars;
+}
+
 void load_level_preview_assets(void) {
     static bool s_prev_loaded = false;
     static bool s_prev_use_zuma = false;
@@ -4439,6 +4976,13 @@ void load_level_preview_assets(void) {
             image_free(&g_skull_img);
             g_has_skull_img = false;
         }
+        zp_free_luxor_pyramid_assets();
+        if (g_has_nebula_img) {
+            image_free(&g_nebula_img);
+            g_has_nebula_img = false;
+        }
+        s_nebula_attempted = false;
+        s_nebula_search_sig[0] = '\0';
         free_3d_rolling_ball_cache();
         g_preview_ball_color_count = DEFAULT_PREVIEW_BALL_COLORS;
     }
@@ -4488,21 +5032,30 @@ void load_level_preview_assets(void) {
             char roots[6][MAX_PATH];
             int nr = zp_get_zuma_search_roots(roots, 6);
 
-            bool allow_extra_colors = false;
+            /* Pass 1: base resources.xml across search roots (Mod -> Patch -> Vanilla) */
             for (int r = 0; r < nr; ++r) {
                 char res_xml[MAX_PATH];
                 snprintf(res_xml, sizeof(res_xml), "%s/properties/resources.xml", roots[r]);
                 if (zp_file_exists_plain(res_xml)) {
-                    parse_ball_candidates_from_xml(res_xml, roots[r], false, cands, &cand_count);
-                }
-                snprintf(res_xml, sizeof(res_xml), "%s/properties/resources_extra.xml", roots[r]);
-                if (zp_file_exists_plain(res_xml)) {
-                    parse_ball_candidates_from_xml(res_xml, roots[r], true, cands, &cand_count);
-                }
-                if (!allow_extra_colors && zp_is_zuma_module_enabled(roots[r], "zumaextracolor.dll")) {
-                    allow_extra_colors = true;
+                    parse_ball_candidates_from_xml(res_xml, roots, nr, false, cands, &cand_count);
                 }
             }
+
+            /* Pass 2: highest-priority resources_extra.xml that declares balls wins exclusively */
+            bool has_extra_manifest_balls = false;
+            for (int r = 0; r < nr; ++r) {
+                char res_xml[MAX_PATH];
+                snprintf(res_xml, sizeof(res_xml), "%s/properties/resources_extra.xml", roots[r]);
+                if (zp_file_exists_plain(res_xml)) {
+                    int touched = parse_ball_candidates_from_xml(res_xml, roots, nr, true, cands, &cand_count);
+                    if (touched > 0) {
+                        has_extra_manifest_balls = true;
+                        break;
+                    }
+                }
+            }
+
+            bool allow_extra_colors = zp_is_zuma_module_enabled_any(roots, nr, "zumaextracolor.dll");
 
             static const char *const k_sub[3] = { "imagescustomres", "images", "cached_images" };
             char scan_dirs[18][MAX_PATH];
@@ -4519,15 +5072,26 @@ void load_level_preview_assets(void) {
                 }
             }
 
-            for (int d = 0; d < n_scan; ++d) {
-                scan_ball_dir_candidates(scan_dirs[d], dir_extra, &extra_count, cands, cand_count);
-            }
-            if (extra_count > 1) {
-                qsort(dir_extra, (size_t)extra_count, sizeof(PreviewBallCandidate), compare_ball_candidates_qsort);
-            }
-            for (int i = 0; i < extra_count && cand_count < MAX_PREVIEW_BALL_COLORS; ++i) {
-                if (!allow_extra_colors && is_extra_color_ball_stem(dir_extra[i].stem)) continue;
-                add_ball_candidate(cands, &cand_count, dir_extra[i].stem, dir_extra[i].custom_dir, dir_extra[i].rows, false);
+            /* Pass 3: legacy directory-scan fallback ONLY when no resources_extra.xml declared balls;
+             * NEVER scan cached_images/ so leftover cached balls from other mods cannot leak in. */
+            if (!has_extra_manifest_balls) {
+                int scan_roots = (nr >= 2) ? 2 : nr;
+                for (int r = 0; r < scan_roots; ++r) {
+                    for (int s = 0; s < 2; ++s) {
+                        char dir[MAX_PATH];
+                        snprintf(dir, sizeof(dir), "%s/%s", roots[r], k_sub[s]);
+                        if (zp_dir_exists(dir)) {
+                            scan_ball_dir_candidates(dir, dir_extra, &extra_count, cands, cand_count);
+                        }
+                    }
+                }
+                if (extra_count > 1) {
+                    qsort(dir_extra, (size_t)extra_count, sizeof(PreviewBallCandidate), compare_ball_candidates_qsort);
+                }
+                for (int i = 0; i < extra_count && cand_count < MAX_PREVIEW_BALL_COLORS; ++i) {
+                    if (!allow_extra_colors && is_extra_color_ball_stem(dir_extra[i].stem)) continue;
+                    add_ball_candidate(cands, &cand_count, dir_extra[i].stem, dir_extra[i].custom_dir, dir_extra[i].rows, false);
+                }
             }
 
             for (int i = 0; i < cand_count && loaded_count < MAX_PREVIEW_BALL_COLORS; ++i) {
@@ -4562,6 +5126,9 @@ void load_level_preview_assets(void) {
 
             for (int d = 0; d < n_scan && !g_has_skull_img; ++d) {
                 try_load_zuma_skull(scan_dirs[d]);
+            }
+            if (!g_luxor_pyramid_mode) {
+                zp_try_load_luxor_pyramid_assets(roots, nr, scan_dirs, n_scan);
             }
         }
         if (cands) free(cands);
@@ -4710,12 +5277,17 @@ void sync_canvas_title_everywhere(const char *new_title, HWND sender_hwnd) {
 
     set_canvas_title_sanitized(new_title);
 
-    /* 1. Sync to HUD Map Attribute edit box (Level Title) */
+    /* 1. Sync to HUD Map Attribute edit box (Level Title - active skin aware) */
     if (g_edit_preview_title && IsWindow(g_edit_preview_title) && sender_hwnd != g_edit_preview_title) {
+        char want_hud[128] = {0};
+        zupather_get_active_variant_dispname(want_hud, sizeof(want_hud));
         char cur_hud[256] = {0};
         GetWindowTextA(g_edit_preview_title, cur_hud, sizeof(cur_hud));
-        if (strcmp(cur_hud, g_canvas_title) != 0) {
-            SetWindowTextA(g_edit_preview_title, g_canvas_title);
+        if (strcmp(cur_hud, want_hud) != 0) {
+            bool prev_sync = g_in_map_attr_sync;
+            g_in_map_attr_sync = true;
+            SetWindowTextA(g_edit_preview_title, want_hud);
+            g_in_map_attr_sync = prev_sync;
         }
     }
 
@@ -5561,8 +6133,9 @@ void update_status_bar(void) {
                      g_sprite_count + 1, g_overlay_current_prio);
         }
     } else if (g_frog_hovered && g_mode_element) {
-        snprintf(buf_info, sizeof(buf_info), "Canvas: %s | Frog: [gx=%d, gy=%d] (LMB: Reposition / Follow cursor)",
-                 g_canvas_name, g_frog_gx, g_frog_gy);
+        int _sfgx = g_frog_gx, _sfgy = g_frog_gy; zupather_get_effective_frog(&_sfgx, &_sfgy);
+    snprintf(buf_info, sizeof(buf_info), "Canvas: %s | Frog: [gx=%d, gy=%d] (LMB: Reposition / Follow cursor)",
+                 g_canvas_name, _sfgx, _sfgy);
     } else if (g_mode_element && g_hovered_coin_idx >= 0 && g_hovered_coin_idx < g_treasure_point_count) {
         snprintf(buf_info, sizeof(buf_info), "Canvas: %s | Coin #%d: [x=%d, y=%d] (LMB: Reposition / Follow cursor | RMB: Delete)",
                  g_canvas_name, g_hovered_coin_idx + 1,
@@ -5609,6 +6182,23 @@ void update_status_bar(void) {
         } else {
             snprintf(buf_info, sizeof(buf_info), "Canvas: %s (%dx%d) | Preview Mode | 1: Canvas | 2: Curve | 3: Element | 4: Overlay | Ctrl+L: Rolling Balls",
                      g_canvas_name, g_canvas_w, g_canvas_h);
+        }
+    }
+
+    if (g_active_edit_variant[0]) {
+        char disp_buf[128] = {0};
+        zupather_get_active_variant_dispname(disp_buf, sizeof(disp_buf));
+        char skin_prefix[192];
+        snprintf(skin_prefix, sizeof(skin_prefix), "[Skin: %s | %s] ", g_active_edit_variant, disp_buf[0] ? disp_buf : g_active_edit_variant);
+        size_t plen = strlen(skin_prefix);
+        size_t blen = strlen(buf_info);
+        if (plen + blen < sizeof(buf_info)) {
+            memmove(buf_info + plen, buf_info, blen + 1);
+            memcpy(buf_info, skin_prefix, plen);
+        } else {
+            char merged[384];
+            snprintf(merged, sizeof(merged), "%s%s", skin_prefix, buf_info);
+            snprintf(buf_info, sizeof(buf_info), "%s", merged);
         }
     }
 
@@ -6578,8 +7168,20 @@ void update_window_title(void) {
         return;
     }
     const char *dirty_suffix = undo_is_dirty() ? " *" : "";
-    char title_buf[256];
-    if (g_canvas_title[0] && _stricmp(g_canvas_title, g_canvas_name) != 0) {
+    char title_buf[320];
+    if (g_active_edit_variant[0]) {
+        char active_disp[128] = {0};
+        zupather_get_active_variant_dispname(active_disp, sizeof(active_disp));
+        const char *short_lbl = g_active_edit_variant;
+        for (int i = 0; i < g_level_variant_count; ++i) {
+            if (_stricmp(g_level_variants[i].id, g_active_edit_variant) == 0 && g_level_variants[i].dispname[0]) {
+                short_lbl = g_level_variants[i].dispname;
+                break;
+            }
+        }
+        snprintf(title_buf, sizeof(title_buf), "ZuPather - [%s (%s) - Skin: %s]%s",
+                 g_canvas_name, active_disp[0] ? active_disp : g_canvas_name, short_lbl, dirty_suffix);
+    } else if (g_canvas_title[0] && _stricmp(g_canvas_title, g_canvas_name) != 0) {
         snprintf(title_buf, sizeof(title_buf), "ZuPather - [%s (%s)]%s", g_canvas_name, g_canvas_title, dirty_suffix);
     } else {
         snprintf(title_buf, sizeof(title_buf), "ZuPather - [%s]%s", g_canvas_name, dirty_suffix);
@@ -7681,6 +8283,11 @@ bool zupather_should_render_when(const char *when_expr) {
     zp_trim_copy(when_expr, expr_buf, sizeof(expr_buf));
     if (!expr_buf[0]) return true;
 
+    /* When actively previewing/editing a single skin, filter strictly to that skin! */
+    if (g_active_edit_variant[0]) {
+        return zupather_match_when(expr_buf, g_active_edit_variant);
+    }
+
     char var_ids[MAX_LEVEL_VARIANTS * 2][64];
     int n_vars = zupather_collect_variant_ids(var_ids, MAX_LEVEL_VARIANTS * 2);
     if (n_vars <= 0) {
@@ -8606,11 +9213,979 @@ bool zupather_resolve_zuma_custom_path(
     return false;
 }
 
+static bool zp_parse_bool_ev(const char *s, uint8_t *out) {
+    if (!s || !out) return false;
+    char tmp[16];
+    zp_trim_copy(s, tmp, sizeof(tmp));
+    if (!tmp[0]) return false;
+    if (_stricmp(tmp, "true") == 0 || _stricmp(tmp, "1") == 0 || _stricmp(tmp, "yes") == 0 || _stricmp(tmp, "on") == 0) {
+        *out = 1;
+        return true;
+    }
+    if (_stricmp(tmp, "false") == 0 || _stricmp(tmp, "0") == 0 || _stricmp(tmp, "no") == 0 || _stricmp(tmp, "off") == 0) {
+        *out = 0;
+        return true;
+    }
+    return false;
+}
+
+static bool zp_extract_attr_loose(const char *tag, const char *attr_name, char *out, size_t cap) {
+    if (!tag || !attr_name || !out || cap == 0) return false;
+    out[0] = '\0';
+    size_t nlen = strlen(attr_name);
+    const char *p = tag;
+    while (*p) {
+        while (*p && *p != ' ' && *p != '\t' && *p != '\r' && *p != '\n' && *p != '/') {
+            if (*p == '>') return false;
+            p++;
+        }
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (!*p || *p == '>' || (*p == '/' && p[1] == '>')) return false;
+        if (_strnicmp(p, attr_name, nlen) == 0 && (p[nlen] == '=' || p[nlen] == ' ' || p[nlen] == '\t')) {
+            const char *eq = p + nlen;
+            while (*eq == ' ' || *eq == '\t') eq++;
+            if (*eq == '=') {
+                eq++;
+                while (*eq == ' ' || *eq == '\t') eq++;
+                char quote = (*eq == '"' || *eq == '\'') ? *eq++ : 0;
+                size_t k = 0;
+                if (quote) {
+                    while (*eq && *eq != quote && k + 1 < cap) out[k++] = *eq++;
+                } else {
+                    while (*eq && *eq != ' ' && *eq != '\t' && *eq != '\r' && *eq != '\n' && *eq != '>' && *eq != '/' && k + 1 < cap) out[k++] = *eq++;
+                }
+                out[k] = '\0';
+                return true;
+            }
+        }
+        p++;
+    }
+    return false;
+}
+
+static void zp_parse_frog_pair_ev(const char *val, int32_t *ox, int32_t *oy, uint32_t *oflags) {
+    if (!val || !ox || !oy || !oflags) return;
+    const char *comma = strchr(val, ',');
+    if (comma) {
+        *ox = (int32_t)atoi(val);
+        *oy = (int32_t)atoi(comma + 1);
+        *oflags |= (EVF_X | EVF_Y);
+    }
+}
+
+void zupather_apply_generic_kv_to_variant(LevelVariantDef *v, const char *name, const char *val, int idx_hint) {
+    if (!v || !name || !name[0] || !val) return;
+    if (_stricmp(name, "dispname") == 0 || _stricmp(name, "leveldispname") == 0) {
+        zp_trim_copy(val, v->leveldispname, sizeof(v->leveldispname));
+        v->ov_flags |= EVF_DISPNAME;
+    } else if (_stricmp(name, "image") == 0) {
+        zp_trim_copy(val, v->image, sizeof(v->image));
+        v->ov_flags |= EVF_IMAGE;
+    } else if (_stricmp(name, "dir") == 0) {
+        zp_trim_copy(val, v->dir, sizeof(v->dir));
+        v->ov_flags |= EVF_DIR;
+    } else if (_stricmp(name, "frog") == 0) {
+        zp_parse_frog_pair_ev(val, &v->gx, &v->gy, &v->ov_flags);
+    } else if (_stricmp(name, "gx") == 0) {
+        v->gx = (int32_t)atoi(val);
+        v->ov_flags |= EVF_X;
+    } else if (_stricmp(name, "gy") == 0) {
+        v->gy = (int32_t)atoi(val);
+        v->ov_flags |= EVF_Y;
+    } else if (_stricmp(name, "bgcolor") == 0) {
+        zp_trim_copy(val, v->bgcolor_str, sizeof(v->bgcolor_str));
+        v->ov_flags |= EVF_BGCOLOR;
+    } else if (_stricmp(name, "curvecolor") == 0) {
+        zp_trim_copy(val, v->curvecolor_str, sizeof(v->curvecolor_str));
+        v->ov_flags |= EVF_CURVECOLOR;
+    } else if (_stricmp(name, "firespeed") == 0) {
+        v->firespeed = (float)atof(val);
+        v->ov_flags |= EVF_FIRESPEED;
+    } else if (_stricmp(name, "reloaddelay") == 0) {
+        v->reloaddelay = (int32_t)atoi(val);
+        v->ov_flags |= EVF_RELOADDELAY;
+    } else if (_stricmp(name, "difficulty") == 0) {
+        v->difficulty = (int32_t)atoi(val);
+        v->ov_flags |= EVF_DIFFICULTY;
+    } else if (_stricmp(name, "huerot") == 0) {
+        v->huerot = (int32_t)atoi(val);
+        v->ov_flags |= EVF_HUEROT;
+    } else if (_stricmp(name, "treasurefreq") == 0) {
+        v->treasurefreq = (int32_t)atoi(val);
+        v->ov_flags |= EVF_TREASUREFRQ;
+    } else if (_stricmp(name, "partime") == 0) {
+        v->partime = (int32_t)atoi(val);
+        v->ov_flags |= EVF_PARTIME;
+    } else if (_stricmp(name, "space") == 0) {
+        if (zp_parse_bool_ev(val, &v->space)) v->ov_flags |= EVF_SPACE;
+    } else if (_stricmp(name, "drawcurve") == 0) {
+        if (zp_parse_bool_ev(val, &v->drawcurve)) v->ov_flags |= EVF_DRAWCURVE;
+    } else if (_stricmp(name, "drawtunnels") == 0) {
+        if (zp_parse_bool_ev(val, &v->drawtunnels)) v->ov_flags |= EVF_DRAWTUNNELS;
+    } else if (_stricmp(name, "destroyall") == 0) {
+        if (zp_parse_bool_ev(val, &v->destroyall)) v->ov_flags |= EVF_DESTROYALL;
+    } else if (_strnicmp(name, "skullrot", 8) == 0) {
+        int32_t rot = (int32_t)atoi(val);
+        int ci = (name[8] == '\0') ? idx_hint : atoi(name + 8);
+        if (ci >= 1 && ci <= ZP_MAX_VAR_CURVES) {
+            v->skullrot[ci - 1] = rot;
+            v->has_skullrot[ci - 1] = 1;
+            v->ov_flags |= EVF_SKULLROT;
+        } else if (name[8] == '\0') {
+            for (int i = 0; i < ZP_MAX_VAR_CURVES; ++i) {
+                v->skullrot[i] = rot;
+                v->has_skullrot[i] = 1;
+            }
+            v->ov_flags |= EVF_SKULLROT;
+        }
+    } else if (_strnicmp(name, "curve", 5) == 0) {
+        int ci = (name[5] == '\0') ? ((idx_hint >= 1 && idx_hint <= ZP_MAX_VAR_CURVES) ? idx_hint : 1) : atoi(name + 5);
+        if (ci >= 1 && ci <= ZP_MAX_VAR_CURVES) {
+            zp_trim_copy(val, v->curves[ci - 1], sizeof(v->curves[0]));
+            v->ov_flags |= EVF_CURVE;
+        }
+    }
+}
+
+void zupather_parse_variant_tag_shorthands(LevelVariantDef *v, const char *tag_text) {
+    if (!v || !tag_text) return;
+    static const char *const k_shorthands[] = {
+        "leveldispname", "dir", "frog", "gx", "gy",
+        "curve", "curve2", "curve3", "curve4", "curve5",
+        "curve6", "curve7", "curve8", "curve9", "curve10",
+        "curve11", "curve12", "curve13", "curve14", "curve15", "curve16",
+        "skullrot", "skullrot1", "skullrot2", "skullrot3", "skullrot4", "skullrot5",
+        "skullrot6", "skullrot7", "skullrot8", "skullrot9", "skullrot10",
+        "drawcurve", "drawtunnels", "destroyall",
+        "curvecolor", "bgcolor", "firespeed", "reloaddelay",
+        "difficulty", "huerot", "treasurefreq", "partime", "space"
+    };
+    char tmp[128];
+    for (size_t i = 0; i < sizeof(k_shorthands) / sizeof(k_shorthands[0]); ++i) {
+        if (zp_extract_attr_loose(tag_text, k_shorthands[i], tmp, sizeof(tmp)) && tmp[0]) {
+            zupather_apply_generic_kv_to_variant(v, k_shorthands[i], tmp, 0);
+        }
+    }
+}
+
+void zupather_add_extravar_rule(const LevelExtraVarRule *r) {
+    if (!r || g_extravar_rule_count >= MAX_EXTRAVAR_RULES) return;
+    g_extravar_rules[g_extravar_rule_count++] = *r;
+    if (r->when_expr[0]) zupather_register_variants_from_when(r->when_expr);
+}
+
+static void zp_apply_generic_to_resolved(ZpResolvedVariant *ov, const char *name, const char *val, int idx_hint) {
+    if (!ov || !name || !name[0] || !val) return;
+    if (_stricmp(name, "dispname") == 0 || _stricmp(name, "leveldispname") == 0) {
+        zp_trim_copy(val, ov->dispname, sizeof(ov->dispname));
+        ov->flags |= EVF_DISPNAME;
+    } else if (_stricmp(name, "image") == 0) {
+        zp_trim_copy(val, ov->image, sizeof(ov->image));
+        ov->flags |= EVF_IMAGE;
+    } else if (_stricmp(name, "dir") == 0) {
+        zp_trim_copy(val, ov->dir, sizeof(ov->dir));
+        ov->flags |= EVF_DIR;
+    } else if (_stricmp(name, "frog") == 0) {
+        zp_parse_frog_pair_ev(val, &ov->gx, &ov->gy, &ov->flags);
+    } else if (_stricmp(name, "gx") == 0) {
+        ov->gx = (int32_t)atoi(val);
+        ov->flags |= EVF_X;
+    } else if (_stricmp(name, "gy") == 0) {
+        ov->gy = (int32_t)atoi(val);
+        ov->flags |= EVF_Y;
+    } else if (_stricmp(name, "bgcolor") == 0) {
+        zp_trim_copy(val, ov->bgcolor_str, sizeof(ov->bgcolor_str));
+        ov->flags |= EVF_BGCOLOR;
+    } else if (_stricmp(name, "curvecolor") == 0) {
+        zp_trim_copy(val, ov->curvecolor_str, sizeof(ov->curvecolor_str));
+        ov->flags |= EVF_CURVECOLOR;
+    } else if (_stricmp(name, "firespeed") == 0) {
+        ov->firespeed = (float)atof(val);
+        ov->flags |= EVF_FIRESPEED;
+    } else if (_stricmp(name, "reloaddelay") == 0) {
+        ov->reloaddelay = (int32_t)atoi(val);
+        ov->flags |= EVF_RELOADDELAY;
+    } else if (_stricmp(name, "difficulty") == 0) {
+        ov->difficulty = (int32_t)atoi(val);
+        ov->flags |= EVF_DIFFICULTY;
+    } else if (_stricmp(name, "huerot") == 0) {
+        ov->huerot = (int32_t)atoi(val);
+        ov->flags |= EVF_HUEROT;
+    } else if (_stricmp(name, "treasurefreq") == 0) {
+        ov->treasurefreq = (int32_t)atoi(val);
+        ov->flags |= EVF_TREASUREFRQ;
+    } else if (_stricmp(name, "partime") == 0) {
+        ov->partime = (int32_t)atoi(val);
+        ov->flags |= EVF_PARTIME;
+    } else if (_stricmp(name, "space") == 0) {
+        if (zp_parse_bool_ev(val, &ov->space)) ov->flags |= EVF_SPACE;
+    } else if (_stricmp(name, "drawcurve") == 0) {
+        if (zp_parse_bool_ev(val, &ov->drawcurve)) ov->flags |= EVF_DRAWCURVE;
+    } else if (_stricmp(name, "drawtunnels") == 0) {
+        if (zp_parse_bool_ev(val, &ov->drawtunnels)) ov->flags |= EVF_DRAWTUNNELS;
+    } else if (_stricmp(name, "destroyall") == 0) {
+        if (zp_parse_bool_ev(val, &ov->destroyall)) ov->flags |= EVF_DESTROYALL;
+    } else if (_strnicmp(name, "skullrot", 8) == 0) {
+        int32_t rot = (int32_t)atoi(val);
+        int ci = (name[8] == '\0') ? idx_hint : atoi(name + 8);
+        if (ci >= 1 && ci <= ZP_MAX_VAR_CURVES) {
+            ov->skullrot[ci - 1] = rot;
+            ov->has_skullrot[ci - 1] = 1;
+            ov->flags |= EVF_SKULLROT;
+        } else if (name[8] == '\0') {
+            for (int i = 0; i < ZP_MAX_VAR_CURVES; ++i) {
+                ov->skullrot[i] = rot;
+                ov->has_skullrot[i] = 1;
+            }
+            ov->flags |= EVF_SKULLROT;
+        }
+    } else if (_strnicmp(name, "curve", 5) == 0) {
+        int ci = (name[5] == '\0') ? ((idx_hint >= 1 && idx_hint <= ZP_MAX_VAR_CURVES) ? idx_hint : 1) : atoi(name + 5);
+        if (ci >= 1 && ci <= ZP_MAX_VAR_CURVES) {
+            zp_trim_copy(val, ov->curves[ci - 1], sizeof(ov->curves[0]));
+            ov->flags |= EVF_CURVE;
+        }
+    }
+}
+
+void zupather_resolve_variant_overrides(const char *var_id, ZpResolvedVariant *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->gx = g_frog_gx;
+    out->gy = g_frog_gy;
+    if (g_canvas_title[0]) snprintf(out->dispname, sizeof(out->dispname), "%s", g_canvas_title);
+    if (g_map_custom_dir[0]) snprintf(out->dir, sizeof(out->dir), "%s", g_map_custom_dir);
+    out->space = g_map_is_space ? 1 : 0;
+    if (g_dev_has_bgcolor && g_dev_bgcolor[0]) snprintf(out->bgcolor_str, sizeof(out->bgcolor_str), "%s", g_dev_bgcolor);
+    if (g_dev_has_curvecolor && g_dev_curvecolor[0]) snprintf(out->curvecolor_str, sizeof(out->curvecolor_str), "%s", g_dev_curvecolor);
+    if (g_dev_has_drawcurve) out->drawcurve = g_dev_drawcurve ? 1 : 0;
+    if (g_dev_has_drawtunnels) out->drawtunnels = g_dev_drawtunnels ? 1 : 0;
+    if (g_dev_has_destroyall) out->destroyall = g_dev_destroyall ? 1 : 0;
+
+    if (!var_id || !var_id[0]) return;
+
+    /* Layer 1: Conditional child rules (top-to-bottom; later rule wins) */
+    for (int i = 0; i < g_extravar_rule_count; ++i) {
+        const LevelExtraVarRule *r = &g_extravar_rules[i];
+        if (r->when_expr[0] && !zupather_match_when(r->when_expr, var_id)) continue;
+        switch (r->kind) {
+            case EVR_FROG:
+                if (r->flags & EVF_X) { out->gx = r->x; out->flags |= EVF_X; }
+                if (r->flags & EVF_Y) { out->gy = r->y; out->flags |= EVF_Y; }
+                break;
+            case EVR_DISPNAME:
+                if (r->flags & EVF_DISPNAME) { snprintf(out->dispname, sizeof(out->dispname), "%s", r->str_val); out->flags |= EVF_DISPNAME; }
+                break;
+            case EVR_IMAGE:
+                if (r->flags & EVF_IMAGE) { snprintf(out->image, sizeof(out->image), "%s", r->str_val); out->flags |= EVF_IMAGE; }
+                break;
+            case EVR_DIR:
+                if (r->flags & EVF_DIR) { snprintf(out->dir, sizeof(out->dir), "%s", r->str_val); out->flags |= EVF_DIR; }
+                break;
+            case EVR_CURVE: {
+                int ci = (r->index >= 1 && r->index <= ZP_MAX_VAR_CURVES) ? r->index : 1;
+                if ((r->flags & EVF_CURVE) && r->str_val[0]) {
+                    snprintf(out->curves[ci - 1], sizeof(out->curves[0]), "%s", r->str_val);
+                    out->flags |= EVF_CURVE;
+                }
+                if (r->flags & EVF_SKULLROT) {
+                    out->skullrot[ci - 1] = r->skullrot;
+                    out->has_skullrot[ci - 1] = 1;
+                    out->flags |= EVF_SKULLROT;
+                }
+                break;
+            }
+            case EVR_SKULLROT:
+                if (r->flags & EVF_SKULLROT) {
+                    if (r->index >= 1 && r->index <= ZP_MAX_VAR_CURVES) {
+                        out->skullrot[r->index - 1] = r->skullrot;
+                        out->has_skullrot[r->index - 1] = 1;
+                    } else {
+                        for (int c = 0; c < ZP_MAX_VAR_CURVES; ++c) {
+                            out->skullrot[c] = r->skullrot;
+                            out->has_skullrot[c] = 1;
+                        }
+                    }
+                    out->flags |= EVF_SKULLROT;
+                }
+                break;
+            case EVR_CURVESTYLE:
+                if (r->flags & EVF_DRAWCURVE)   { out->drawcurve = r->drawcurve; out->flags |= EVF_DRAWCURVE; }
+                if (r->flags & EVF_DRAWTUNNELS) { out->drawtunnels = r->drawtunnels; out->flags |= EVF_DRAWTUNNELS; }
+                if (r->flags & EVF_DESTROYALL)  { out->destroyall = r->destroyall; out->flags |= EVF_DESTROYALL; }
+                if (r->flags & EVF_CURVECOLOR)  { snprintf(out->curvecolor_str, sizeof(out->curvecolor_str), "%s", r->curvecolor_str); out->flags |= EVF_CURVECOLOR; }
+                if (r->flags & EVF_BGCOLOR)     { snprintf(out->bgcolor_str, sizeof(out->bgcolor_str), "%s", r->bgcolor_str); out->flags |= EVF_BGCOLOR; }
+                break;
+            case EVR_GENERIC:
+                zp_apply_generic_to_resolved(out, r->name, r->str_val, (int)r->index);
+                break;
+            default: break;
+        }
+    }
+
+    /* Layer 2: Explicit <Variant id="..." ... /> shorthand overrides (highest priority) */
+    for (int i = 0; i < g_level_variant_count; ++i) {
+        const LevelVariantDef *v = &g_level_variants[i];
+        if (_stricmp(v->id, var_id) != 0) continue;
+        if (v->image[0]) { snprintf(out->image, sizeof(out->image), "%s", v->image); out->flags |= EVF_IMAGE; }
+        if (v->ov_flags & EVF_DISPNAME)    { snprintf(out->dispname, sizeof(out->dispname), "%s", v->leveldispname); out->flags |= EVF_DISPNAME; }
+        if (v->ov_flags & EVF_DIR)         { snprintf(out->dir, sizeof(out->dir), "%s", v->dir); out->flags |= EVF_DIR; }
+        if (v->ov_flags & EVF_X)           { out->gx = v->gx; out->flags |= EVF_X; }
+        if (v->ov_flags & EVF_Y)           { out->gy = v->gy; out->flags |= EVF_Y; }
+        if (v->ov_flags & EVF_DRAWCURVE)   { out->drawcurve = v->drawcurve; out->flags |= EVF_DRAWCURVE; }
+        if (v->ov_flags & EVF_DRAWTUNNELS) { out->drawtunnels = v->drawtunnels; out->flags |= EVF_DRAWTUNNELS; }
+        if (v->ov_flags & EVF_DESTROYALL)  { out->destroyall = v->destroyall; out->flags |= EVF_DESTROYALL; }
+        if (v->ov_flags & EVF_CURVECOLOR)  { snprintf(out->curvecolor_str, sizeof(out->curvecolor_str), "%s", v->curvecolor_str); out->flags |= EVF_CURVECOLOR; }
+        if (v->ov_flags & EVF_BGCOLOR)     { snprintf(out->bgcolor_str, sizeof(out->bgcolor_str), "%s", v->bgcolor_str); out->flags |= EVF_BGCOLOR; }
+        if (v->ov_flags & EVF_FIRESPEED)   { out->firespeed = v->firespeed; out->flags |= EVF_FIRESPEED; }
+        if (v->ov_flags & EVF_RELOADDELAY) { out->reloaddelay = v->reloaddelay; out->flags |= EVF_RELOADDELAY; }
+        if (v->ov_flags & EVF_DIFFICULTY)  { out->difficulty = v->difficulty; out->flags |= EVF_DIFFICULTY; }
+        if (v->ov_flags & EVF_HUEROT)      { out->huerot = v->huerot; out->flags |= EVF_HUEROT; }
+        if (v->ov_flags & EVF_TREASUREFRQ) { out->treasurefreq = v->treasurefreq; out->flags |= EVF_TREASUREFRQ; }
+        if (v->ov_flags & EVF_PARTIME)     { out->partime = v->partime; out->flags |= EVF_PARTIME; }
+        if (v->ov_flags & EVF_SPACE)       { out->space = v->space; out->flags |= EVF_SPACE; }
+        for (int c = 0; c < ZP_MAX_VAR_CURVES; ++c) {
+            if (v->curves[c][0]) { snprintf(out->curves[c], sizeof(out->curves[0]), "%s", v->curves[c]); out->flags |= EVF_CURVE; }
+            if (v->has_skullrot[c]) { out->skullrot[c] = v->skullrot[c]; out->has_skullrot[c] = 1; out->flags |= EVF_SKULLROT; }
+        }
+        break;
+    }
+}
+
+void zupather_clear_variant_bg_override(void) {
+    if (g_has_variant_bg_override) {
+        image_free(&g_variant_bg_override_img);
+        memset(&g_variant_bg_override_img, 0, sizeof(g_variant_bg_override_img));
+        g_has_variant_bg_override = false;
+    }
+    g_variant_bg_override_stem[0] = '\0';
+}
+
+static bool zp_find_variant_image_file(const char *stem, char *out_path, size_t out_sz) {
+    if (!stem || !stem[0] || !out_path || out_sz == 0) return false;
+    out_path[0] = '\0';
+    static const char *const kExts[] = { "png", "jpg", "jpeg", "webp", "gif", "bmp" };
+    if (g_canvas_folder[0] && !zupather_is_custom_asset_path(stem)) {
+        for (int e = 0; e < 6; ++e) {
+            snprintf(out_path, out_sz, "%s\\%s.%s", g_canvas_folder, stem, kExts[e]);
+            if (GetFileAttributesA(out_path) != INVALID_FILE_ATTRIBUTES) return true;
+        }
+        snprintf(out_path, out_sz, "%s\\%s", g_canvas_folder, stem);
+        if (GetFileAttributesA(out_path) != INVALID_FILE_ATTRIBUTES) return true;
+    }
+    if (g_has_zuma_dir && g_zuma_levels_dir[0]) {
+        const char *base_ctx = g_map_custom_dir[0] ? g_map_custom_dir : g_canvas_name;
+        if (zupather_resolve_zuma_custom_path(g_zuma_levels_dir, base_ctx, stem, false, kExts, 6, out_path, out_sz)) {
+            return true;
+        }
+    }
+    out_path[0] = '\0';
+    return false;
+}
+
+void zupather_flush_active_skin_curve(void) {
+    if (!g_active_skin_curve_dirty || !g_canvas_folder[0] || g_path_count < 1) return;
+    const char *cname = g_active_skin_curve_name[0] ? g_active_skin_curve_name : g_canvas_name;
+    if (!cname || !cname[0]) return;
+    char dat_path[MAX_PATH];
+    snprintf(dat_path, sizeof(dat_path), "%s\\%s.dat", g_canvas_folder, cname);
+    if (g_paths[0].node_count >= 2) {
+        bezier_path_export_dat(&g_paths[0], dat_path);
+    }
+    g_active_skin_curve_dirty = false;
+}
+
+void zupather_refresh_active_variant_preview(void) {
+    if (!g_active_edit_variant[0]) {
+        zupather_clear_variant_bg_override();
+        /* Restore base curve if a skin curve was loaded */
+        if (g_canvas_folder[0] && g_canvas_name[0] && g_active_skin_curve_name[0] &&
+            _stricmp(g_active_skin_curve_name, g_canvas_name) != 0) {
+            char base_dat[MAX_PATH];
+            snprintf(base_dat, sizeof(base_dat), "%s\\%s.dat", g_canvas_folder, g_canvas_name);
+            if (GetFileAttributesA(base_dat) != INVALID_FILE_ATTRIBUTES) {
+                BezierPath np;
+                bezier_path_init(&np, g_canvas_name);
+                if (bezier_path_import_dat(&np, base_dat, 0.0f)) {
+                    if (g_path_count >= 1) bezier_path_free(&g_paths[0]);
+                    else g_path_count = 1;
+                    g_paths[0] = np;
+                    path_cache_invalidate(&g_paths[0]);
+                    path_cache_update(&g_paths[0]);
+                    snprintf(g_active_skin_curve_name, sizeof(g_active_skin_curve_name), "%s", g_canvas_name);
+                    g_active_skin_curve_dirty = false;
+                } else {
+                    bezier_path_free(&np);
+                }
+            }
+        }
+        return;
+    }
+
+    ZpResolvedVariant rv;
+    zupather_resolve_variant_overrides(g_active_edit_variant, &rv);
+
+    /* 1. Background image override */
+    const char *want_img = ((rv.flags & EVF_IMAGE) && rv.image[0]) ? rv.image : "";
+    if (!want_img[0] || ((rv.flags & EVF_SPACE) && rv.space)) {
+        zupather_clear_variant_bg_override();
+    } else {
+        /* Skip reload if already cached for this stem */
+        if (!(g_has_variant_bg_override && _stricmp(g_variant_bg_override_stem, want_img) == 0)) {
+            zupather_clear_variant_bg_override();
+            char img_path[MAX_PATH];
+            if (zp_find_variant_image_file(want_img, img_path, sizeof(img_path))) {
+                CanvasImage loaded;
+                memset(&loaded, 0, sizeof(loaded));
+                if (image_load_from_file(img_path, &loaded)) {
+                    g_variant_bg_override_img = loaded;
+                    g_has_variant_bg_override = true;
+                    snprintf(g_variant_bg_override_stem, sizeof(g_variant_bg_override_stem), "%s", want_img);
+                }
+            }
+        }
+    }
+
+    /* 2. Curve .dat override for slot 1 */
+    const char *want_curve = ((rv.flags & EVF_CURVE) && rv.curves[0][0]) ? rv.curves[0] : g_canvas_name;
+    const char *cur_curve = g_active_skin_curve_name[0] ? g_active_skin_curve_name : g_canvas_name;
+    if (g_canvas_folder[0] && want_curve && want_curve[0] && _stricmp(want_curve, cur_curve) != 0) {
+        char dat_path[MAX_PATH];
+        snprintf(dat_path, sizeof(dat_path), "%s\\%s.dat", g_canvas_folder, want_curve);
+        if (GetFileAttributesA(dat_path) != INVALID_FILE_ATTRIBUTES) {
+            BezierPath np;
+            bezier_path_init(&np, want_curve);
+            if (bezier_path_import_dat(&np, dat_path, 0.0f)) {
+                if (g_path_count >= 1) bezier_path_free(&g_paths[0]);
+                else g_path_count = 1;
+                g_paths[0] = np;
+                path_cache_invalidate(&g_paths[0]);
+                path_cache_update(&g_paths[0]);
+                snprintf(g_active_skin_curve_name, sizeof(g_active_skin_curve_name), "%s", want_curve);
+                g_active_skin_curve_dirty = false;
+            } else {
+                bezier_path_free(&np);
+            }
+        }
+    }
+}
+
+extern void sync_all_map_attr_edits_from_state_force(bool force);
+
+void zupather_set_active_edit_variant(const char *var_id) {
+    char clean[64];
+    zp_trim_copy(var_id ? var_id : "", clean, sizeof(clean));
+    if (_stricmp(clean, "all") == 0) clean[0] = '\0';
+    if (_stricmp(clean, g_active_edit_variant) == 0) return;
+    /* Persist edited skin curve before leaving it */
+    zupather_flush_active_skin_curve();
+    snprintf(g_active_edit_variant, sizeof(g_active_edit_variant), "%s", clean);
+    zupather_refresh_active_variant_preview();
+    /* Ensure nebula texture loaded when entering a space skin */
+    if (zupather_active_variant_is_space()) {
+        load_zuma_nebula_asset();
+    }
+    zupather_deselect_hidden_objects();
+    sync_all_map_attr_edits_from_state_force(true);
+    update_window_title();
+    invalidate_hud_cache();
+}
+
+static void zp_sanitize_dispname_buf(const char *raw, char *out, size_t cap) {
+    if (!out || cap == 0) return;
+    out[0] = '\0';
+    if (!raw) return;
+    size_t j = 0;
+    for (size_t i = 0; raw[i] != '\0' && j + 1 < cap && j < 63; ++i) {
+        char ch = raw[i];
+        if (ch == '"' || ch == '<' || ch == '>' || ch == '&') continue;
+        out[j++] = ch;
+    }
+    out[j] = '\0';
+    char *s = out;
+    while (*s == ' ' || *s == '\t') s++;
+    char *e = s + strlen(s);
+    while (e > s && (*(e - 1) == ' ' || *(e - 1) == '\t')) e--;
+    *e = '\0';
+    if (s != out) memmove(out, s, (size_t)(e - s) + 1);
+}
+
+static void zp_remove_extravar_rule_at(int idx) {
+    if (idx < 0 || idx >= g_extravar_rule_count) return;
+    for (int i = idx; i < g_extravar_rule_count - 1; ++i) {
+        g_extravar_rules[i] = g_extravar_rules[i + 1];
+    }
+    g_extravar_rule_count--;
+    memset(&g_extravar_rules[g_extravar_rule_count], 0, sizeof(LevelExtraVarRule));
+}
+
+static const char *zp_evf_to_var_name(uint32_t evf_flag) {
+    switch (evf_flag) {
+        case EVF_SPACE:       return "space";
+        case EVF_DRAWCURVE:   return "drawcurve";
+        case EVF_DRAWTUNNELS: return "drawtunnels";
+        case EVF_CURVECOLOR:  return "curvecolor";
+        case EVF_BGCOLOR:     return "bgcolor";
+        case EVF_DESTROYALL:  return "destroyall";
+        case EVF_HUEROT:      return "huerot";
+        case EVF_TREASUREFRQ: return "treasurefreq";
+        case EVF_PARTIME:     return "partime";
+        default:              return "";
+    }
+}
+
+void zupather_get_effective_map_attrs_for(const char *var_id, ZpEffectiveMapAttrs *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    snprintf(out->dispname, sizeof(out->dispname), "%s", g_canvas_title[0] ? g_canvas_title : g_canvas_name);
+    out->has_skullrot = g_map_has_skullrot;
+    out->skullrot = g_map_skullrot;
+    out->is_space = g_map_is_space;
+    out->has_drawcurve = g_dev_has_drawcurve;
+    out->drawcurve = g_dev_drawcurve;
+    out->has_drawtunnels = g_dev_has_drawtunnels;
+    out->drawtunnels = g_dev_drawtunnels;
+    out->has_curvecolor = g_dev_has_curvecolor;
+    snprintf(out->curvecolor, sizeof(out->curvecolor), "%s", g_dev_curvecolor[0] ? g_dev_curvecolor : "0x00FF00");
+    out->has_bgcolor = g_dev_has_bgcolor;
+    snprintf(out->bgcolor, sizeof(out->bgcolor), "%s", g_dev_bgcolor[0] ? g_dev_bgcolor : "0x000000");
+    out->has_destroyall = g_dev_has_destroyall;
+    out->destroyall = g_dev_destroyall;
+    out->has_huerot = g_dev_has_huerot;
+    out->huerot = g_dev_huerot;
+    out->has_treasurefreq = g_dev_has_treasurefreq;
+    out->treasurefreq = g_dev_treasurefreq;
+    out->has_partime = g_dev_has_partime;
+    out->partime = g_dev_partime;
+    out->is_skin_mode = (var_id && var_id[0] != '\0');
+
+    if (!out->is_skin_mode) return;
+
+    ZpResolvedVariant rv;
+    zupather_resolve_variant_overrides(var_id, &rv);
+    if ((rv.flags & EVF_DISPNAME) && rv.dispname[0]) {
+        snprintf(out->dispname, sizeof(out->dispname), "%s", rv.dispname);
+    }
+    if (rv.flags & EVF_SKULLROT) {
+        out->has_skullrot = true;
+        out->skullrot = (float)(rv.has_skullrot[0] ? rv.skullrot[0] : 0);
+        for (int c = 0; c < ZP_MAX_VAR_CURVES; ++c) {
+            if (rv.has_skullrot[c]) { out->skullrot = (float)rv.skullrot[c]; break; }
+        }
+    }
+    if (rv.flags & EVF_SPACE)       out->is_space = (rv.space != 0);
+    if (rv.flags & EVF_DRAWCURVE)   { out->has_drawcurve = (rv.drawcurve != 0); out->drawcurve = (rv.drawcurve != 0); }
+    if (rv.flags & EVF_DRAWTUNNELS) { out->has_drawtunnels = (rv.drawtunnels != 0); out->drawtunnels = (rv.drawtunnels != 0); }
+    if (rv.flags & EVF_CURVECOLOR)  { out->has_curvecolor = (rv.curvecolor_str[0] != '\0'); if (rv.curvecolor_str[0]) snprintf(out->curvecolor, sizeof(out->curvecolor), "%s", rv.curvecolor_str); }
+    if (rv.flags & EVF_BGCOLOR)     { out->has_bgcolor = (rv.bgcolor_str[0] != '\0'); if (rv.bgcolor_str[0]) snprintf(out->bgcolor, sizeof(out->bgcolor), "%s", rv.bgcolor_str); }
+    if (rv.flags & EVF_DESTROYALL)  { out->has_destroyall = (rv.destroyall != 0); out->destroyall = (rv.destroyall != 0); }
+    if (rv.flags & EVF_HUEROT)      { out->has_huerot = true; out->huerot = (float)rv.huerot; }
+    if (rv.flags & EVF_TREASUREFRQ) { out->has_treasurefreq = (rv.treasurefreq > 0); out->treasurefreq = rv.treasurefreq; }
+    if (rv.flags & EVF_PARTIME)     { out->has_partime = (rv.partime > 0); out->partime = rv.partime; }
+}
+
+void zupather_get_effective_map_attrs(ZpEffectiveMapAttrs *out) {
+    zupather_get_effective_map_attrs_for(g_active_edit_variant, out);
+}
+
+void zupather_set_variant_dispname_by_id(const char *var_id, const char *raw_title) {
+    if (!var_id || !var_id[0]) {
+        set_canvas_title_sanitized(raw_title);
+        return;
+    }
+    char clean[128] = {0};
+    zp_sanitize_dispname_buf(raw_title, clean, sizeof(clean));
+
+    /* If variant shorthand already carries EVF_DISPNAME, update or clear it */
+    for (int i = 0; i < g_level_variant_count; ++i) {
+        if (_stricmp(g_level_variants[i].id, var_id) == 0) {
+            if (g_level_variants[i].ov_flags & EVF_DISPNAME) {
+                if (clean[0]) {
+                    snprintf(g_level_variants[i].leveldispname, sizeof(g_level_variants[i].leveldispname), "%s", clean);
+                } else {
+                    g_level_variants[i].leveldispname[0] = '\0';
+                    g_level_variants[i].ov_flags &= ~EVF_DISPNAME;
+                }
+                return;
+            }
+            break;
+        }
+    }
+    /* Otherwise update single-skin <DispName when="<var_id>" /> rule */
+    for (int i = g_extravar_rule_count - 1; i >= 0; --i) {
+        LevelExtraVarRule *r = &g_extravar_rules[i];
+        if (r->kind == EVR_DISPNAME && _stricmp(r->when_expr, var_id) == 0) {
+            if (clean[0]) {
+                snprintf(r->str_val, sizeof(r->str_val), "%s", clean);
+                r->flags |= EVF_DISPNAME;
+            } else {
+                zp_remove_extravar_rule_at(i);
+            }
+            return;
+        }
+    }
+    if (!clean[0]) return;
+    if (g_extravar_rule_count < MAX_EXTRAVAR_RULES) {
+        LevelExtraVarRule r;
+        memset(&r, 0, sizeof(r));
+        r.kind = EVR_DISPNAME;
+        r.flags = EVF_DISPNAME;
+        snprintf(r.str_val, sizeof(r.str_val), "%s", clean);
+        snprintf(r.when_expr, sizeof(r.when_expr), "%s", var_id);
+        g_extravar_rules[g_extravar_rule_count++] = r;
+    }
+}
+
+void zupather_set_active_variant_dispname(const char *raw_title) {
+    if (!g_active_edit_variant[0]) {
+        sync_canvas_title_everywhere(raw_title, g_edit_preview_title);
+        return;
+    }
+    zupather_set_variant_dispname_by_id(g_active_edit_variant, raw_title);
+    update_window_title();
+    update_status_bar();
+    if (g_hwnd_main && IsWindow(g_hwnd_main)) {
+        invalidate_hud_cache();
+        InvalidateRect(g_hwnd_main, NULL, FALSE);
+    }
+}
+
+void zupather_set_active_variant_attr(uint32_t evf_flag, bool enabled, const char *str_val, float fval, int ival, bool bval) {
+    if (!g_active_edit_variant[0]) {
+        switch (evf_flag) {
+            case EVF_SKULLROT:
+                g_map_has_skullrot = enabled;
+                if (enabled) g_map_skullrot = fval;
+                break;
+            case EVF_SPACE:
+                g_map_is_space = enabled ? bval : false;
+                if (g_map_is_space) { load_zuma_nebula_asset(); zupather_space_engine_init(g_canvas_w, g_canvas_h); }
+                break;
+            case EVF_DRAWCURVE:
+                g_dev_has_drawcurve = enabled;
+                g_dev_drawcurve = enabled ? bval : false;
+                break;
+            case EVF_DRAWTUNNELS:
+                g_dev_has_drawtunnels = enabled;
+                g_dev_drawtunnels = enabled ? bval : false;
+                break;
+            case EVF_CURVECOLOR:
+                g_dev_has_curvecolor = enabled;
+                if (str_val) snprintf(g_dev_curvecolor, sizeof(g_dev_curvecolor), "%s", str_val);
+                break;
+            case EVF_BGCOLOR:
+                g_dev_has_bgcolor = enabled;
+                if (str_val) snprintf(g_dev_bgcolor, sizeof(g_dev_bgcolor), "%s", str_val);
+                break;
+            case EVF_DESTROYALL:
+                g_dev_has_destroyall = enabled;
+                g_dev_destroyall = enabled ? bval : false;
+                break;
+            case EVF_HUEROT:
+                g_dev_has_huerot = enabled;
+                g_dev_huerot = fval;
+                break;
+            case EVF_TREASUREFRQ:
+                g_dev_has_treasurefreq = enabled;
+                g_dev_treasurefreq = ival;
+                break;
+            case EVF_PARTIME:
+                g_dev_has_partime = enabled;
+                g_dev_partime = ival;
+                break;
+            default: break;
+        }
+        return;
+    }
+
+    const char *vid = g_active_edit_variant;
+    bool base_on = false;
+    switch (evf_flag) {
+        case EVF_SKULLROT:    base_on = g_map_has_skullrot; break;
+        case EVF_SPACE:       base_on = g_map_is_space; break;
+        case EVF_DRAWCURVE:   base_on = g_dev_has_drawcurve && g_dev_drawcurve; break;
+        case EVF_DRAWTUNNELS: base_on = g_dev_has_drawtunnels && g_dev_drawtunnels; break;
+        case EVF_CURVECOLOR:  base_on = g_dev_has_curvecolor; break;
+        case EVF_BGCOLOR:     base_on = g_dev_has_bgcolor; break;
+        case EVF_DESTROYALL:  base_on = g_dev_has_destroyall && g_dev_destroyall; break;
+        case EVF_HUEROT:      base_on = g_dev_has_huerot; break;
+        case EVF_TREASUREFRQ: base_on = g_dev_has_treasurefreq; break;
+        case EVF_PARTIME:     base_on = g_dev_has_partime; break;
+        default: return;
+    }
+
+    /* 1. Update existing <Variant> shorthand if present */
+    for (int i = 0; i < g_level_variant_count; ++i) {
+        LevelVariantDef *v = &g_level_variants[i];
+        if (_stricmp(v->id, vid) != 0) continue;
+        if (v->ov_flags & evf_flag) {
+            if (!enabled && !base_on) {
+                v->ov_flags &= ~evf_flag;
+                if (evf_flag == EVF_SKULLROT) memset(v->has_skullrot, 0, sizeof(v->has_skullrot));
+                return;
+            }
+            switch (evf_flag) {
+                case EVF_SKULLROT:
+                    for (int c = 0; c < ZP_MAX_VAR_CURVES; ++c) { v->skullrot[c] = (int32_t)lroundf(fval); v->has_skullrot[c] = 1; }
+                    break;
+                case EVF_SPACE:       v->space = (enabled && bval) ? 1 : 0; if (v->space) { load_zuma_nebula_asset(); zupather_space_engine_init(g_canvas_w, g_canvas_h); } break;
+                case EVF_DRAWCURVE:   v->drawcurve = (enabled && bval) ? 1 : 0; break;
+                case EVF_DRAWTUNNELS: v->drawtunnels = (enabled && bval) ? 1 : 0; break;
+                case EVF_CURVECOLOR:  snprintf(v->curvecolor_str, sizeof(v->curvecolor_str), "%s", enabled && str_val ? str_val : ""); break;
+                case EVF_BGCOLOR:     snprintf(v->bgcolor_str, sizeof(v->bgcolor_str), "%s", enabled && str_val ? str_val : ""); break;
+                case EVF_DESTROYALL:  v->destroyall = (enabled && bval) ? 1 : 0; break;
+                case EVF_HUEROT:      v->huerot = fval; break;
+                case EVF_TREASUREFRQ: v->treasurefreq = ival; break;
+                case EVF_PARTIME:     v->partime = ival; break;
+                default: break;
+            }
+            return;
+        }
+        break;
+    }
+
+    /* 2. Remove or update single-skin rule */
+    if (evf_flag == EVF_SKULLROT) {
+        for (int i = g_extravar_rule_count - 1; i >= 0; --i) {
+            LevelExtraVarRule *r = &g_extravar_rules[i];
+            if (r->kind == EVR_SKULLROT && _stricmp(r->when_expr, vid) == 0) {
+                if (!enabled && !base_on) { zp_remove_extravar_rule_at(i); return; }
+                r->skullrot = (int32_t)lroundf(fval);
+                r->flags |= EVF_SKULLROT;
+                return;
+            }
+        }
+        if (enabled && g_extravar_rule_count < MAX_EXTRAVAR_RULES) {
+            LevelExtraVarRule r;
+            memset(&r, 0, sizeof(r));
+            r.kind = EVR_SKULLROT;
+            r.flags = EVF_SKULLROT;
+            r.skullrot = (int32_t)lroundf(fval);
+            snprintf(r.when_expr, sizeof(r.when_expr), "%s", vid);
+            g_extravar_rules[g_extravar_rule_count++] = r;
+        }
+        return;
+    }
+
+    const char *vname = zp_evf_to_var_name(evf_flag);
+    if (!vname[0]) return;
+    char val_buf[64] = {0};
+    switch (evf_flag) {
+        case EVF_SPACE:
+        case EVF_DRAWCURVE:
+        case EVF_DRAWTUNNELS:
+        case EVF_DESTROYALL:
+            snprintf(val_buf, sizeof(val_buf), "%s", (enabled && bval) ? "true" : "false");
+            break;
+        case EVF_CURVECOLOR:
+        case EVF_BGCOLOR:
+            snprintf(val_buf, sizeof(val_buf), "%s", (enabled && str_val) ? str_val : "");
+            break;
+        case EVF_HUEROT:
+            format_xml_float(val_buf, sizeof(val_buf), (double)fval);
+            break;
+        case EVF_TREASUREFRQ:
+        case EVF_PARTIME:
+            snprintf(val_buf, sizeof(val_buf), "%d", ival);
+            break;
+        default: break;
+    }
+
+    /* Update matching EVR_CURVESTYLE rule for curve flags if one exists for this single skin */
+    if (evf_flag == EVF_DRAWCURVE || evf_flag == EVF_DRAWTUNNELS || evf_flag == EVF_DESTROYALL || evf_flag == EVF_CURVECOLOR) {
+        for (int i = g_extravar_rule_count - 1; i >= 0; --i) {
+            LevelExtraVarRule *r = &g_extravar_rules[i];
+            if (r->kind == EVR_CURVESTYLE && _stricmp(r->when_expr, vid) == 0 && (r->flags & evf_flag)) {
+                if (!enabled && !base_on) {
+                    r->flags &= ~evf_flag;
+                    if (r->flags == 0) zp_remove_extravar_rule_at(i);
+                    return;
+                }
+                if (evf_flag == EVF_DRAWCURVE)   r->drawcurve = (enabled && bval) ? 1 : 0;
+                if (evf_flag == EVF_DRAWTUNNELS) r->drawtunnels = (enabled && bval) ? 1 : 0;
+                if (evf_flag == EVF_DESTROYALL)  r->destroyall = (enabled && bval) ? 1 : 0;
+                if (evf_flag == EVF_CURVECOLOR)  snprintf(r->curvecolor_str, sizeof(r->curvecolor_str), "%s", val_buf);
+                return;
+            }
+        }
+    }
+
+    /* Update matching EVR_GENERIC <Var name="<vname>" when="<vid>" /> rule */
+    for (int i = g_extravar_rule_count - 1; i >= 0; --i) {
+        LevelExtraVarRule *r = &g_extravar_rules[i];
+        if (r->kind == EVR_GENERIC && _stricmp(r->name, vname) == 0 && _stricmp(r->when_expr, vid) == 0) {
+            if (!enabled && !base_on) { zp_remove_extravar_rule_at(i); return; }
+            snprintf(r->str_val, sizeof(r->str_val), "%s", val_buf);
+            if (evf_flag == EVF_SPACE && enabled && bval) { load_zuma_nebula_asset(); zupather_space_engine_init(g_canvas_w, g_canvas_h); }
+            return;
+        }
+    }
+
+    if (!enabled && !base_on) return;
+    if (g_extravar_rule_count < MAX_EXTRAVAR_RULES) {
+        LevelExtraVarRule r;
+        memset(&r, 0, sizeof(r));
+        r.kind = EVR_GENERIC;
+        snprintf(r.name, sizeof(r.name), "%s", vname);
+        snprintf(r.str_val, sizeof(r.str_val), "%s", val_buf);
+        snprintf(r.when_expr, sizeof(r.when_expr), "%s", vid);
+        g_extravar_rules[g_extravar_rule_count++] = r;
+        if (evf_flag == EVF_SPACE && enabled && bval) { load_zuma_nebula_asset(); zupather_space_engine_init(g_canvas_w, g_canvas_h); }
+    }
+}
+
+void zupather_get_effective_frog(int *out_gx, int *out_gy) {
+    int gx = g_frog_gx, gy = g_frog_gy;
+    if (g_active_edit_variant[0]) {
+        ZpResolvedVariant rv;
+        zupather_resolve_variant_overrides(g_active_edit_variant, &rv);
+        if (rv.flags & EVF_X) gx = rv.gx;
+        if (rv.flags & EVF_Y) gy = rv.gy;
+    }
+    if (out_gx) *out_gx = gx;
+    if (out_gy) *out_gy = gy;
+}
+
+void zupather_set_effective_frog(int gx, int gy) {
+    if (!g_active_edit_variant[0]) {
+        g_frog_gx = gx;
+        g_frog_gy = gy;
+        return;
+    }
+    /* If active variant has shorthand frog override, update it */
+    for (int i = 0; i < g_level_variant_count; ++i) {
+        if (_stricmp(g_level_variants[i].id, g_active_edit_variant) == 0) {
+            if (g_level_variants[i].ov_flags & (EVF_X | EVF_Y)) {
+                g_level_variants[i].gx = gx;
+                g_level_variants[i].gy = gy;
+                g_level_variants[i].ov_flags |= (EVF_X | EVF_Y);
+                return;
+            }
+            break;
+        }
+    }
+    /* Otherwise update single-skin <Frog when="<active>" /> rule if present */
+    for (int i = g_extravar_rule_count - 1; i >= 0; --i) {
+        LevelExtraVarRule *r = &g_extravar_rules[i];
+        if (r->kind == EVR_FROG && _stricmp(r->when_expr, g_active_edit_variant) == 0) {
+            r->x = gx;
+            r->y = gy;
+            r->flags |= (EVF_X | EVF_Y);
+            return;
+        }
+    }
+    /* Otherwise append a dedicated <Frog x="" y="" when="<active>" /> rule */
+    if (g_extravar_rule_count < MAX_EXTRAVAR_RULES) {
+        LevelExtraVarRule r;
+        memset(&r, 0, sizeof(r));
+        r.kind = EVR_FROG;
+        r.x = gx;
+        r.y = gy;
+        r.flags = (EVF_X | EVF_Y);
+        snprintf(r.when_expr, sizeof(r.when_expr), "%s", g_active_edit_variant);
+        g_extravar_rules[g_extravar_rule_count++] = r;
+    }
+}
+
+bool zupather_has_extravar_features(void) {
+    if (g_level_variant_count > 0 || g_extravar_rule_count > 0) return true;
+    for (int i = 0; i < g_cutout_count; ++i) if (g_cutouts[i].when_expr[0]) return true;
+    for (int i = 0; i < g_sprite_count; ++i) if (g_sprites[i].when_expr[0]) return true;
+    for (int i = 0; i < g_bg_alpha_count; ++i) if (g_bg_alphas[i].when_expr[0]) return true;
+    for (int i = 0; i < g_treasure_point_count; ++i) if (g_treasure_points[i].when_expr[0]) return true;
+    return false;
+}
+
+bool zupather_active_variant_is_space(void) {
+    if (!g_active_edit_variant[0]) return g_map_is_space;
+    ZpResolvedVariant rv;
+    zupather_resolve_variant_overrides(g_active_edit_variant, &rv);
+    return (rv.flags & EVF_SPACE) ? (rv.space != 0) : g_map_is_space;
+}
+
+void zupather_get_active_variant_bgcolor(char *out_buf, size_t cap) {
+    if (!out_buf || cap == 0) return;
+    out_buf[0] = '\0';
+    if (!g_active_edit_variant[0]) {
+        if (g_dev_has_bgcolor && g_dev_bgcolor[0]) snprintf(out_buf, cap, "%s", g_dev_bgcolor);
+        return;
+    }
+    ZpResolvedVariant rv;
+    zupather_resolve_variant_overrides(g_active_edit_variant, &rv);
+    if ((rv.flags & EVF_BGCOLOR) && rv.bgcolor_str[0]) snprintf(out_buf, cap, "%s", rv.bgcolor_str);
+    else if (g_dev_has_bgcolor && g_dev_bgcolor[0]) snprintf(out_buf, cap, "%s", g_dev_bgcolor);
+}
+
+void zupather_get_active_variant_dispname(char *out_buf, size_t cap) {
+    if (!out_buf || cap == 0) return;
+    out_buf[0] = '\0';
+    if (!g_active_edit_variant[0]) {
+        snprintf(out_buf, cap, "%s", g_canvas_title[0] ? g_canvas_title : g_canvas_name);
+        return;
+    }
+    ZpResolvedVariant rv;
+    zupather_resolve_variant_overrides(g_active_edit_variant, &rv);
+    snprintf(out_buf, cap, "%s", rv.dispname[0] ? rv.dispname : (g_canvas_title[0] ? g_canvas_title : g_canvas_name));
+}
+
+static void zp_push_unique_str128(char out[][128], int *cnt, int max_cnt, const char *s) {
+    if (!s || !s[0] || *cnt >= max_cnt) return;
+    for (int i = 0; i < *cnt; ++i) {
+        if (_stricmp(out[i], s) == 0) return;
+    }
+    snprintf(out[(*cnt)++], 128, "%s", s);
+}
+
+int zupather_collect_variant_curve_names(char out_curves[][128], int max_curves) {
+    int cnt = 0;
+    if (!out_curves || max_curves <= 0) return 0;
+    for (int v = 0; v < g_level_variant_count; ++v) {
+        for (int c = 0; c < ZP_MAX_VAR_CURVES; ++c) {
+            if (g_level_variants[v].curves[c][0]) {
+                zp_push_unique_str128(out_curves, &cnt, max_curves, g_level_variants[v].curves[c]);
+            }
+        }
+    }
+    for (int i = 0; i < g_extravar_rule_count; ++i) {
+        const LevelExtraVarRule *r = &g_extravar_rules[i];
+        if (r->kind == EVR_CURVE && (r->flags & EVF_CURVE) && r->str_val[0]) {
+            zp_push_unique_str128(out_curves, &cnt, max_curves, r->str_val);
+        } else if (r->kind == EVR_GENERIC && _strnicmp(r->name, "curve", 5) == 0 && _stricmp(r->name, "curvecolor") != 0 && r->str_val[0]) {
+            zp_push_unique_str128(out_curves, &cnt, max_curves, r->str_val);
+        }
+    }
+    return cnt;
+}
+
+int zupather_collect_variant_image_names(char out_imgs[][128], int max_imgs) {
+    int cnt = 0;
+    if (!out_imgs || max_imgs <= 0) return 0;
+    for (int v = 0; v < g_level_variant_count; ++v) {
+        if (g_level_variants[v].image[0]) zp_push_unique_str128(out_imgs, &cnt, max_imgs, g_level_variants[v].image);
+        if (g_level_variants[v].thumbnail[0]) zp_push_unique_str128(out_imgs, &cnt, max_imgs, g_level_variants[v].thumbnail);
+    }
+    for (int i = 0; i < g_extravar_rule_count; ++i) {
+        const LevelExtraVarRule *r = &g_extravar_rules[i];
+        if (r->kind == EVR_IMAGE && (r->flags & EVF_IMAGE) && r->str_val[0]) {
+            zp_push_unique_str128(out_imgs, &cnt, max_imgs, r->str_val);
+        } else if (r->kind == EVR_GENERIC && _stricmp(r->name, "image") == 0 && r->str_val[0]) {
+            zp_push_unique_str128(out_imgs, &cnt, max_imgs, r->str_val);
+        }
+    }
+    return cnt;
+}
+
 void zupather_reset_variants_state(void) {
+    zupather_clear_variant_bg_override();
     memset(g_level_variants, 0, sizeof(g_level_variants));
     g_level_variant_count = 0;
+    memset(g_extravar_rules, 0, sizeof(g_extravar_rules));
+    g_extravar_rule_count = 0;
     memset(g_hidden_preview_vars, 0, sizeof(g_hidden_preview_vars));
     g_hidden_preview_var_count = 0;
+    g_active_edit_variant[0] = '\0';
+    g_active_skin_curve_name[0] = '\0';
+    g_active_skin_curve_dirty = false;
     g_pending_cutout_when[0] = '\0';
     g_pending_sprite_when[0] = '\0';
     g_pending_bgalpha_when[0] = '\0';

@@ -721,10 +721,12 @@ void update_object_marquee_selection(float min_x, float min_y, float max_x, floa
         if (zupather_is_frog_visible()) {
             int half_w = g_has_frog_img ? (g_frog_img.width / 2) : 54;
             int half_h = g_has_frog_img ? (g_frog_img.height / 2) : 54;
-            float ox1 = (float)(g_frog_gx - half_w);
-            float oy1 = (float)(g_frog_gy - half_h);
-            float ox2 = (float)(g_frog_gx + half_w);
-            float oy2 = (float)(g_frog_gy + half_h);
+            int fgx = g_frog_gx, fgy = g_frog_gy;
+            zupather_get_effective_frog(&fgx, &fgy);
+            float ox1 = (float)(fgx - half_w);
+            float oy1 = (float)(fgy - half_h);
+            float ox2 = (float)(fgx + half_w);
+            float oy2 = (float)(fgy + half_h);
             bool inside = !(ox2 < min_x || ox1 > max_x || oy2 < min_y || oy1 > max_y);
             bool base = g_snap_frog_selected;
             switch (g_obj_marquee_mode) {
@@ -3520,7 +3522,76 @@ typedef struct {
     float y;
     float angle;
     int prio;
+    int luxor_dir_mask;
+    float luxor_residual;
 } MergedPreviewSkull;
+
+/* Match ZuLuxer/src/zumaluxorport.c zlp_decompose_angle (B=1, L=2, R=4, T=8; cardinal snap 0.20 rad) */
+static void zp_luxor_decompose_angle(float angle_ccw, int *out_bit, float *out_res) {
+    const float two_pi = 2.0f * (float)M_PI;
+    const float q = (float)M_PI * 0.25f;
+    while (angle_ccw < 0.0f) angle_ccw += two_pi;
+    while (angle_ccw >= two_pi) angle_ccw -= two_pi;
+    int bit = 1;
+    float res = 0.0f;
+    if (angle_ccw < q) {
+        bit = 1; res = angle_ccw;
+    } else if (angle_ccw >= 7.0f * q) {
+        bit = 1; res = angle_ccw - two_pi;
+    } else if (angle_ccw < 3.0f * q) {
+        bit = 4; res = angle_ccw - (float)M_PI * 0.5f;
+    } else if (angle_ccw < 5.0f * q) {
+        bit = 8; res = angle_ccw - (float)M_PI;
+    } else {
+        bit = 2; res = angle_ccw - (float)M_PI * 1.5f;
+    }
+    if (fabsf(res) < 0.20f) res = 0.0f;
+    if (out_bit) *out_bit = bit;
+    if (out_res) *out_res = res;
+}
+
+static void draw_luxor_hole_shadow_at(
+    HDC mem_dc, float scx, float scy, float skull_x, float skull_y,
+    int prio, float residual, float zoom, BYTE alpha, bool enable_cutout
+) {
+    if (g_has_luxor_hole_rot_img && g_luxor_hole_rot_img.width > 0 && g_luxor_hole_rot_rows >= 19) {
+        float deg = residual * (180.0f / (float)M_PI);
+        if (deg < -45.0f) deg = -45.0f;
+        if (deg > 45.0f) deg = 45.0f;
+        int frame = (int)floorf((deg + 45.0f) / 5.0f + 0.5f);
+        if (frame < 0) frame = 0;
+        if (frame >= g_luxor_hole_rot_rows) frame = g_luxor_hole_rot_rows - 1;
+        int cel_h = g_luxor_hole_rot_img.height / g_luxor_hole_rot_rows;
+        if (cel_h > 0) {
+            draw_rotated_image_fast_cel(mem_dc, &g_luxor_hole_rot_img,
+                                        frame * cel_h, cel_h, scx, scy,
+                                        0.0f, zoom, alpha,
+                                        skull_x, skull_y, prio, enable_cutout);
+            return;
+        }
+    }
+    if (g_has_luxor_hole_img && g_luxor_hole_img.width > 0) {
+        draw_rotated_image_fast(mem_dc, &g_luxor_hole_img, scx, scy,
+                                0.0f, zoom, alpha,
+                                skull_x, skull_y, prio, enable_cutout);
+    }
+}
+
+static void draw_luxor_pitcover_at(
+    HDC mem_dc, float scx, float scy, float skull_x, float skull_y,
+    int prio, int dir_mask, float residual, float zoom, BYTE alpha, bool enable_cutout
+) {
+    int m = dir_mask & 15;
+    if (m == 0) m = 1;
+    const CanvasImage *cover = g_has_luxor_pitcover_imgs[m]
+        ? &g_luxor_pitcover_imgs[m]
+        : (g_has_luxor_pitcover_imgs[1] ? &g_luxor_pitcover_imgs[1] : NULL);
+    if (cover && cover->width > 0) {
+        draw_rotated_image_fast(mem_dc, cover, scx, scy,
+                                -residual, zoom, alpha,
+                                skull_x, skull_y, prio, enable_cutout);
+    }
+}
 
 /* Calculate & Merge Skulls at Endpoints of each curve (Zuma 20px merge threshold: dx*dx + dy*dy < 400.0f) */
 static int collect_merged_preview_skulls(MergedPreviewSkull *skulls, int max_skulls) {
@@ -3557,19 +3628,28 @@ static int collect_merged_preview_skulls(MergedPreviewSkull *skulls, int max_sku
                 /* ZR Auto (-1): align skull mouth with incoming track tangent (overrides ZD skullrot) */
                 skull_angle = end_angle + (float)(M_PI / 2.0);
             }
-        } else if (g_map_has_skullrot) {
-            /* Zuma Deluxe / ZuCompleluxe skullrot is CCW degrees (Sexy::Graphics::DrawImageRotated);
-             * negate for draw_rotated_image_fast which rotates CW for positive radians. */
-            skull_angle = -g_map_skullrot * ((float)M_PI / 180.0f);
-        } else if (bp->skullrot >= 0) {
-            skull_angle = -(float)bp->skullrot * ((float)M_PI / 180.0f);
         } else {
-            /* Default (when inactive): align skull mouth with incoming track tangent
-             * (ZD WayPointMgr::CalcPerp rot_CCW = -end_angle - PI/2 -> CW = end_angle + PI/2) */
-            skull_angle = end_angle + (float)(M_PI / 2.0);
+            /* Per-skin skullrot override (live canvas or thumbnail variant) */
+            ZpEffectiveMapAttrs eff_sr;
+            zupather_get_effective_map_attrs_for(s_rendering_thumbnail ? s_thumbnail_variant_id : g_active_edit_variant, &eff_sr);
+            if (eff_sr.has_skullrot) {
+                /* Zuma Deluxe / ZuCompleluxe skullrot is CCW degrees (Sexy::Graphics::DrawImageRotated);
+                 * negate for draw_rotated_image_fast which rotates CW for positive radians. */
+                skull_angle = -eff_sr.skullrot * ((float)M_PI / 180.0f);
+            } else if (bp->skullrot >= 0) {
+                skull_angle = -(float)bp->skullrot * ((float)M_PI / 180.0f);
+            } else {
+                /* Default (when inactive): align skull mouth with incoming track tangent
+                 * (ZD WayPointMgr::CalcPerp rot_CCW = -end_angle - PI/2 -> CW = end_angle + PI/2) */
+                skull_angle = end_angle + (float)(M_PI / 2.0);
+            }
         }
 
         int sprio = (int)end_prio;
+        int lux_bit = 1;
+        float lux_res = 0.0f;
+        zp_luxor_decompose_angle(-skull_angle, &lux_bit, &lux_res);
+
         bool merged = false;
         for (int s = 0; s < skull_count; ++s) {
             float dx = skulls[s].x - end_x;
@@ -3577,6 +3657,10 @@ static int collect_merged_preview_skulls(MergedPreviewSkull *skulls, int max_sku
             if (dx * dx + dy * dy < 400.0f) {
                 if (sprio > skulls[s].prio) {
                     skulls[s].prio = sprio;
+                }
+                skulls[s].luxor_dir_mask |= lux_bit;
+                if (skulls[s].luxor_dir_mask != lux_bit) {
+                    skulls[s].luxor_residual = 0.0f;
                 }
                 merged = true;
                 break;
@@ -3588,6 +3672,8 @@ static int collect_merged_preview_skulls(MergedPreviewSkull *skulls, int max_sku
             skulls[skull_count].y = end_y;
             skulls[skull_count].angle = skull_angle;
             skulls[skull_count].prio = sprio;
+            skulls[skull_count].luxor_dir_mask = lux_bit;
+            skulls[skull_count].luxor_residual = lux_res;
             skull_count++;
         }
     }
@@ -3803,16 +3889,27 @@ static void render_level_preview_simulation(
                                     out_hovered_co_idx, out_adjusting_co_idx,
                                     out_hovered_sp_idx, out_adjusting_sp_idx);
 
-        /* B. Skulls at curve endpoints with priority p (Above sprites, below balls) */
-        if (g_show_skull && g_has_skull_img) {
-            for (int s = 0; s < skull_count; ++s) {
-                if (skulls[s].prio != p) continue;
-                float scx = (float)rc_canvas->left + skulls[s].x * g_zoom;
-                float scy = (float)rc_canvas->top + skulls[s].y * g_zoom;
-                draw_rotated_image_fast(mem_dc, &g_skull_img, scx, scy,
-                                        skulls[s].angle, g_zoom, 255,
-                                        skulls[s].x, skulls[s].y,
-                                        skulls[s].prio, g_show_cutout);
+        /* B. Skulls / Luxor pyramid hole shadows at curve endpoints with priority p (Above sprites, below balls) */
+        if (g_show_skull) {
+            if (g_luxor_pyramid_mode) {
+                for (int s = 0; s < skull_count; ++s) {
+                    if (skulls[s].prio != p) continue;
+                    float scx = (float)rc_canvas->left + skulls[s].x * g_zoom;
+                    float scy = (float)rc_canvas->top + skulls[s].y * g_zoom;
+                    draw_luxor_hole_shadow_at(mem_dc, scx, scy, skulls[s].x, skulls[s].y,
+                                              skulls[s].prio, skulls[s].luxor_residual,
+                                              g_zoom, 255, g_show_cutout);
+                }
+            } else if (g_has_skull_img) {
+                for (int s = 0; s < skull_count; ++s) {
+                    if (skulls[s].prio != p) continue;
+                    float scx = (float)rc_canvas->left + skulls[s].x * g_zoom;
+                    float scy = (float)rc_canvas->top + skulls[s].y * g_zoom;
+                    draw_rotated_image_fast(mem_dc, &g_skull_img, scx, scy,
+                                            skulls[s].angle, g_zoom, 255,
+                                            skulls[s].x, skulls[s].y,
+                                            skulls[s].prio, g_show_cutout);
+                }
             }
         }
 
@@ -3861,15 +3958,14 @@ static void render_level_preview_simulation(
                     } else {
                         eff_rows = rows;
                     }
-                    if (eff_rows > 1) {
-                        cel = ((int)floor(s_sim_balls[i].dist) + s_sim_balls[i].spawn_idx * 7) % eff_rows;
-                        if (cel < 0) cel += eff_rows;
-                    }
+                }
+                if (eff_rows > 1) {
+                    /* Exact PopCap Zuma.exe Ball::DrawBase (0x00403e20): 1 cel per 1 waypoint */
+                    cel = ((int)floor(s_sim_balls[i].dist) + s_sim_balls[i].spawn_idx * 7) % eff_rows;
+                    if (cel < 0) cel += eff_rows;
                     ball_angle = s_sim_balls[i].angle;
                 } else {
-                    if (eff_rows > 1) {
-                        cel = eff_rows / 2;
-                    }
+                    cel = 0;
                     ball_angle = 0.0f;
                 }
 
@@ -3890,13 +3986,25 @@ static void render_level_preview_simulation(
                         const CanvasImage *sym = &g_cb_symbol_imgs[cb_idx];
                         float ball_d = (float)((g_ball_imgs[b].width > 0) ? g_ball_imgs[b].width : cel_h);
                         float cb_scale = g_zoom * ((sym->height > 0) ? (ball_d / (float)sym->height) : 1.0f);
-                        float cb_angle = g_3d_rolling_balls ? s_sim_balls[i].angle : 0.0f;
+                        float cb_angle = (eff_rows > 1) ? s_sim_balls[i].angle : 0.0f;
                         draw_rotated_image_fast(mem_dc, sym, scx, scy,
                                                 cb_angle, cb_scale, 255,
                                                 s_sim_balls[i].x, s_sim_balls[i].y,
                                                 s_sim_balls[i].prio, g_show_cutout);
                     }
                 }
+            }
+        }
+
+        /* D. Luxor pyramid pitcover arches OVER rolling balls within priority p */
+        if (g_show_skull && g_luxor_pyramid_mode) {
+            for (int s = 0; s < skull_count; ++s) {
+                if (skulls[s].prio != p) continue;
+                float scx = (float)rc_canvas->left + skulls[s].x * g_zoom;
+                float scy = (float)rc_canvas->top + skulls[s].y * g_zoom;
+                draw_luxor_pitcover_at(mem_dc, scx, scy, skulls[s].x, skulls[s].y,
+                                       skulls[s].prio, skulls[s].luxor_dir_mask,
+                                       skulls[s].luxor_residual, g_zoom, 255, g_show_cutout);
             }
         }
     }
@@ -3913,6 +4021,81 @@ static COLORREF parse_hex_colorref(const char *s, COLORREF fallback) {
     BYTE g = (BYTE)((rgb >> 8) & 0xFF);
     BYTE b = (BYTE)(rgb & 0xFF);
     return RGB(r, g, b);
+}
+
+/* Exact PopCap Zuma.exe DrawSpace (0x00407160): vertically scrolling nebula1 + 1,000 3-tier stars */
+static void draw_zuma_space_bg_direct(
+    uint32_t *dst_bits, int dst_stride, int dst_w, int dst_h,
+    int clip_l, int clip_t, int clip_r, int clip_b,
+    int canvas_x, int canvas_y, int canvas_w_logical, int canvas_h_logical,
+    float zoom, bool deterministic_thumb
+) {
+    if (!dst_bits || dst_w <= 0 || dst_h <= 0 || canvas_w_logical <= 0 || canvas_h_logical <= 0) return;
+    if (!g_has_nebula_img) load_zuma_nebula_asset();
+
+    int cl = ZP_IMAX(0, ZP_IMAX(clip_l, canvas_x));
+    int ct = ZP_IMAX(0, ZP_IMAX(clip_t, canvas_y));
+    int cr = ZP_IMIN(dst_w, ZP_IMIN(clip_r, canvas_x + (int)roundf((float)canvas_w_logical * zoom)));
+    int cb = ZP_IMIN(dst_h, ZP_IMIN(clip_b, canvas_y + (int)roundf((float)canvas_h_logical * zoom)));
+    if (cl >= cr || ct >= cb) return;
+
+    /* Solid cosmic black base (matches FUN_00407160 fallback when nebula1 is absent) */
+    for (int y = ct; y < cb; ++y) {
+        uint32_t *row = dst_bits + y * dst_stride;
+        for (int x = cl; x < cr; ++x) row[x] = 0xFF000000u;
+    }
+
+    int star_cnt = 0, sw = canvas_w_logical, sh = canvas_h_logical;
+    uint32_t update_cnt = 0;
+    const ZpSpaceStar *stars = zupather_space_get_stars(&star_cnt, &sw, &sh, &update_cnt);
+    if (deterministic_thumb) update_cnt = 0;
+
+    if (g_has_nebula_img && g_nebula_img.bits && g_nebula_img.width > 0 && g_nebula_img.height > 0) {
+        int neb_log_w = canvas_w_logical;
+        int neb_log_h = (int)round((double)g_nebula_img.height * ((double)canvas_w_logical / (double)g_nebula_img.width));
+        if (neb_log_h < canvas_h_logical) neb_log_h = canvas_h_logical;
+        if (neb_log_h > 0) {
+            int y_off = (int)((update_cnt >> 2) % (uint32_t)neb_log_h);
+            int dw = (int)roundf((float)neb_log_w * zoom);
+            int dh = (int)roundf((float)neb_log_h * zoom);
+            if (dw < 1) dw = 1;
+            if (dh < 1) dh = 1;
+            const int tiles[3] = { y_off - neb_log_h, y_off, y_off + neb_log_h };
+            for (int ti = 0; ti < 3; ++ti) {
+                int dy = canvas_y + (int)roundf((float)tiles[ti] * zoom);
+                if (dy >= cb || dy + dh <= ct) continue;
+                blit_pbgra_scaled_direct_ex(
+                    dst_bits, dst_stride, dst_w, dst_h,
+                    cl, ct, cr, cb,
+                    (const uint32_t *)g_nebula_img.bits, g_nebula_img.width,
+                    g_nebula_img.width, g_nebula_img.height,
+                    canvas_x, dy, dw, dh,
+                    255, NULL, true
+                );
+            }
+        }
+    }
+
+    /* Draw all 1,000 stars on top as 1x1 logical canvas pixels scaled by zoom */
+    if (stars && star_cnt > 0) {
+        int s_sz = (int)roundf(zoom);
+        if (s_sz < 1) s_sz = 1;
+        float sx_scale = (sw > 0) ? ((float)canvas_w_logical / (float)sw) : 1.0f;
+        float sy_scale = (sh > 0) ? ((float)canvas_h_logical / (float)sh) : 1.0f;
+        for (int i = 0; i < star_cnt; ++i) {
+            int px = canvas_x + (int)roundf(stars[i].x * sx_scale * zoom);
+            int py = canvas_y + (int)roundf(stars[i].y * sy_scale * zoom);
+            uint32_t col = stars[i].color;
+            int x0 = ZP_IMAX(cl, px);
+            int y0 = ZP_IMAX(ct, py);
+            int x1 = ZP_IMIN(cr, px + s_sz);
+            int y1 = ZP_IMIN(cb, py + s_sz);
+            for (int y = y0; y < y1; ++y) {
+                uint32_t *row = dst_bits + y * dst_stride;
+                for (int x = x0; x < x1; ++x) row[x] = col;
+            }
+        }
+    }
 }
 
 bool render_zupather_level_thumbnail_for_variant(const char *dest_jpg_path, const char *variant_id) {
@@ -3948,15 +4131,24 @@ bool render_zupather_level_thumbnail_for_variant(const char *dest_jpg_path, cons
     }
     HBITMAP old_bm = (HBITMAP)SelectObject(mem_dc, hbm);
 
-    /* Base background fill (opaque black or dev bgcolor) */
-    COLORREF bg_col = (g_dev_has_bgcolor && g_dev_bgcolor[0])
-                      ? parse_hex_colorref(g_dev_bgcolor, RGB(0, 0, 0))
-                      : RGB(0, 0, 0);
-    HBRUSH bg_brush = CreateSolidBrush(bg_col);
-    FillRect(mem_dc, &rc_canvas, bg_brush);
-    DeleteObject(bg_brush);
+    /* Base background fill (opaque black, dev bgcolor, or real Zuma Deluxe scrolling nebula + 1,000 stars) */
+    ZpEffectiveMapAttrs thumb_eff;
+    zupather_get_effective_map_attrs_for(variant_id, &thumb_eff);
+    bool thumb_is_space = thumb_eff.is_space || g_map_is_space;
+    if (thumb_is_space) {
+        draw_zuma_space_bg_direct(bits, cw, cw, ch, 0, 0, cw, ch, 0, 0, cw, ch, 1.0f, true);
+    } else {
+        COLORREF bg_col = (thumb_eff.has_bgcolor && thumb_eff.bgcolor[0])
+                          ? parse_hex_colorref(thumb_eff.bgcolor, RGB(0, 0, 0))
+                          : ((g_dev_has_bgcolor && g_dev_bgcolor[0])
+                             ? parse_hex_colorref(g_dev_bgcolor, RGB(0, 0, 0))
+                             : RGB(0, 0, 0));
+        HBRUSH bg_brush = CreateSolidBrush(bg_col);
+        FillRect(mem_dc, &rc_canvas, bg_brush);
+        DeleteObject(bg_brush);
+    }
 
-    if (g_has_bg_image && g_canvas_img.hbm && g_canvas_img.hdc_mem) {
+    if (!thumb_is_space && g_has_bg_image && g_canvas_img.hbm && g_canvas_img.hdc_mem) {
         int place_x = 0, place_y = 0, place_w = g_canvas_img.width, place_h = g_canvas_img.height;
         get_canvas_image_dest_rect(
             cw, ch,
@@ -3982,7 +4174,19 @@ bool render_zupather_level_thumbnail_for_variant(const char *dest_jpg_path, cons
         if (p <= 9) {
             draw_sprites_at_priority(mem_dc, &rc_canvas, p, 1.0f);
         }
-        if (g_has_skull_img) {
+        if (g_luxor_pyramid_mode) {
+            for (int s = 0; s < skull_count; ++s) {
+                if (skulls[s].prio != p) continue;
+                draw_luxor_hole_shadow_at(mem_dc, skulls[s].x, skulls[s].y,
+                                          skulls[s].x, skulls[s].y,
+                                          skulls[s].prio, skulls[s].luxor_residual,
+                                          1.0f, 255, true);
+                draw_luxor_pitcover_at(mem_dc, skulls[s].x, skulls[s].y,
+                                       skulls[s].x, skulls[s].y,
+                                       skulls[s].prio, skulls[s].luxor_dir_mask,
+                                       skulls[s].luxor_residual, 1.0f, 255, true);
+            }
+        } else if (g_has_skull_img) {
             for (int s = 0; s < skull_count; ++s) {
                 if (skulls[s].prio != p) continue;
                 draw_rotated_image_fast(mem_dc, &g_skull_img,
@@ -5133,8 +5337,10 @@ static void render_placed_frog(HDC mem_dc, const RECT *rc_canvas, const ThemeCol
     if (!s_rendering_thumbnail && !g_show_frog) return;
     load_frog_sprite();
     if (!g_has_frog || g_placing_frog || !g_has_frog_img || !g_frog_img.hbm || !g_frog_img.hdc_mem) return;
-    int center_sx = rc_canvas->left + (int)roundf((float)g_frog_gx * g_zoom);
-    int center_sy = rc_canvas->top + (int)roundf((float)g_frog_gy * g_zoom);
+    int fgx = g_frog_gx, fgy = g_frog_gy;
+    if (!s_rendering_thumbnail) zupather_get_effective_frog(&fgx, &fgy);
+    int center_sx = rc_canvas->left + (int)roundf((float)fgx * g_zoom);
+    int center_sy = rc_canvas->top + (int)roundf((float)fgy * g_zoom);
     int fw = (int)roundf((float)g_frog_img.width * g_zoom);
     int fh = (int)roundf((float)g_frog_img.height * g_zoom);
     int fx = center_sx - fw / 2;
@@ -5169,8 +5375,10 @@ static void render_placed_frog_hover_badge(HDC mem_dc, const RECT *rc_canvas, co
     bool is_frog_hovered = (g_frog_hovered && g_mode_element);
     if (!is_frog_hovered) return;
 
-    int center_sx = rc_canvas->left + (int)roundf((float)g_frog_gx * g_zoom);
-    int center_sy = rc_canvas->top + (int)roundf((float)g_frog_gy * g_zoom);
+    int fgx = g_frog_gx, fgy = g_frog_gy;
+    zupather_get_effective_frog(&fgx, &fgy);
+    int center_sx = rc_canvas->left + (int)roundf((float)fgx * g_zoom);
+    int center_sy = rc_canvas->top + (int)roundf((float)fgy * g_zoom);
     int fh = (int)roundf((float)g_frog_img.height * g_zoom);
 
     HPEN hover_pen = CreatePen(PS_SOLID, 1, th->text_accent_blue);
@@ -5184,7 +5392,7 @@ static void render_placed_frog_hover_badge(HDC mem_dc, const RECT *rc_canvas, co
 
     /* On-canvas coordinate badge on hover */
     char frog_badge[64];
-    snprintf(frog_badge, sizeof(frog_badge), "Frog [X: %d, Y: %d]", g_frog_gx, g_frog_gy);
+    snprintf(frog_badge, sizeof(frog_badge), "Frog [X: %d, Y: %d]", fgx, fgy);
     int badge_y = (center_sy - fh / 2 - 24 >= rc_canvas->top + 4) ? (center_sy - fh / 2 - 24) : (center_sy + fh / 2 + 8);
     render_coord_badge(mem_dc, center_sx, badge_y, frog_badge, th);
 }
@@ -5734,11 +5942,40 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
         g_active_scene_gdi_dirty = true;
     }
 
-    if (g_has_bg_image && g_canvas_img.hbm) {
-        int place_x = 0, place_y = 0, place_w = g_canvas_img.width, place_h = g_canvas_img.height;
+    bool skin_space = zupather_active_variant_is_space();
+    char skin_bgcolor[32] = {0};
+    zupather_get_active_variant_bgcolor(skin_bgcolor, sizeof(skin_bgcolor));
+    if (skin_space) {
+        if (s_scene_bits) {
+            scene_flush_gdi_if_needed();
+            draw_zuma_space_bg_direct(
+                s_scene_bits, client_w, client_w, client_h,
+                0, TOOLBAR_HEIGHT, client_w, TOOLBAR_HEIGHT + work_h,
+                rc_canvas.left, rc_canvas.top, g_canvas_w, g_canvas_h, g_zoom, false
+            );
+        } else {
+            HBRUSH sp_br = CreateSolidBrush(RGB(0, 0, 0));
+            FillRect(mem_dc, &rc_canvas, sp_br);
+            DeleteObject(sp_br);
+            g_active_scene_gdi_dirty = true;
+        }
+    } else if (skin_bgcolor[0]) {
+        COLORREF bc = parse_hex_colorref(skin_bgcolor, th->canvas_bg);
+        HBRUSH bbr = CreateSolidBrush(bc);
+        FillRect(mem_dc, &rc_canvas, bbr);
+        DeleteObject(bbr);
+        g_active_scene_gdi_dirty = true;
+    }
+    const CanvasImage *draw_bg = NULL;
+    if (!skin_space) {
+        if (g_has_variant_bg_override && g_variant_bg_override_img.hbm) draw_bg = &g_variant_bg_override_img;
+        else if (g_has_bg_image && g_canvas_img.hbm) draw_bg = &g_canvas_img;
+    }
+    if (draw_bg) {
+        int place_x = 0, place_y = 0, place_w = draw_bg->width, place_h = draw_bg->height;
         get_canvas_image_dest_rect(
             g_canvas_w, g_canvas_h,
-            g_canvas_img.width, g_canvas_img.height,
+            draw_bg->width, draw_bg->height,
             g_canvas_fit_mode, g_canvas_alignment,
             &place_x, &place_y, &place_w, &place_h
         );
@@ -5751,32 +5988,32 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
         bool extends_outside = (img_sx < rc_canvas.left || img_sy < rc_canvas.top ||
                                 (img_sx + img_sw) > rc_canvas.right || (img_sy + img_sh) > rc_canvas.bottom);
 
-        if (g_canvas_img.bits && g_active_scene_bits) {
+        if (draw_bg->bits && g_active_scene_bits) {
             scene_flush_gdi_if_needed();
             if (extends_outside) {
                 blit_pbgra_scaled_direct_ex(
                     g_active_scene_bits, client_w, client_w, client_h,
                     0, TOOLBAR_HEIGHT, client_w, TOOLBAR_HEIGHT + work_h,
-                    (const uint32_t *)g_canvas_img.bits, g_canvas_img.width,
-                    g_canvas_img.width, g_canvas_img.height,
+                    (const uint32_t *)draw_bg->bits, draw_bg->width,
+                    draw_bg->width, draw_bg->height,
                     img_sx, img_sy, img_sw, img_sh,
-                    128, &rc_canvas, g_canvas_img.is_opaque
+                    128, &rc_canvas, draw_bg->is_opaque
                 );
             }
             blit_pbgra_scaled_direct_ex(
                 g_active_scene_bits, client_w, client_w, client_h,
                 ZP_IMAX(0, rc_canvas.left), ZP_IMAX(TOOLBAR_HEIGHT, rc_canvas.top),
                 ZP_IMIN(client_w, rc_canvas.right), ZP_IMIN(TOOLBAR_HEIGHT + work_h, rc_canvas.bottom),
-                (const uint32_t *)g_canvas_img.bits, g_canvas_img.width,
-                g_canvas_img.width, g_canvas_img.height,
+                (const uint32_t *)draw_bg->bits, draw_bg->width,
+                draw_bg->width, draw_bg->height,
                 img_sx, img_sy, img_sw, img_sh,
-                255, NULL, g_canvas_img.is_opaque
+                255, NULL, draw_bg->is_opaque
             );
-        } else if (g_canvas_img.hdc_mem) {
+        } else if (draw_bg->hdc_mem) {
             if (extends_outside) {
                 BLENDFUNCTION bf_50 = { AC_SRC_OVER, 0, 128, AC_SRC_ALPHA };
                 GdiAlphaBlend(mem_dc, img_sx, img_sy, img_sw, img_sh,
-                              g_canvas_img.hdc_mem, 0, 0, g_canvas_img.width, g_canvas_img.height, bf_50);
+                              draw_bg->hdc_mem, 0, 0, draw_bg->width, draw_bg->height, bf_50);
                 HBRUSH cv_refill = CreateSolidBrush(th->canvas_bg);
                 FillRect(mem_dc, &rc_canvas, cv_refill);
                 DeleteObject(cv_refill);
@@ -5785,7 +6022,7 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
             SelectClipRgn(mem_dc, hrgn_cv);
             BLENDFUNCTION bf_100 = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
             GdiAlphaBlend(mem_dc, img_sx, img_sy, img_sw, img_sh,
-                          g_canvas_img.hdc_mem, 0, 0, g_canvas_img.width, g_canvas_img.height, bf_100);
+                          draw_bg->hdc_mem, 0, 0, draw_bg->width, draw_bg->height, bf_100);
             SelectClipRgn(mem_dc, NULL);
             DeleteObject(hrgn_cv);
             g_active_scene_gdi_dirty = true;
@@ -6051,17 +6288,26 @@ void render_scene(HWND hwnd, HDC hdc, int client_w, int client_h) {
 
     /* 14. Bezier Curve Paths, Skulls, and High-Priority Overlays / Rolling Balls (pri >= 10) */
     if (!g_show_rolling_balls && g_show_skull && g_path_count > 0) {
-        if (!g_has_skull_img) load_level_preview_assets();
-        if (g_has_skull_img) {
+        if (!g_has_skull_img && !g_luxor_pyramid_mode) load_level_preview_assets();
+        if (g_luxor_pyramid_mode || g_has_skull_img) {
             MergedPreviewSkull edit_skulls[MAX_PATHS];
             int edit_skull_cnt = collect_merged_preview_skulls(edit_skulls, MAX_PATHS);
             for (int s = 0; s < edit_skull_cnt; ++s) {
                 float scx = (float)rc_canvas.left + edit_skulls[s].x * g_zoom;
                 float scy = (float)rc_canvas.top + edit_skulls[s].y * g_zoom;
-                draw_rotated_image_fast(mem_dc, &g_skull_img, scx, scy,
-                                        edit_skulls[s].angle, g_zoom, 225,
-                                        edit_skulls[s].x, edit_skulls[s].y,
-                                        edit_skulls[s].prio, g_show_cutout);
+                if (g_luxor_pyramid_mode) {
+                    draw_luxor_hole_shadow_at(mem_dc, scx, scy, edit_skulls[s].x, edit_skulls[s].y,
+                                              edit_skulls[s].prio, edit_skulls[s].luxor_residual,
+                                              g_zoom, 225, g_show_cutout);
+                    draw_luxor_pitcover_at(mem_dc, scx, scy, edit_skulls[s].x, edit_skulls[s].y,
+                                           edit_skulls[s].prio, edit_skulls[s].luxor_dir_mask,
+                                           edit_skulls[s].luxor_residual, g_zoom, 225, g_show_cutout);
+                } else {
+                    draw_rotated_image_fast(mem_dc, &g_skull_img, scx, scy,
+                                            edit_skulls[s].angle, g_zoom, 225,
+                                            edit_skulls[s].x, edit_skulls[s].y,
+                                            edit_skulls[s].prio, g_show_cutout);
+                }
             }
         }
     }

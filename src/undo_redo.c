@@ -123,22 +123,25 @@ typedef struct {
 
     /* Coins (Treasure Points) */
     int  treasure_point_count;
-    TreasurePoint treasure_points[MAX_TREASURE_POINTS];
+    TreasurePoint *treasure_points;
 
     /* Overlays */
     int  cutout_count;
-    UndoCutoutSnapshot cutouts[MAX_CUTOUTS];
+    UndoCutoutSnapshot *cutouts;
     int  sprite_count;
-    UndoSpriteSnapshot sprites[MAX_SPRITES];
+    UndoSpriteSnapshot *sprites;
     int  bg_alpha_count;
-    UndoBgAlphaSnapshot bg_alphas[MAX_BG_ALPHAS];
+    UndoBgAlphaSnapshot *bg_alphas;
     int  selected_cutout_idx;
     int  selected_sprite_idx;
     int  selected_bgalpha_idx;
     int  overlay_active_tab;
     int  overlay_current_prio;
     int  level_variant_count;
-    LevelVariantDef level_variants[MAX_LEVEL_VARIANTS];
+    LevelVariantDef *level_variants;
+    int  extravar_rule_count;
+    LevelExtraVarRule *extravar_rules;
+    char active_edit_variant[64];
 
     /* Bezier Paths */
     int  path_count;
@@ -169,6 +172,12 @@ static void free_snapshot_memory(UndoMemorySnapshot *snap) {
         }
     }
     snap->path_count = 0;
+    free(snap->treasure_points); snap->treasure_points = NULL; snap->treasure_point_count = 0;
+    free(snap->cutouts);         snap->cutouts = NULL;         snap->cutout_count = 0;
+    free(snap->sprites);         snap->sprites = NULL;         snap->sprite_count = 0;
+    free(snap->bg_alphas);       snap->bg_alphas = NULL;       snap->bg_alpha_count = 0;
+    free(snap->level_variants);  snap->level_variants = NULL;  snap->level_variant_count = 0;
+    free(snap->extravar_rules);  snap->extravar_rules = NULL;  snap->extravar_rule_count = 0;
 }
 
 /* Capture current application state into a snapshot */
@@ -210,13 +219,25 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
 
     /* 4. Coins (Treasure Points) */
     snap->treasure_point_count = g_treasure_point_count;
-    for (int i = 0; i < g_treasure_point_count && i < MAX_TREASURE_POINTS; ++i) {
-        snap->treasure_points[i] = g_treasure_points[i];
+    if (g_treasure_point_count > 0) {
+        int n = g_treasure_point_count < MAX_TREASURE_POINTS ? g_treasure_point_count : MAX_TREASURE_POINTS;
+        snap->treasure_points = (TreasurePoint *)calloc((size_t)n, sizeof(TreasurePoint));
+        if (snap->treasure_points) {
+            snap->treasure_point_count = n;
+            for (int i = 0; i < n; ++i) snap->treasure_points[i] = g_treasure_points[i];
+        } else {
+            snap->treasure_point_count = 0;
+        }
     }
 
     /* 5. Cutouts */
-    snap->cutout_count = g_cutout_count;
-    for (int i = 0; i < g_cutout_count && i < MAX_CUTOUTS; ++i) {
+    snap->cutout_count = 0;
+    if (g_cutout_count > 0) {
+        int n = g_cutout_count < MAX_CUTOUTS ? g_cutout_count : MAX_CUTOUTS;
+        snap->cutouts = (UndoCutoutSnapshot *)calloc((size_t)n, sizeof(UndoCutoutSnapshot));
+        if (snap->cutouts) snap->cutout_count = n;
+    }
+    for (int i = 0; i < snap->cutout_count; ++i) {
         snap->cutouts[i].x = g_cutouts[i].x;
         snap->cutouts[i].y = g_cutouts[i].y;
         snap->cutouts[i].w = g_cutouts[i].has_img ? g_cutouts[i].img.width : 0;
@@ -237,8 +258,13 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
     }
 
     /* 6. Sprites */
-    snap->sprite_count = g_sprite_count;
-    for (int i = 0; i < g_sprite_count && i < MAX_SPRITES; ++i) {
+    snap->sprite_count = 0;
+    if (g_sprite_count > 0) {
+        int n = g_sprite_count < MAX_SPRITES ? g_sprite_count : MAX_SPRITES;
+        snap->sprites = (UndoSpriteSnapshot *)calloc((size_t)n, sizeof(UndoSpriteSnapshot));
+        if (snap->sprites) snap->sprite_count = n;
+    }
+    for (int i = 0; i < snap->sprite_count; ++i) {
         snap->sprites[i].x = g_sprites[i].x;
         snap->sprites[i].y = g_sprites[i].y;
         snap->sprites[i].w = g_sprites[i].has_img ? g_sprites[i].img.width : 0;
@@ -260,8 +286,13 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
     }
 
     /* 7. Background Alphas */
-    snap->bg_alpha_count = g_bg_alpha_count;
-    for (int i = 0; i < g_bg_alpha_count && i < MAX_BG_ALPHAS; ++i) {
+    snap->bg_alpha_count = 0;
+    if (g_bg_alpha_count > 0) {
+        int n = g_bg_alpha_count < MAX_BG_ALPHAS ? g_bg_alpha_count : MAX_BG_ALPHAS;
+        snap->bg_alphas = (UndoBgAlphaSnapshot *)calloc((size_t)n, sizeof(UndoBgAlphaSnapshot));
+        if (snap->bg_alphas) snap->bg_alpha_count = n;
+    }
+    for (int i = 0; i < snap->bg_alpha_count; ++i) {
         snap->bg_alphas[i].x = g_bg_alphas[i].x;
         snap->bg_alphas[i].y = g_bg_alphas[i].y;
         snap->bg_alphas[i].w = g_bg_alphas[i].has_img ? g_bg_alphas[i].img.width : 0;
@@ -287,10 +318,25 @@ static void capture_current_state(UndoMemorySnapshot *snap, const char *action_n
     snap->selected_bgalpha_idx = g_selected_bgalpha_idx;
     snap->overlay_active_tab   = g_overlay_active_tab;
     snap->overlay_current_prio = g_overlay_current_prio;
-    snap->level_variant_count  = g_level_variant_count;
-    for (int i = 0; i < g_level_variant_count && i < MAX_LEVEL_VARIANTS; ++i) {
-        snap->level_variants[i] = g_level_variants[i];
+    snap->level_variant_count = 0;
+    if (g_level_variant_count > 0) {
+        int n = g_level_variant_count < MAX_LEVEL_VARIANTS ? g_level_variant_count : MAX_LEVEL_VARIANTS;
+        snap->level_variants = (LevelVariantDef *)calloc((size_t)n, sizeof(LevelVariantDef));
+        if (snap->level_variants) {
+            snap->level_variant_count = n;
+            for (int i = 0; i < n; ++i) snap->level_variants[i] = g_level_variants[i];
+        }
     }
+    snap->extravar_rule_count = 0;
+    if (g_extravar_rule_count > 0) {
+        int n = g_extravar_rule_count < MAX_EXTRAVAR_RULES ? g_extravar_rule_count : MAX_EXTRAVAR_RULES;
+        snap->extravar_rules = (LevelExtraVarRule *)calloc((size_t)n, sizeof(LevelExtraVarRule));
+        if (snap->extravar_rules) {
+            snap->extravar_rule_count = n;
+            for (int i = 0; i < n; ++i) snap->extravar_rules[i] = g_extravar_rules[i];
+        }
+    }
+    strncpy(snap->active_edit_variant, g_active_edit_variant, sizeof(snap->active_edit_variant) - 1);
 
     /* 8. Bezier Paths and Nodes (Deep Copy) */
     snap->path_count = g_path_count;
@@ -423,7 +469,7 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
 
     /* 4. Restore Coins */
     g_treasure_point_count = snap->treasure_point_count;
-    for (int i = 0; i < snap->treasure_point_count && i < MAX_TREASURE_POINTS; ++i) {
+    for (int i = 0; snap->treasure_points && i < snap->treasure_point_count && i < MAX_TREASURE_POINTS; ++i) {
         g_treasure_points[i] = snap->treasure_points[i];
     }
     if (g_treasure_point_count > 0 && !g_has_coin_img) {
@@ -433,7 +479,7 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
     /* 5. Restore Cutouts */
     for (int i = 0; i < g_cutout_count; ++i) free_cutout(&g_cutouts[i]);
     g_cutout_count = snap->cutout_count;
-    for (int i = 0; i < snap->cutout_count && i < MAX_CUTOUTS; ++i) {
+    for (int i = 0; snap->cutouts && i < snap->cutout_count && i < MAX_CUTOUTS; ++i) {
         LevelCutout *co = &g_cutouts[i];
         memset(co, 0, sizeof(LevelCutout));
         co->x = snap->cutouts[i].x;
@@ -473,7 +519,7 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
     /* 6. Restore Sprites */
     for (int i = 0; i < g_sprite_count; ++i) free_sprite(&g_sprites[i]);
     g_sprite_count = snap->sprite_count;
-    for (int i = 0; i < snap->sprite_count && i < MAX_SPRITES; ++i) {
+    for (int i = 0; snap->sprites && i < snap->sprite_count && i < MAX_SPRITES; ++i) {
         LevelSprite *sp = &g_sprites[i];
         memset(sp, 0, sizeof(LevelSprite));
         sp->x = snap->sprites[i].x;
@@ -513,7 +559,7 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
     /* 7. Restore Background Alphas */
     for (int i = 0; i < g_bg_alpha_count; ++i) free_bgalpha(&g_bg_alphas[i]);
     g_bg_alpha_count = snap->bg_alpha_count;
-    for (int i = 0; i < snap->bg_alpha_count && i < MAX_BG_ALPHAS; ++i) {
+    for (int i = 0; snap->bg_alphas && i < snap->bg_alpha_count && i < MAX_BG_ALPHAS; ++i) {
         LevelBackgroundAlpha *ba = &g_bg_alphas[i];
         memset(ba, 0, sizeof(LevelBackgroundAlpha));
         ba->x = snap->bg_alphas[i].x;
@@ -557,10 +603,20 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
 
     g_overlay_active_tab = snap->overlay_active_tab;
     g_overlay_current_prio = snap->overlay_current_prio;
-    g_level_variant_count = snap->level_variant_count;
-    for (int i = 0; i < snap->level_variant_count && i < MAX_LEVEL_VARIANTS; ++i) {
-        g_level_variants[i] = snap->level_variants[i];
+    g_level_variant_count = 0;
+    if (snap->level_variants && snap->level_variant_count > 0) {
+        int n = snap->level_variant_count < MAX_LEVEL_VARIANTS ? snap->level_variant_count : MAX_LEVEL_VARIANTS;
+        for (int i = 0; i < n; ++i) g_level_variants[i] = snap->level_variants[i];
+        g_level_variant_count = n;
     }
+    g_extravar_rule_count = 0;
+    if (snap->extravar_rules && snap->extravar_rule_count > 0) {
+        int n = snap->extravar_rule_count < MAX_EXTRAVAR_RULES ? snap->extravar_rule_count : MAX_EXTRAVAR_RULES;
+        for (int i = 0; i < n; ++i) g_extravar_rules[i] = snap->extravar_rules[i];
+        g_extravar_rule_count = n;
+    }
+    strncpy(g_active_edit_variant, snap->active_edit_variant, sizeof(g_active_edit_variant) - 1);
+    g_active_edit_variant[sizeof(g_active_edit_variant) - 1] = '\0';
     g_selected_cutout_idx = (snap->cutout_count > 0 && snap->selected_cutout_idx >= 0 && snap->selected_cutout_idx < snap->cutout_count) ? snap->selected_cutout_idx : (snap->cutout_count > 0 ? 0 : -1);
     g_selected_sprite_idx = (snap->sprite_count > 0 && snap->selected_sprite_idx >= 0 && snap->selected_sprite_idx < snap->sprite_count) ? snap->selected_sprite_idx : (snap->sprite_count > 0 ? 0 : -1);
     g_selected_bgalpha_idx = (snap->bg_alpha_count > 0 && snap->selected_bgalpha_idx >= 0 && snap->selected_bgalpha_idx < snap->bg_alpha_count) ? snap->selected_bgalpha_idx : (snap->bg_alpha_count > 0 ? 0 : -1);
@@ -622,6 +678,9 @@ static void restore_state(const UndoMemorySnapshot *snap, HWND hwnd_main) {
         path_cache_invalidate(dst);
         path_cache_update(dst);
     }
+
+    /* 8b. Refresh active variant preview (bg / space / frog / curve) */
+    zupather_refresh_active_variant_preview();
 
     /* 9. Synchronize Global UI Controls */
     sync_canvas_title_everywhere(g_canvas_title, NULL);

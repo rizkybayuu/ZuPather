@@ -1483,12 +1483,99 @@ bool save_canvas_settings_xml(
     }
     fprintf(f, ">\n");
     for (int v = 0; v < g_level_variant_count; ++v) {
-        if (!g_level_variants[v].id[0]) continue;
-        fprintf(f, "        <Variant id=\"%s\"", g_level_variants[v].id);
-        if (g_level_variants[v].dispname[0])  fprintf(f, " dispname=\"%s\"", g_level_variants[v].dispname);
-        if (g_level_variants[v].thumbnail[0]) fprintf(f, " thumbnail=\"%s\"", g_level_variants[v].thumbnail);
-        if (g_level_variants[v].image[0])     fprintf(f, " image=\"%s\"", g_level_variants[v].image);
+        const LevelVariantDef *vd = &g_level_variants[v];
+        if (!vd->id[0]) continue;
+        fprintf(f, "        <Variant id=\"%s\"", vd->id);
+        if (vd->dispname[0])      fprintf(f, " dispname=\"%s\"", vd->dispname);
+        if (vd->thumbnail[0])     fprintf(f, " thumbnail=\"%s\"", vd->thumbnail);
+        if (vd->image[0])         fprintf(f, " image=\"%s\"", vd->image);
+        if (vd->leveldispname[0]) fprintf(f, " leveldispname=\"%s\"", vd->leveldispname);
+        if (vd->dir[0])           fprintf(f, " dir=\"%s\"", vd->dir);
+        for (int c = 0; c < ZP_MAX_VAR_CURVES; ++c) {
+            if (!vd->curves[c][0]) continue;
+            if (c == 0) fprintf(f, " curve=\"%s\"", vd->curves[c]);
+            else        fprintf(f, " curve%d=\"%s\"", c + 1, vd->curves[c]);
+        }
+        if (vd->ov_flags & EVF_X) fprintf(f, " gx=\"%d\"", (int)vd->gx);
+        if (vd->ov_flags & EVF_Y) fprintf(f, " gy=\"%d\"", (int)vd->gy);
+        for (int c = 0; c < ZP_MAX_VAR_CURVES; ++c) {
+            if (!vd->has_skullrot[c]) continue;
+            if (c == 0) fprintf(f, " skullrot=\"%d\"", (int)vd->skullrot[c]);
+            else        fprintf(f, " skullrot%d=\"%d\"", c + 1, (int)vd->skullrot[c]);
+        }
+        if (vd->ov_flags & EVF_SPACE)       fprintf(f, " space=\"%s\"", vd->space ? "true" : "false");
+        if (vd->ov_flags & EVF_DRAWCURVE)   fprintf(f, " drawcurve=\"%s\"", vd->drawcurve ? "true" : "false");
+        if (vd->ov_flags & EVF_DRAWTUNNELS) fprintf(f, " drawtunnels=\"%s\"", vd->drawtunnels ? "true" : "false");
+        if (vd->ov_flags & EVF_DESTROYALL)  fprintf(f, " destroyall=\"%s\"", vd->destroyall ? "true" : "false");
+        if ((vd->ov_flags & EVF_CURVECOLOR) && vd->curvecolor_str[0]) fprintf(f, " curvecolor=\"%s\"", vd->curvecolor_str);
+        if ((vd->ov_flags & EVF_BGCOLOR) && vd->bgcolor_str[0])       fprintf(f, " bgcolor=\"%s\"", vd->bgcolor_str);
+        if (vd->ov_flags & EVF_FIRESPEED)   { char b[32]; format_xml_float(b, sizeof(b), (double)vd->firespeed); fprintf(f, " firespeed=\"%s\"", b); }
+        if (vd->ov_flags & EVF_RELOADDELAY) fprintf(f, " reloaddelay=\"%d\"", (int)vd->reloaddelay);
+        if (vd->ov_flags & EVF_DIFFICULTY)  fprintf(f, " difficulty=\"%d\"", (int)vd->difficulty);
+        if (vd->ov_flags & EVF_HUEROT)      fprintf(f, " huerot=\"%d\"", (int)vd->huerot);
+        if (vd->ov_flags & EVF_TREASUREFRQ) fprintf(f, " treasurefreq=\"%d\"", (int)vd->treasurefreq);
+        if (vd->ov_flags & EVF_PARTIME)     fprintf(f, " partime=\"%d\"", (int)vd->partime);
         fprintf(f, " />\n");
+    }
+    for (int r = 0; r < g_extravar_rule_count; ++r) {
+        const LevelExtraVarRule *er = &g_extravar_rules[r];
+        if (!er->when_expr[0] && er->kind != EVR_GENERIC) continue;
+        switch (er->kind) {
+            case EVR_DISPNAME:
+                fprintf(f, "        <DispName value=\"%s\"", er->str_val);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_IMAGE:
+                fprintf(f, "        <Image value=\"%s\"", er->str_val);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_DIR:
+                fprintf(f, "        <Dir value=\"%s\"", er->str_val);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_CURVE:
+                fprintf(f, "        <Curve index=\"%d\" value=\"%s\"", er->index > 0 ? er->index : 1, er->str_val);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_FROG:
+                fprintf(f, "        <Frog");
+                if (er->flags & EVF_X) fprintf(f, " gx=\"%d\"", (int)er->x);
+                if (er->flags & EVF_Y) fprintf(f, " gy=\"%d\"", (int)er->y);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_SKULLROT:
+                fprintf(f, "        <SkullRot");
+                if (er->index > 0) fprintf(f, " index=\"%d\"", er->index);
+                fprintf(f, " value=\"%d\"", (int)er->skullrot);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_CURVESTYLE:
+                fprintf(f, "        <CurveStyle");
+                if (er->index > 0) fprintf(f, " index=\"%d\"", er->index);
+                if (er->flags & EVF_DRAWCURVE)   fprintf(f, " drawcurve=\"%s\"", er->drawcurve ? "true" : "false");
+                if (er->flags & EVF_DRAWTUNNELS) fprintf(f, " drawtunnels=\"%s\"", er->drawtunnels ? "true" : "false");
+                if (er->flags & EVF_DESTROYALL)  fprintf(f, " destroyall=\"%s\"", er->destroyall ? "true" : "false");
+                if ((er->flags & EVF_CURVECOLOR) && er->curvecolor_str[0]) fprintf(f, " curvecolor=\"%s\"", er->curvecolor_str);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_GENERIC:
+                if (er->name[0]) {
+                    fprintf(f, "        <Var name=\"%s\"", er->name);
+                    if (er->index > 0) fprintf(f, " index=\"%d\"", er->index);
+                    fprintf(f, " value=\"%s\"", er->str_val);
+                    if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                    fprintf(f, " />\n");
+                }
+                break;
+            default: break;
+        }
     }
     fprintf(f, "        <!-- Zuma Deluxe Visual Elements (Child tags: BackgroundAlpha -> Sprite/Cutout in (pri, XML order) -> TreasurePoint) -->\n");
 
@@ -1674,12 +1761,16 @@ void prune_unregistered_canvas_files(const char *folder_path, const char *safe_n
     xml_content[rd] = '\0';
     fclose(f);
 
-    #define MAX_WHITELIST_FILES 512
-    char whitelist[MAX_WHITELIST_FILES][MAX_PATH];
+    #define MAX_WHITELIST_FILES 2048
+    char (*whitelist)[MAX_PATH] = (char (*)[MAX_PATH])calloc(MAX_WHITELIST_FILES, MAX_PATH);
+    if (!whitelist) { free(xml_content); return; }
     int whitelist_count = 0;
 
-    /* 1. settings.xml is always kept */
+    /* 1. settings.xml and documentation files are always kept */
     strncpy(whitelist[whitelist_count++], "settings.xml", MAX_PATH - 1);
+    strncpy(whitelist[whitelist_count++], "CREDIT.txt", MAX_PATH - 1);
+    strncpy(whitelist[whitelist_count++], "CREDITS.txt", MAX_PATH - 1);
+    strncpy(whitelist[whitelist_count++], "README.txt", MAX_PATH - 1);
 
     /* 2. [safe_name].zupath vector sidecar is strictly preserved! */
     if (safe_name && safe_name[0]) {
@@ -1829,7 +1920,7 @@ void prune_unregistered_canvas_files(const char *folder_path, const char *safe_n
         ba_ptr = tag_end + 1;
     }
 
-    /* 8. Variant tags: <Variant ... thumbnail="..." image="..." /> */
+    /* 8. Variant tags & ExtraVar child tags: image, thumbnail, curve, curve2..16, <Image>, <Curve> */
     char *var_ptr = xml_content;
     while ((var_ptr = strstr(var_ptr, "<Variant")) != NULL) {
         char *tag_end = strchr(var_ptr, '>');
@@ -1847,7 +1938,76 @@ void prune_unregistered_canvas_files(const char *folder_path, const char *safe_n
                 }
             }
         }
+        for (int c = 1; c <= ZP_MAX_VAR_CURVES; ++c) {
+            char cattr[16];
+            if (c == 1) snprintf(cattr, sizeof(cattr), "curve");
+            else        snprintf(cattr, sizeof(cattr), "curve%d", c);
+            char cbuf[128] = {0};
+            if (zp_extract_tag_attr(var_ptr, cattr, cbuf, sizeof(cbuf)) && cbuf[0] &&
+                !zupather_is_custom_asset_path(cbuf)) {
+                char fn[MAX_PATH];
+                snprintf(fn, sizeof(fn), "%s.dat", cbuf);
+                if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn, MAX_PATH - 1);
+                if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], cbuf, MAX_PATH - 1);
+            }
+        }
         var_ptr = tag_end + 1;
+    }
+    /* ExtraVar <Image value="..." /> and <Curve value="..." /> tags */
+    const char *ev_tags[2] = { "<Image", "<Curve" };
+    for (int t = 0; t < 2; ++t) {
+        char *ep = xml_content;
+        while ((ep = strstr(ep, ev_tags[t])) != NULL) {
+            if (t == 1 && strncmp(ep, "<CurveStyle", 11) == 0) { ep += 11; continue; }
+            char *tag_end = strchr(ep, '>');
+            if (!tag_end) break;
+            char vbuf[128] = {0};
+            if (!zp_extract_tag_attr(ep, "value", vbuf, sizeof(vbuf))) {
+                zp_extract_tag_attr(ep, t == 0 ? "image" : "curve", vbuf, sizeof(vbuf));
+            }
+            if (vbuf[0] && !zupather_is_custom_asset_path(vbuf)) {
+                if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], vbuf, MAX_PATH - 1);
+                if (t == 1) {
+                    char fn[MAX_PATH];
+                    snprintf(fn, sizeof(fn), "%s.dat", vbuf);
+                    if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn, MAX_PATH - 1);
+                } else {
+                    for (int e = 0; e < 6; ++e) {
+                        char fn[MAX_PATH];
+                        snprintf(fn, sizeof(fn), "%s.%s", vbuf, img_exts[e]);
+                        if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn, MAX_PATH - 1);
+                    }
+                }
+            }
+            ep = tag_end + 1;
+        }
+    }
+    /* Also whitelist in-memory ExtraVar curves/images for safety */
+    {
+        char (*vcurves)[128] = (char (*)[128])calloc(128, 128);
+        if (vcurves) {
+            int nvc = zupather_collect_variant_curve_names(vcurves, 128);
+            for (int k = 0; k < nvc; ++k) {
+                char fn[MAX_PATH];
+                snprintf(fn, sizeof(fn), "%s.dat", vcurves[k]);
+                if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn, MAX_PATH - 1);
+                if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], vcurves[k], MAX_PATH - 1);
+            }
+            free(vcurves);
+        }
+        char (*vimgs)[128] = (char (*)[128])calloc(128, 128);
+        if (vimgs) {
+            int nvi = zupather_collect_variant_image_names(vimgs, 128);
+            for (int k = 0; k < nvi; ++k) {
+                if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], vimgs[k], MAX_PATH - 1);
+                for (int e = 0; e < 6; ++e) {
+                    char fn[MAX_PATH];
+                    snprintf(fn, sizeof(fn), "%s.%s", vimgs[k], img_exts[e]);
+                    if (whitelist_count < MAX_WHITELIST_FILES) strncpy(whitelist[whitelist_count++], fn, MAX_PATH - 1);
+                }
+            }
+            free(vimgs);
+        }
     }
 
     free(xml_content);
@@ -1886,6 +2046,7 @@ void prune_unregistered_canvas_files(const char *folder_path, const char *safe_n
         } while (FindNextFileA(hFind, &fd));
         FindClose(hFind);
     }
+    free(whitelist);
 }
 
 bool load_canvas_settings_xml(
@@ -1928,7 +2089,7 @@ bool load_canvas_settings_xml(
     bool has_loaded_diff = false;
     int overlay_seq = 0;
 
-    char line[512];
+    char line[4096];
     while (fgets(line, sizeof(line), f)) {
         char *p = line;
         while (*p == ' ' || *p == '\t') p++;
@@ -2013,7 +2174,7 @@ bool load_canvas_settings_xml(
                     }
                 }
             }
-            if (out_title && out_title[0] == '\0') {
+            if (out_title) {
                 char *disp_attr = strstr(gfx_tag, "dispname=\"");
                 if (disp_attr) {
                     char *quote = strchr(disp_attr + 10, '"');
@@ -2127,7 +2288,7 @@ bool load_canvas_settings_xml(
             }
         }
 
-        /* Zuma Deluxe / ZuCompleluxe <Variant> tag detection */
+        /* Zuma Deluxe / ZuCompleluxe <Variant> tag detection (full ExtraVar v0.8.3+ shorthands) */
         char *var_tag = strstr(p, "<Variant");
         if (var_tag && !strstr(p, "<!--") && (out_coins != NULL || out_cutouts != NULL || out_sprites != NULL || out_bgalphas != NULL)) {
             char vid[64] = {0}, vdisp[64] = {0}, vthumb[128] = {0}, vimg[128] = {0};
@@ -2135,7 +2296,79 @@ bool load_canvas_settings_xml(
                 zp_extract_tag_attr(var_tag, "dispname", vdisp, sizeof(vdisp));
                 zp_extract_tag_attr(var_tag, "thumbnail", vthumb, sizeof(vthumb));
                 zp_extract_tag_attr(var_tag, "image", vimg, sizeof(vimg));
-                zupather_find_or_add_variant(vid, vdisp, vthumb, vimg);
+                int vidx = zupather_find_or_add_variant(vid, vdisp, vthumb, vimg);
+                if (vidx >= 0 && vidx < MAX_LEVEL_VARIANTS) {
+                    char tag_copy[4096];
+                    char *te = strchr(var_tag, '>');
+                    size_t tl = te ? (size_t)(te - var_tag + 1) : strlen(var_tag);
+                    if (tl >= sizeof(tag_copy)) tl = sizeof(tag_copy) - 1;
+                    memcpy(tag_copy, var_tag, tl);
+                    tag_copy[tl] = '\0';
+                    zupather_parse_variant_tag_shorthands(&g_level_variants[vidx], tag_copy);
+                }
+            }
+        }
+        /* ExtraVar v0.8.3+ conditional child tags */
+        if (is_active_editor && !strstr(p, "<!--")) {
+            char ev_when[128] = {0};
+            zp_extract_tag_attr(p, "when", ev_when, sizeof(ev_when));
+            if (strstr(p, "<DispName")) {
+                LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_DISPNAME;
+                zp_extract_tag_attr(p, "when", r.when_expr, sizeof(r.when_expr));
+                if (!zp_extract_tag_attr(p, "value", r.str_val, sizeof(r.str_val))) zp_extract_tag_attr(p, "dispname", r.str_val, sizeof(r.str_val));
+                if (r.str_val[0]) { r.flags |= EVF_DISPNAME; zupather_add_extravar_rule(&r); if (r.when_expr[0]) zupather_register_variants_from_when(r.when_expr); }
+            } else if (strstr(p, "<Image")) {
+                LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_IMAGE;
+                zp_extract_tag_attr(p, "when", r.when_expr, sizeof(r.when_expr));
+                if (!zp_extract_tag_attr(p, "value", r.str_val, sizeof(r.str_val))) zp_extract_tag_attr(p, "image", r.str_val, sizeof(r.str_val));
+                if (r.str_val[0]) { r.flags |= EVF_IMAGE; zupather_add_extravar_rule(&r); if (r.when_expr[0]) zupather_register_variants_from_when(r.when_expr); }
+            } else if (strstr(p, "<Dir")) {
+                LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_DIR;
+                zp_extract_tag_attr(p, "when", r.when_expr, sizeof(r.when_expr));
+                if (!zp_extract_tag_attr(p, "value", r.str_val, sizeof(r.str_val))) zp_extract_tag_attr(p, "dir", r.str_val, sizeof(r.str_val));
+                if (r.str_val[0]) { r.flags |= EVF_DIR; zupather_add_extravar_rule(&r); if (r.when_expr[0]) zupather_register_variants_from_when(r.when_expr); }
+            } else if (strstr(p, "<CurveStyle")) {
+                LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_CURVESTYLE;
+                zp_extract_tag_attr(p, "when", r.when_expr, sizeof(r.when_expr));
+                char ib[16] = {0}, b[64] = {0};
+                if (zp_extract_tag_attr(p, "index", ib, sizeof(ib))) r.index = (uint8_t)atoi(ib);
+                if (zp_extract_tag_attr(p, "drawcurve", b, sizeof(b))) { r.flags |= EVF_DRAWCURVE; r.drawcurve = (_stricmp(b, "false") != 0 && strcmp(b, "0") != 0) ? 1 : 0; }
+                if (zp_extract_tag_attr(p, "drawtunnels", b, sizeof(b))) { r.flags |= EVF_DRAWTUNNELS; r.drawtunnels = (_stricmp(b, "false") != 0 && strcmp(b, "0") != 0) ? 1 : 0; }
+                if (zp_extract_tag_attr(p, "destroyall", b, sizeof(b))) { r.flags |= EVF_DESTROYALL; r.destroyall = (_stricmp(b, "false") != 0 && strcmp(b, "0") != 0) ? 1 : 0; }
+                if (zp_extract_tag_attr(p, "curvecolor", r.curvecolor_str, sizeof(r.curvecolor_str))) r.flags |= EVF_CURVECOLOR;
+                zupather_add_extravar_rule(&r);
+                if (r.when_expr[0]) zupather_register_variants_from_when(r.when_expr);
+            } else if (strstr(p, "<Curve") && !strstr(p, "<CurveStyle")) {
+                LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_CURVE; r.index = 1;
+                zp_extract_tag_attr(p, "when", r.when_expr, sizeof(r.when_expr));
+                char ib[16] = {0};
+                if (zp_extract_tag_attr(p, "index", ib, sizeof(ib))) r.index = (uint8_t)atoi(ib);
+                if (!zp_extract_tag_attr(p, "value", r.str_val, sizeof(r.str_val))) zp_extract_tag_attr(p, "curve", r.str_val, sizeof(r.str_val));
+                if (r.str_val[0]) { r.flags |= EVF_CURVE; zupather_add_extravar_rule(&r); if (r.when_expr[0]) zupather_register_variants_from_when(r.when_expr); }
+            } else if (strstr(p, "<SkullRot")) {
+                LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_SKULLROT;
+                zp_extract_tag_attr(p, "when", r.when_expr, sizeof(r.when_expr));
+                char ib[16] = {0}, vb[32] = {0};
+                if (zp_extract_tag_attr(p, "index", ib, sizeof(ib))) r.index = (uint8_t)atoi(ib);
+                if (zp_extract_tag_attr(p, "value", vb, sizeof(vb)) || zp_extract_tag_attr(p, "skullrot", vb, sizeof(vb))) {
+                    r.flags |= EVF_SKULLROT; r.skullrot = atoi(vb); zupather_add_extravar_rule(&r);
+                    if (r.when_expr[0]) zupather_register_variants_from_when(r.when_expr);
+                }
+            } else if (strstr(p, "<Var") && !strstr(p, "<Variant")) {
+                LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_GENERIC;
+                zp_extract_tag_attr(p, "when", r.when_expr, sizeof(r.when_expr));
+                zp_extract_tag_attr(p, "name", r.name, sizeof(r.name));
+                zp_extract_tag_attr(p, "value", r.str_val, sizeof(r.str_val));
+                char ib[16] = {0};
+                if (zp_extract_tag_attr(p, "index", ib, sizeof(ib))) r.index = (uint8_t)atoi(ib);
+                if (r.name[0]) { zupather_add_extravar_rule(&r); if (r.when_expr[0]) zupather_register_variants_from_when(r.when_expr); }
+            } else if (strstr(p, "<Frog") && ev_when[0]) {
+                LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_FROG;
+                strncpy(r.when_expr, ev_when, sizeof(r.when_expr) - 1);
+                char vb[32] = {0};
+                if (zp_extract_tag_attr(p, "gx", vb, sizeof(vb)) || zp_extract_tag_attr(p, "x", vb, sizeof(vb))) { r.flags |= EVF_X; r.x = atoi(vb); }
+                if (zp_extract_tag_attr(p, "gy", vb, sizeof(vb)) || zp_extract_tag_attr(p, "y", vb, sizeof(vb))) { r.flags |= EVF_Y; r.y = atoi(vb); }
+                if (r.flags) { zupather_add_extravar_rule(&r); zupather_register_variants_from_when(r.when_expr); }
             }
         }
 
@@ -2337,7 +2570,7 @@ bool load_canvas_settings_xml(
             }
         }
         char *frog_tag = strstr(p, "<Frog");
-        if (frog_tag && !strstr(p, "<!--")) {
+        if (frog_tag && !strstr(p, "<!--") && !strstr(frog_tag, "when=\"")) {
             char *x_attr = strstr(frog_tag, "x=\"");
             if (x_attr && out_gx && *out_gx < 0) *out_gx = atoi(x_attr + 3);
             char *y_attr = strstr(frog_tag, "y=\"");
@@ -2428,14 +2661,18 @@ bool execute_open_canvas_folder(HWND hwnd, const char *folder_path) {
     bool img_resized = false;
     int frog_gx = -1, frog_gy = -1;
 
-    TreasurePoint loaded_coins[MAX_TREASURE_POINTS];
+    TreasurePoint *loaded_coins = (TreasurePoint *)calloc(MAX_TREASURE_POINTS, sizeof(TreasurePoint));
     int loaded_coin_count = 0;
-    LevelCutout loaded_cutouts[MAX_CUTOUTS];
+    LevelCutout *loaded_cutouts = (LevelCutout *)calloc(MAX_CUTOUTS, sizeof(LevelCutout));
     int loaded_cutout_count = 0;
-    LevelSprite loaded_sprites[MAX_SPRITES];
+    LevelSprite *loaded_sprites = (LevelSprite *)calloc(MAX_SPRITES, sizeof(LevelSprite));
     int loaded_sprite_count = 0;
-    LevelBackgroundAlpha loaded_bgalphas[MAX_BG_ALPHAS];
+    LevelBackgroundAlpha *loaded_bgalphas = (LevelBackgroundAlpha *)calloc(MAX_BG_ALPHAS, sizeof(LevelBackgroundAlpha));
     int loaded_bgalpha_count = 0;
+    if (!loaded_coins || !loaded_cutouts || !loaded_sprites || !loaded_bgalphas) {
+        free(loaded_coins); free(loaded_cutouts); free(loaded_sprites); free(loaded_bgalphas);
+        return false;
+    }
 
     load_canvas_settings_xml(
         folder_path, canvas_name, sizeof(canvas_name),
@@ -2684,6 +2921,11 @@ bool execute_open_canvas_folder(HWND hwnd, const char *folder_path) {
         create_main_menu(g_hwnd_main);
     }
 
+    free(loaded_coins);
+    free(loaded_cutouts);
+    free(loaded_sprites);
+    free(loaded_bgalphas);
+    zupather_refresh_active_variant_preview();
     zoom_to_fit(hwnd);
     update_status_bar();
     InvalidateRect(hwnd, NULL, FALSE);
@@ -3143,6 +3385,41 @@ bool execute_save_canvas_with_plan(
         }
     }
 
+    /* Save-safety guardrail: flush active skin curve, then switch to base before writing base .dat/.zupath */
+    char saved_active_var[64] = {0};
+    strncpy(saved_active_var, g_active_edit_variant, sizeof(saved_active_var) - 1);
+    zupather_flush_active_skin_curve();
+    if (saved_active_var[0]) {
+        zupather_set_active_edit_variant("");
+    }
+    /* Copy variant .dat curves and images if saving to a new canvas folder */
+    if (g_canvas_folder[0] && !zupather_paths_equal(g_canvas_folder, folder_path)) {
+        char (*vcurves)[128] = (char (*)[128])calloc(128, 128);
+        if (vcurves) {
+            int nvc = zupather_collect_variant_curve_names(vcurves, 128);
+            for (int k = 0; k < nvc; ++k) {
+                char s_d[MAX_PATH], d_d[MAX_PATH];
+                snprintf(s_d, sizeof(s_d), "%s\\%s.dat", g_canvas_folder, vcurves[k]);
+                snprintf(d_d, sizeof(d_d), "%s\\%s.dat", folder_path, vcurves[k]);
+                if (GetFileAttributesA(s_d) != INVALID_FILE_ATTRIBUTES) CopyFileA(s_d, d_d, FALSE);
+            }
+            free(vcurves);
+        }
+        char (*vimgs)[128] = (char (*)[128])calloc(128, 128);
+        if (vimgs) {
+            const char *kExts[] = {"png", "jpg", "jpeg", "webp", "gif", "bmp"};
+            int nvi = zupather_collect_variant_image_names(vimgs, 128);
+            for (int k = 0; k < nvi; ++k) {
+                for (int e = 0; e < 6; ++e) {
+                    char s_i[MAX_PATH], d_i[MAX_PATH];
+                    snprintf(s_i, sizeof(s_i), "%s\\%s.%s", g_canvas_folder, vimgs[k], kExts[e]);
+                    snprintf(d_i, sizeof(d_i), "%s\\%s.%s", folder_path, vimgs[k], kExts[e]);
+                    if (GetFileAttributesA(s_i) != INVALID_FILE_ATTRIBUTES) CopyFileA(s_i, d_i, FALSE);
+                }
+            }
+            free(vimgs);
+        }
+    }
     /* 1. Defensively compact empty paths before generating settings.xml and exporting */
     compact_empty_paths();
 
@@ -3463,6 +3740,8 @@ bool execute_save_canvas_with_plan(
         }
     }
 
+    /* Flush edited skin curve override before saving */
+    zupather_flush_active_skin_curve();
     /* 3. Save settings.xml with up-to-date curve count & names */
     update_save_progress("Writing curves (.dat & .zupath) and settings.xml...", 92);
     save_canvas_settings_xml(
@@ -3535,6 +3814,10 @@ bool execute_save_canvas_with_plan(
 
     /* Prune any leftover unregistered files in the folder ("file sampah") */
     prune_unregistered_canvas_files(folder_path, safe_name);
+    if (saved_active_var[0]) {
+        strncpy(g_canvas_folder, folder_path, sizeof(g_canvas_folder) - 1);
+        zupather_set_active_edit_variant(saved_active_var);
+    }
 
     strncpy(g_canvas_name, safe_name, sizeof(g_canvas_name) - 1);
     sync_canvas_title_everywhere(safe_title, NULL);

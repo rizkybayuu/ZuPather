@@ -5492,6 +5492,64 @@ void prompt_change_background_image(HWND hwnd) {
     ofn.Flags       = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
 
     if (GetOpenFileNameA(&ofn)) {
+        if (g_active_edit_variant[0] && g_canvas_folder[0]) {
+            /* Per-skin background override: copy into g_canvas_folder and update <Image value="..." when="<skin>" /> */
+            char ext[16] = {0};
+            image_get_extension(filepath, ext, sizeof(ext));
+            if (!ext[0]) snprintf(ext, sizeof(ext), "jpg");
+            char stem[96];
+            snprintf(stem, sizeof(stem), "%s_%s", g_canvas_name[0] ? g_canvas_name : "level", g_active_edit_variant);
+            char dest_path[MAX_PATH];
+            snprintf(dest_path, sizeof(dest_path), "%s\\%s.%s", g_canvas_folder, stem, ext);
+            bool same_file = zupather_paths_equal(filepath, dest_path);
+            if (!same_file && !CopyFileA(filepath, dest_path, FALSE)) {
+                show_themed_notice_dialog(hwnd, "Error", "Failed to Copy Media", "Failed to copy the selected media file into the canvas folder.", 460, 240);
+                return;
+            }
+            CanvasImage test_img;
+            memset(&test_img, 0, sizeof(test_img));
+            if (!image_load_from_file(dest_path, &test_img)) {
+                show_themed_notice_dialog(hwnd, "Error", "Failed to Load Media", "Failed to load the selected media file.", 460, 240);
+                return;
+            }
+            image_free(&test_img);
+
+            undo_ensure_baseline();
+            bool updated = false;
+            for (int i = 0; i < g_level_variant_count; ++i) {
+                if (_stricmp(g_level_variants[i].id, g_active_edit_variant) == 0 && (g_level_variants[i].ov_flags & EVF_IMAGE)) {
+                    snprintf(g_level_variants[i].image, sizeof(g_level_variants[i].image), "%s", stem);
+                    updated = true;
+                    break;
+                }
+            }
+            if (!updated) {
+                for (int i = g_extravar_rule_count - 1; i >= 0; --i) {
+                    if (g_extravar_rules[i].kind == EVR_IMAGE && _stricmp(g_extravar_rules[i].when_expr, g_active_edit_variant) == 0) {
+                        snprintf(g_extravar_rules[i].str_val, sizeof(g_extravar_rules[i].str_val), "%s", stem);
+                        g_extravar_rules[i].flags |= EVF_IMAGE;
+                        updated = true;
+                        break;
+                    }
+                }
+            }
+            if (!updated && g_extravar_rule_count < MAX_EXTRAVAR_RULES) {
+                LevelExtraVarRule r;
+                memset(&r, 0, sizeof(r));
+                r.kind = EVR_IMAGE;
+                r.flags = EVF_IMAGE;
+                snprintf(r.str_val, sizeof(r.str_val), "%s", stem);
+                snprintf(r.when_expr, sizeof(r.when_expr), "%s", g_active_edit_variant);
+                g_extravar_rules[g_extravar_rule_count++] = r;
+            }
+            zupather_clear_variant_bg_override();
+            zupather_refresh_active_variant_preview();
+            invalidate_hud_cache();
+            update_status_bar();
+            InvalidateRect(hwnd, NULL, FALSE);
+            undo_snapshot_capture("Change Skin Background");
+            return;
+        }
         CanvasImage new_img;
         if (image_load_from_file(filepath, &new_img)) {
             undo_ensure_baseline();
@@ -8317,12 +8375,99 @@ static bool generate_zuma_settings_xml(
     }
     fprintf(f, ">\n");
     for (int v = 0; v < variant_count; ++v) {
-        if (!variants[v].id[0]) continue;
-        fprintf(f, "        <Variant id=\"%s\"", variants[v].id);
-        if (variants[v].dispname[0])  fprintf(f, " dispname=\"%s\"", variants[v].dispname);
-        if (variants[v].thumbnail[0]) fprintf(f, " thumbnail=\"%s\"", variants[v].thumbnail);
-        if (variants[v].image[0])     fprintf(f, " image=\"%s\"", variants[v].image);
+        const LevelVariantDef *vd = &variants[v];
+        if (!vd->id[0]) continue;
+        fprintf(f, "        <Variant id=\"%s\"", vd->id);
+        if (vd->dispname[0])      fprintf(f, " dispname=\"%s\"", vd->dispname);
+        if (vd->thumbnail[0])     fprintf(f, " thumbnail=\"%s\"", vd->thumbnail);
+        if (vd->image[0])         fprintf(f, " image=\"%s\"", vd->image);
+        if (vd->leveldispname[0]) fprintf(f, " leveldispname=\"%s\"", vd->leveldispname);
+        if (vd->dir[0])           fprintf(f, " dir=\"%s\"", vd->dir);
+        for (int c = 0; c < ZP_MAX_VAR_CURVES; ++c) {
+            if (!vd->curves[c][0]) continue;
+            if (c == 0) fprintf(f, " curve=\"%s\"", vd->curves[c]);
+            else        fprintf(f, " curve%d=\"%s\"", c + 1, vd->curves[c]);
+        }
+        if (vd->ov_flags & EVF_X) fprintf(f, " gx=\"%d\"", (int)vd->gx);
+        if (vd->ov_flags & EVF_Y) fprintf(f, " gy=\"%d\"", (int)vd->gy);
+        for (int c = 0; c < ZP_MAX_VAR_CURVES; ++c) {
+            if (!vd->has_skullrot[c]) continue;
+            if (c == 0) fprintf(f, " skullrot=\"%d\"", (int)vd->skullrot[c]);
+            else        fprintf(f, " skullrot%d=\"%d\"", c + 1, (int)vd->skullrot[c]);
+        }
+        if (vd->ov_flags & EVF_SPACE)       fprintf(f, " space=\"%s\"", vd->space ? "true" : "false");
+        if (vd->ov_flags & EVF_DRAWCURVE)   fprintf(f, " drawcurve=\"%s\"", vd->drawcurve ? "true" : "false");
+        if (vd->ov_flags & EVF_DRAWTUNNELS) fprintf(f, " drawtunnels=\"%s\"", vd->drawtunnels ? "true" : "false");
+        if (vd->ov_flags & EVF_DESTROYALL)  fprintf(f, " destroyall=\"%s\"", vd->destroyall ? "true" : "false");
+        if ((vd->ov_flags & EVF_CURVECOLOR) && vd->curvecolor_str[0]) fprintf(f, " curvecolor=\"%s\"", vd->curvecolor_str);
+        if ((vd->ov_flags & EVF_BGCOLOR) && vd->bgcolor_str[0])       fprintf(f, " bgcolor=\"%s\"", vd->bgcolor_str);
+        if (vd->ov_flags & EVF_FIRESPEED)   { char b[32]; format_xml_float(b, sizeof(b), (double)vd->firespeed); fprintf(f, " firespeed=\"%s\"", b); }
+        if (vd->ov_flags & EVF_RELOADDELAY) fprintf(f, " reloaddelay=\"%d\"", (int)vd->reloaddelay);
+        if (vd->ov_flags & EVF_DIFFICULTY)  fprintf(f, " difficulty=\"%d\"", (int)vd->difficulty);
+        if (vd->ov_flags & EVF_HUEROT)      fprintf(f, " huerot=\"%d\"", (int)vd->huerot);
+        if (vd->ov_flags & EVF_TREASUREFRQ) fprintf(f, " treasurefreq=\"%d\"", (int)vd->treasurefreq);
+        if (vd->ov_flags & EVF_PARTIME)     fprintf(f, " partime=\"%d\"", (int)vd->partime);
         fprintf(f, " />\n");
+    }
+    for (int r = 0; r < g_extravar_rule_count; ++r) {
+        const LevelExtraVarRule *er = &g_extravar_rules[r];
+        if (!er->when_expr[0] && er->kind != EVR_GENERIC) continue;
+        switch (er->kind) {
+            case EVR_DISPNAME:
+                fprintf(f, "        <DispName value=\"%s\"", er->str_val);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_IMAGE:
+                fprintf(f, "        <Image value=\"%s\"", er->str_val);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_DIR:
+                fprintf(f, "        <Dir value=\"%s\"", er->str_val);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_CURVE:
+                fprintf(f, "        <Curve index=\"%d\" value=\"%s\"", er->index > 0 ? er->index : 1, er->str_val);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_FROG:
+                fprintf(f, "        <Frog");
+                if (er->flags & EVF_X) fprintf(f, " gx=\"%d\"", (int)er->x);
+                if (er->flags & EVF_Y) fprintf(f, " gy=\"%d\"", (int)er->y);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_SKULLROT:
+                fprintf(f, "        <SkullRot");
+                if (er->index > 0) fprintf(f, " index=\"%d\"", er->index);
+                fprintf(f, " value=\"%d\"", (int)er->skullrot);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_CURVESTYLE:
+                fprintf(f, "        <CurveStyle");
+                if (er->index > 0) fprintf(f, " index=\"%d\"", er->index);
+                if (er->flags & EVF_DRAWCURVE)   fprintf(f, " drawcurve=\"%s\"", er->drawcurve ? "true" : "false");
+                if (er->flags & EVF_DRAWTUNNELS) fprintf(f, " drawtunnels=\"%s\"", er->drawtunnels ? "true" : "false");
+                if (er->flags & EVF_DESTROYALL)  fprintf(f, " destroyall=\"%s\"", er->destroyall ? "true" : "false");
+                if ((er->flags & EVF_CURVECOLOR) && er->curvecolor_str[0]) fprintf(f, " curvecolor=\"%s\"", er->curvecolor_str);
+                if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                fprintf(f, " />\n");
+                break;
+            case EVR_GENERIC:
+                if (er->name[0]) {
+                    fprintf(f, "        <Var name=\"%s\"", er->name);
+                    if (er->index > 0) fprintf(f, " index=\"%d\"", er->index);
+                    fprintf(f, " value=\"%s\"", er->str_val);
+                    if (er->when_expr[0]) fprintf(f, " when=\"%s\"", er->when_expr);
+                    fprintf(f, " />\n");
+                }
+                break;
+            default: break;
+        }
     }
     fprintf(f, "        <!-- Zuma Deluxe Visual Elements (Child tags ordered: BackgroundAlpha -> Sprite -> Cutout -> TreasurePoint) -->\n");
 
@@ -8833,9 +8978,10 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
     int curve_count = 0;
     int frog_gx = 320;
     int frog_gy = 240;
-    LevelVariantDef imported_variants[MAX_LEVEL_VARIANTS];
+    LevelVariantDef *imported_variants = (LevelVariantDef *)calloc(MAX_LEVEL_VARIANTS, sizeof(LevelVariantDef));
     int imported_variant_count = 0;
-    memset(imported_variants, 0, sizeof(imported_variants));
+    if (!imported_variants) { free(buf); return false; }
+    g_extravar_rule_count = 0;
 
     get_xml_attr_str(gfx_tag, "dispname", dispname, sizeof(dispname));
     if (dispname[0] == '\0') strncpy(dispname, level_id, sizeof(dispname) - 1);
@@ -8913,22 +9059,27 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
         if (!block_end) block_end = buf + sz;
     }
 
-    /* Parse child tags inside block */
-    LevelBackgroundAlpha bgalphas[MAX_BG_ALPHAS];
-    char orig_bg_images[MAX_BG_ALPHAS][128];
+    /* Parse child tags inside block (heap-allocated to protect 32-bit stack) */
+    LevelBackgroundAlpha *bgalphas = (LevelBackgroundAlpha *)calloc(MAX_BG_ALPHAS, sizeof(LevelBackgroundAlpha));
+    char (*orig_bg_images)[128] = (char (*)[128])calloc(MAX_BG_ALPHAS, 128);
     int bgalpha_count = 0;
 
-    LevelSprite sprites[MAX_SPRITES];
-    char orig_sprite_images[MAX_SPRITES][128];
+    LevelSprite *sprites = (LevelSprite *)calloc(MAX_SPRITES, sizeof(LevelSprite));
+    char (*orig_sprite_images)[128] = (char (*)[128])calloc(MAX_SPRITES, 128);
     int sprite_count = 0;
 
-    LevelCutout cutouts[MAX_CUTOUTS];
-    char orig_cutout_images[MAX_CUTOUTS][128];
+    LevelCutout *cutouts = (LevelCutout *)calloc(MAX_CUTOUTS, sizeof(LevelCutout));
+    char (*orig_cutout_images)[128] = (char (*)[128])calloc(MAX_CUTOUTS, 128);
     int cutout_count = 0;
 
-    TreasurePoint coins[MAX_TREASURE_POINTS];
+    TreasurePoint *coins = (TreasurePoint *)calloc(MAX_TREASURE_POINTS, sizeof(TreasurePoint));
     int coin_count = 0;
     int overlay_seq = 0;
+    if (!bgalphas || !orig_bg_images || !sprites || !orig_sprite_images || !cutouts || !orig_cutout_images || !coins) {
+        free(bgalphas); free(orig_bg_images); free(sprites); free(orig_sprite_images);
+        free(cutouts); free(orig_cutout_images); free(coins); free(imported_variants); free(buf);
+        return false;
+    }
 
     const char *scan = gfx_end;
     while (scan < block_end) {
@@ -8942,7 +9093,7 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
         const char *tag_e = strchr(tag_s, '>');
         if (!tag_e || tag_e > block_end) break;
 
-        char elem[1024] = {0};
+        char elem[4096] = {0};
         size_t elen = (size_t)(tag_e - tag_s + 1);
         if (elen >= sizeof(elem)) elen = sizeof(elem) - 1;
         strncpy(elem, tag_s, elen);
@@ -8954,8 +9105,61 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
                 get_xml_attr_str(elem, "dispname", vdisp, sizeof(vdisp));
                 get_xml_attr_str(elem, "thumbnail", vthumb, sizeof(vthumb));
                 get_xml_attr_str(elem, "image", vimg, sizeof(vimg));
-                zp_modal_add_variant(imported_variants, &imported_variant_count, vid, vdisp, vthumb, vimg);
+                int vidx = zp_modal_add_variant(imported_variants, &imported_variant_count, vid, vdisp, vthumb, vimg);
+                if (vidx >= 0 && vidx < MAX_LEVEL_VARIANTS) {
+                    zupather_parse_variant_tag_shorthands(&imported_variants[vidx], elem);
+                }
             }
+        } else if (strncasecmp(elem, "<DispName", 9) == 0 && (elem[9] == ' ' || elem[9] == '\t' || elem[9] == '/')) {
+            LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_DISPNAME;
+            get_xml_attr_str(elem, "when", r.when_expr, sizeof(r.when_expr));
+            if (!get_xml_attr_str(elem, "value", r.str_val, sizeof(r.str_val))) get_xml_attr_str(elem, "dispname", r.str_val, sizeof(r.str_val));
+            if (r.str_val[0]) { r.flags |= EVF_DISPNAME; zupather_add_extravar_rule(&r); }
+        } else if (strncasecmp(elem, "<Image", 6) == 0 && (elem[6] == ' ' || elem[6] == '\t' || elem[6] == '/')) {
+            LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_IMAGE;
+            get_xml_attr_str(elem, "when", r.when_expr, sizeof(r.when_expr));
+            if (!get_xml_attr_str(elem, "value", r.str_val, sizeof(r.str_val))) get_xml_attr_str(elem, "image", r.str_val, sizeof(r.str_val));
+            if (r.str_val[0]) { r.flags |= EVF_IMAGE; zupather_add_extravar_rule(&r); }
+        } else if (strncasecmp(elem, "<Dir", 4) == 0 && (elem[4] == ' ' || elem[4] == '\t' || elem[4] == '/')) {
+            LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_DIR;
+            get_xml_attr_str(elem, "when", r.when_expr, sizeof(r.when_expr));
+            if (!get_xml_attr_str(elem, "value", r.str_val, sizeof(r.str_val))) get_xml_attr_str(elem, "dir", r.str_val, sizeof(r.str_val));
+            if (r.str_val[0]) { r.flags |= EVF_DIR; zupather_add_extravar_rule(&r); }
+        } else if (strncasecmp(elem, "<CurveStyle", 11) == 0) {
+            LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_CURVESTYLE;
+            get_xml_attr_str(elem, "when", r.when_expr, sizeof(r.when_expr));
+            int iv = 0; if (get_xml_attr_int(elem, "index", &iv)) r.index = (uint8_t)iv;
+            char b[64] = {0};
+            if (get_xml_attr_str(elem, "drawcurve", b, sizeof(b))) { r.flags |= EVF_DRAWCURVE; r.drawcurve = (_stricmp(b, "false") != 0 && strcmp(b, "0") != 0) ? 1 : 0; }
+            if (get_xml_attr_str(elem, "drawtunnels", b, sizeof(b))) { r.flags |= EVF_DRAWTUNNELS; r.drawtunnels = (_stricmp(b, "false") != 0 && strcmp(b, "0") != 0) ? 1 : 0; }
+            if (get_xml_attr_str(elem, "destroyall", b, sizeof(b))) { r.flags |= EVF_DESTROYALL; r.destroyall = (_stricmp(b, "false") != 0 && strcmp(b, "0") != 0) ? 1 : 0; }
+            if (get_xml_attr_str(elem, "curvecolor", r.curvecolor_str, sizeof(r.curvecolor_str))) r.flags |= EVF_CURVECOLOR;
+            zupather_add_extravar_rule(&r);
+        } else if (strncasecmp(elem, "<Curve", 6) == 0 && (elem[6] == ' ' || elem[6] == '\t' || elem[6] == '/')) {
+            LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_CURVE; r.index = 1;
+            get_xml_attr_str(elem, "when", r.when_expr, sizeof(r.when_expr));
+            int iv = 1; if (get_xml_attr_int(elem, "index", &iv)) r.index = (uint8_t)iv;
+            if (!get_xml_attr_str(elem, "value", r.str_val, sizeof(r.str_val))) get_xml_attr_str(elem, "curve", r.str_val, sizeof(r.str_val));
+            if (r.str_val[0]) { r.flags |= EVF_CURVE; zupather_add_extravar_rule(&r); }
+        } else if (strncasecmp(elem, "<Frog", 5) == 0 && (elem[5] == ' ' || elem[5] == '\t' || elem[5] == '/')) {
+            LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_FROG;
+            get_xml_attr_str(elem, "when", r.when_expr, sizeof(r.when_expr));
+            int iv = 0;
+            if (get_xml_attr_int(elem, "gx", &iv) || get_xml_attr_int(elem, "x", &iv)) { r.flags |= EVF_X; r.x = iv; }
+            if (get_xml_attr_int(elem, "gy", &iv) || get_xml_attr_int(elem, "y", &iv)) { r.flags |= EVF_Y; r.y = iv; }
+            if (r.flags && r.when_expr[0]) zupather_add_extravar_rule(&r);
+        } else if (strncasecmp(elem, "<SkullRot", 9) == 0) {
+            LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_SKULLROT;
+            get_xml_attr_str(elem, "when", r.when_expr, sizeof(r.when_expr));
+            int iv = 0; if (get_xml_attr_int(elem, "index", &iv)) r.index = (uint8_t)iv;
+            if (get_xml_attr_int(elem, "value", &iv) || get_xml_attr_int(elem, "skullrot", &iv)) { r.flags |= EVF_SKULLROT; r.skullrot = iv; zupather_add_extravar_rule(&r); }
+        } else if (strncasecmp(elem, "<Var", 4) == 0 && (elem[4] == ' ' || elem[4] == '\t' || elem[4] == '/')) {
+            LevelExtraVarRule r; memset(&r, 0, sizeof(r)); r.kind = EVR_GENERIC;
+            get_xml_attr_str(elem, "when", r.when_expr, sizeof(r.when_expr));
+            get_xml_attr_str(elem, "name", r.name, sizeof(r.name));
+            get_xml_attr_str(elem, "value", r.str_val, sizeof(r.str_val));
+            int iv = 0; if (get_xml_attr_int(elem, "index", &iv)) r.index = (uint8_t)iv;
+            if (r.name[0]) zupather_add_extravar_rule(&r);
         } else if (strncasecmp(elem, "<BackgroundAlpha", 16) == 0 && bgalpha_count < MAX_BG_ALPHAS) {
             LevelBackgroundAlpha *ba = &bgalphas[bgalpha_count];
             memset(ba, 0, sizeof(LevelBackgroundAlpha));
@@ -9189,6 +9393,8 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
             320
         );
         if (warn_choice != 1) {
+            free(bgalphas); free(orig_bg_images); free(sprites); free(orig_sprite_images);
+            free(cutouts); free(orig_cutout_images); free(coins); free(imported_variants);
             return false;
         }
     }
@@ -9207,6 +9413,8 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
             "Do you want to overwrite it with the imported level from Zuma Deluxe?",
             level_id);
         if (hwnd_dlg && !show_themed_confirm_dialog(hwnd_dlg, "Canvas Already Exists", "Canvas Conflict", confirm_msg, true)) {
+            free(bgalphas); free(orig_bg_images); free(sprites); free(orig_sprite_images);
+            free(cutouts); free(orig_cutout_images); free(coins); free(imported_variants);
             return false;
         }
     } else {
@@ -9338,6 +9546,26 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
         }
     }
 
+    /* E3. Copy variant .dat curves into target_canvas_dir */
+    for (int v = 0; v < imported_variant_count; ++v) {
+        for (int c = 0; c < ZP_MAX_VAR_CURVES; ++c) {
+            const char *cname = imported_variants[v].curves[c];
+            if (!cname || !cname[0]) continue;
+            char src_dat[MAX_PATH], dst_dat[MAX_PATH];
+            snprintf(src_dat, sizeof(src_dat), "%s\\%s\\%s.dat", g_zuma_levels_dir, base_ctx, cname);
+            snprintf(dst_dat, sizeof(dst_dat), "%s\\%s.dat", target_canvas_dir, cname);
+            if (GetFileAttributesA(src_dat) != INVALID_FILE_ATTRIBUTES) CopyFileA(src_dat, dst_dat, FALSE);
+        }
+    }
+    for (int r = 0; r < g_extravar_rule_count; ++r) {
+        if (g_extravar_rules[r].kind == EVR_CURVE && g_extravar_rules[r].str_val[0]) {
+            char src_dat[MAX_PATH], dst_dat[MAX_PATH];
+            snprintf(src_dat, sizeof(src_dat), "%s\\%s\\%s.dat", g_zuma_levels_dir, base_ctx, g_extravar_rules[r].str_val);
+            snprintf(dst_dat, sizeof(dst_dat), "%s\\%s.dat", target_canvas_dir, g_extravar_rules[r].str_val);
+            if (GetFileAttributesA(src_dat) != INVALID_FILE_ATTRIBUTES) CopyFileA(src_dat, dst_dat, FALSE);
+        }
+    }
+
     /* F. Generate Structured settings.xml */
     generate_zuma_settings_xml(
         target_canvas_dir,
@@ -9358,6 +9586,8 @@ static bool import_zuma_level_to_canvas(HWND hwnd_dlg, const char *level_id) {
 
     /* Clean up any obsolete/stale files in target folder */
     prune_unregistered_canvas_files(target_canvas_dir, level_id);
+    free(bgalphas); free(orig_bg_images); free(sprites); free(orig_sprite_images);
+    free(cutouts); free(orig_cutout_images); free(coins); free(imported_variants);
 
     /* G. Refresh Canvas list and present completion */
     populate_manage_canvas_list(hwnd_dlg);
@@ -10224,39 +10454,66 @@ static bool render_variant_thumb_with_bg_override(
     const char *dest_jpg_path
 ) {
     const char *vid = (var_def && var_def->id[0]) ? var_def->id : "";
-    if (!var_def || !var_def->image[0]) {
-        return render_zupather_level_thumbnail_for_variant(dest_jpg_path, vid);
-    }
-    static const char *const kBgExts[] = {"jpg", "png", "jpeg", "gif", "webp", "bmp"};
-    char bg_path[MAX_PATH] = {0};
-    if (!zupather_is_custom_asset_path(var_def->image)) {
-        for (int e = 0; e < 6; ++e) {
-            snprintf(bg_path, sizeof(bg_path), "%s\\%s.%s", src_canvas_dir, var_def->image, kBgExts[e]);
-            if (GetFileAttributesA(bg_path) != INVALID_FILE_ATTRIBUTES) break;
-            bg_path[0] = '\0';
-        }
-    }
-    if (!bg_path[0] && g_has_zuma_dir && g_zuma_levels_dir[0]) {
-        const char *base_ctx = g_map_custom_dir[0] ? g_map_custom_dir : g_canvas_name;
-        zupather_resolve_zuma_custom_path(g_zuma_levels_dir, base_ctx, var_def->image, false, kBgExts, 6, bg_path, sizeof(bg_path));
-    }
-    if (!bg_path[0]) {
-        return render_zupather_level_thumbnail_for_variant(dest_jpg_path, vid);
-    }
+    ZpResolvedVariant rv;
+    zupather_resolve_variant_overrides(vid, &rv);
     CanvasImage orig_img = g_canvas_img;
     bool orig_has = g_has_bg_image;
-    CanvasImage ov_img;
-    memset(&ov_img, 0, sizeof(ov_img));
-    if (image_load_from_file(bg_path, &ov_img)) {
-        g_canvas_img = ov_img;
-        g_has_bg_image = true;
+    bool orig_space = g_map_is_space;
+    int orig_gx = g_frog_gx, orig_gy = g_frog_gy;
+    BezierPath orig_p0 = g_paths[0];
+    bool swapped_curve = false;
+    if ((rv.flags & EVF_SPACE)) g_map_is_space = (rv.space != 0);
+    if ((rv.flags & EVF_X)) g_frog_gx = rv.gx;
+    if ((rv.flags & EVF_Y)) g_frog_gy = rv.gy;
+    if ((rv.flags & EVF_IMAGE) && rv.image[0]) {
+        static const char *const kBgExts[] = {"jpg", "png", "jpeg", "gif", "webp", "bmp"};
+        char bg_path[MAX_PATH] = {0};
+        if (!zupather_is_custom_asset_path(rv.image)) {
+            for (int e = 0; e < 6; ++e) {
+                snprintf(bg_path, sizeof(bg_path), "%s\\%s.%s", src_canvas_dir, rv.image, kBgExts[e]);
+                if (GetFileAttributesA(bg_path) != INVALID_FILE_ATTRIBUTES) break;
+                bg_path[0] = '\0';
+            }
+        }
+        if (!bg_path[0] && g_has_zuma_dir && g_zuma_levels_dir[0]) {
+            const char *base_ctx = (rv.flags & EVF_DIR) && rv.dir[0] ? rv.dir : (g_map_custom_dir[0] ? g_map_custom_dir : g_canvas_name);
+            zupather_resolve_zuma_custom_path(g_zuma_levels_dir, base_ctx, rv.image, false, kBgExts, 6, bg_path, sizeof(bg_path));
+        }
+        if (bg_path[0]) {
+            CanvasImage ov_img; memset(&ov_img, 0, sizeof(ov_img));
+            if (image_load_from_file(bg_path, &ov_img)) {
+                g_canvas_img = ov_img;
+                g_has_bg_image = true;
+            }
+        }
+    }
+    if (rv.curves[0][0] && g_path_count > 0) {
+        char cpath[MAX_PATH];
+        snprintf(cpath, sizeof(cpath), "%s\\%s.dat", src_canvas_dir, rv.curves[0]);
+        if (GetFileAttributesA(cpath) != INVALID_FILE_ATTRIBUTES) {
+            BezierPath tmp; memset(&tmp, 0, sizeof(tmp));
+            bezier_path_init(&tmp, rv.curves[0]);
+            if (bezier_path_import_dat(&tmp, cpath, 0.0f)) {
+                g_paths[0] = tmp;
+                swapped_curve = true;
+            } else {
+                bezier_path_free(&tmp);
+            }
+        }
     }
     bool ok = render_zupather_level_thumbnail_for_variant(dest_jpg_path, vid);
+    if (swapped_curve) {
+        bezier_path_free(&g_paths[0]);
+        g_paths[0] = orig_p0;
+    }
     if (g_has_bg_image && g_canvas_img.hbm != orig_img.hbm) {
         image_free(&g_canvas_img);
     }
     g_canvas_img = orig_img;
     g_has_bg_image = orig_has;
+    g_map_is_space = orig_space;
+    g_frog_gx = orig_gx;
+    g_frog_gy = orig_gy;
     return ok;
 }
 
@@ -10364,10 +10621,11 @@ static bool render_exported_map_zupather_thumbnail(
     char tmp_name[128] = {0}, tmp_title[128] = {0}, img_fn[MAX_PATH] = {0};
     int cw = 0, ch = 0, iw = 0, ih = 0, gx = -1, gy = -1;
     bool resized = false;
-    LevelCutout loaded_co[MAX_CUTOUTS];
+    LevelCutout *loaded_co = (LevelCutout *)calloc(MAX_CUTOUTS, sizeof(LevelCutout));
     int loaded_co_cnt = 0;
-    LevelSprite loaded_sp[MAX_SPRITES];
+    LevelSprite *loaded_sp = (LevelSprite *)calloc(MAX_SPRITES, sizeof(LevelSprite));
     int loaded_sp_cnt = 0;
+    if (!loaded_co || !loaded_sp) { free(loaded_co); free(loaded_sp); InterlockedDecrement(&g_bg_canvas_io_busy); free(bak); return false; }
 
     load_canvas_settings_xml(
         src_canvas_dir, tmp_name, sizeof(tmp_name),
@@ -10476,6 +10734,8 @@ static bool render_exported_map_zupather_thumbnail(
     g_dev_has_partime = bak->dev_has_partime;
     g_dev_partime = bak->dev_partime;
 
+    free(loaded_co);
+    free(loaded_sp);
     InterlockedDecrement(&g_bg_canvas_io_busy);
     free(bak);
     return ok;
@@ -10796,18 +11056,47 @@ static bool export_canvas_to_zuma_map(HWND parent_hwnd, const char *canvas_name)
     ZumaMapType mtype = classify_zuma_map(dyn_xml.data, canvas_name, NULL, 0);
     bool is_replace = (existing_gfx_ptr != NULL) || folder_exists;
 
-    /* 5. Confirmation Prompt & Protection Check */
+    /* 5. Confirmation Prompt & Protection Check (A3: allow override on original map when ExtraVar/skin rules present) */
+    bool allow_orig_override = false;
     if (mtype == ZUMA_MAP_ORIGINAL) {
-        /* 100% BLOCKED from overwriting original Zuma Deluxe map! */
-        free(cv_xml);
-        dyn_free(&cleaned_gfx);
-        dyn_free(&dyn_xml);
-
-        show_rename_canvas_and_export_dialog(parent_hwnd, canvas_name);
-        return false;
+        bool has_ev = (strstr(cv_xml, "<Variant") != NULL || strstr(cv_xml, "when=\"") != NULL ||
+                       strstr(cv_xml, "<Image") != NULL || strstr(cv_xml, "<Curve") != NULL ||
+                       zupather_has_extravar_features());
+        if (has_ev) {
+            char omsg[768];
+            snprintf(omsg, sizeof(omsg),
+                "Map '%s' is an original Zuma Deluxe map, and this canvas uses ExtraVar / ExtraSkin rules.\n\n"
+                "Choose 'Override Original Map' to update its <Graphics> and skin assets in place (levels.xml.bak will be saved automatically), "
+                "'Rename & Export Custom' to export under a new custom ID, or 'Cancel'.",
+                canvas_name);
+            int choice = show_themed_choice_dialog_ex(
+                parent_hwnd,
+                "Original Map With Skins - ZuPather",
+                "Override Original Map?",
+                omsg,
+                "Override Original Map",
+                "Rename & Export Custom",
+                "Cancel",
+                580, 300
+            );
+            if (choice == 1) {
+                allow_orig_override = true;
+            } else if (choice == 2) {
+                free(cv_xml); dyn_free(&cleaned_gfx); dyn_free(&dyn_xml);
+                show_rename_canvas_and_export_dialog(parent_hwnd, canvas_name);
+                return false;
+            } else {
+                free(cv_xml); dyn_free(&cleaned_gfx); dyn_free(&dyn_xml);
+                return false;
+            }
+        } else {
+            free(cv_xml); dyn_free(&cleaned_gfx); dyn_free(&dyn_xml);
+            show_rename_canvas_and_export_dialog(parent_hwnd, canvas_name);
+            return false;
+        }
     }
 
-    if (is_replace) {
+    if (is_replace && !allow_orig_override) {
         const char *type_desc = (mtype == ZUMA_MAP_CUSTOM) ? "ZuPather Custom Map" : "Zuma Misc / Unregistered Map";
         char confirm_msg[600];
         snprintf(confirm_msg, sizeof(confirm_msg),
@@ -11115,6 +11404,47 @@ static bool export_canvas_to_zuma_map(HWND parent_hwnd, const char *canvas_name)
         }
     }
 
+    /* Copy all variant / ExtraVar .dat curves into target_zuma_dir */
+    char (*var_dats)[128] = (char (*)[128])calloc(128, 128);
+    int var_dat_cnt = 0;
+    if (var_dats) {
+        const char *vp = cv_xml;
+        while ((vp = strstr(vp, "<Variant")) != NULL) {
+            const char *ve = strchr(vp, '>');
+            if (!ve) break;
+            for (int c = 1; c <= ZP_MAX_VAR_CURVES; ++c) {
+                char cattr[16];
+                if (c == 1) snprintf(cattr, sizeof(cattr), "curve");
+                else        snprintf(cattr, sizeof(cattr), "curve%d", c);
+                char cb[128] = {0};
+                if (get_xml_attr_str(vp, cattr, cb, sizeof(cb)) && cb[0] && var_dat_cnt < 128) {
+                    snprintf(var_dats[var_dat_cnt++], 128, "%s.dat", cb);
+                    char s_d[MAX_PATH], d_d[MAX_PATH];
+                    snprintf(s_d, sizeof(s_d), "%s\\%s.dat", src_canvas_dir, cb);
+                    snprintf(d_d, sizeof(d_d), "%s\\%s.dat", target_zuma_dir, cb);
+                    if (GetFileAttributesA(s_d) != INVALID_FILE_ATTRIBUTES) CopyFileA(s_d, d_d, FALSE);
+                }
+            }
+            vp = ve + 1;
+        }
+        const char *cp = cv_xml;
+        while ((cp = strstr(cp, "<Curve")) != NULL) {
+            if (strncmp(cp, "<CurveStyle", 11) == 0) { cp += 11; continue; }
+            const char *ce = strchr(cp, '>');
+            if (!ce) break;
+            char cb[128] = {0};
+            if (!get_xml_attr_str(cp, "value", cb, sizeof(cb))) get_xml_attr_str(cp, "curve", cb, sizeof(cb));
+            if (cb[0] && var_dat_cnt < 128) {
+                snprintf(var_dats[var_dat_cnt++], 128, "%s.dat", cb);
+                char s_d[MAX_PATH], d_d[MAX_PATH];
+                snprintf(s_d, sizeof(s_d), "%s\\%s.dat", src_canvas_dir, cb);
+                snprintf(d_d, sizeof(d_d), "%s\\%s.dat", target_zuma_dir, cb);
+                if (GetFileAttributesA(s_d) != INVALID_FILE_ATTRIBUTES) CopyFileA(s_d, d_d, FALSE);
+            }
+            cp = ce + 1;
+        }
+    }
+
     /* Prune obsolete .dat files in target_zuma_dir */
     if (curve_count == 1) {
         for (int p = 1; p <= 64; ++p) {
@@ -11210,7 +11540,12 @@ static bool export_canvas_to_zuma_map(HWND parent_hwnd, const char *canvas_name)
                     snprintf(src_check, sizeof(src_check), "%s\\%s", src_canvas_dir, tfd.cFileName);
                     bool is_active_dat = false;
                     if (strstr(tfd.cFileName, ".dat") != NULL) {
-                        for (int p = 1; p <= curve_count; ++p) {
+                        if (var_dats) {
+                            for (int vd = 0; vd < var_dat_cnt; ++vd) {
+                                if (_stricmp(tfd.cFileName, var_dats[vd]) == 0) { is_active_dat = true; break; }
+                            }
+                        }
+                        if (!is_active_dat) for (int p = 1; p <= curve_count; ++p) {
                             char expected_dat[MAX_PATH];
                             if (curve_count == 1) {
                                 snprintf(expected_dat, sizeof(expected_dat), "%s.dat", canvas_name);
@@ -11260,6 +11595,7 @@ static bool export_canvas_to_zuma_map(HWND parent_hwnd, const char *canvas_name)
             } while (FindNextFileA(htFind, &tfd));
             FindClose(htFind);
         }
+    free(var_dats);
     }
 
     /* 11b. Generate levels/zupather_thumbnails/<canvas_name>.jpg & clear stale cached_thumbnails */
@@ -19608,12 +19944,13 @@ void show_keyboard_shortcuts_dialog(HWND parent_hwnd) {
  * ZuCompleluxe v0.8.1+ ExtraVar Modals: Manage Variants
  * ============================================================================ */
 
-#define ID_VAR_EDIT_ID      7120
-#define ID_VAR_EDIT_DISP    7121
-#define ID_VAR_BTN_ADD      7122
-#define ID_VAR_BTN_DEL      7123
-#define ID_VAR_LIST         7124
-#define ID_VAR_BTN_CLOSE    7125
+#define ID_VAR_EDIT_ID        7120
+#define ID_VAR_EDIT_DISP      7121
+#define ID_VAR_BTN_ADD        7122
+#define ID_VAR_BTN_DEL        7123
+#define ID_VAR_LIST           7124
+#define ID_VAR_BTN_CLOSE      7125
+#define ID_VAR_EDIT_LEVELDISP 7126
 
 typedef struct {
     HWND hwnd_list;
@@ -19621,11 +19958,24 @@ typedef struct {
     int hover_idx;
     HWND hwnd_edit_id;
     HWND hwnd_edit_disp;
+    HWND hwnd_edit_leveldisp;
     HWND hwnd_btn_add;
     HWND hwnd_btn_del;
     HWND hwnd_btn_close;
     bool is_done;
 } ManageVariantsModalData;
+
+static void fill_variants_edits_from_selection(ManageVariantsModalData *data) {
+    if (!data || !data->hwnd_list || !IsWindow(data->hwnd_list)) return;
+    int sel = (int)SendMessage(data->hwnd_list, LB_GETCURSEL, 0, 0);
+    if (sel < 0 || sel >= g_level_variant_count) return;
+    const LevelVariantDef *vd = &g_level_variants[sel];
+    ZpEffectiveMapAttrs eff;
+    zupather_get_effective_map_attrs_for(vd->id, &eff);
+    if (data->hwnd_edit_id) SetWindowTextA(data->hwnd_edit_id, vd->id);
+    if (data->hwnd_edit_disp) SetWindowTextA(data->hwnd_edit_disp, vd->dispname);
+    if (data->hwnd_edit_leveldisp) SetWindowTextA(data->hwnd_edit_leveldisp, eff.dispname);
+}
 
 static ManageVariantsModalData *g_variants_modal_data = NULL;
 
@@ -19699,9 +20049,13 @@ static void refresh_variants_listbox(ManageVariantsModalData *data) {
     if (!data || !data->hwnd_list) return;
     SendMessage(data->hwnd_list, LB_RESETCONTENT, 0, 0);
     for (int i = 0; i < g_level_variant_count; ++i) {
-        char line[160];
-        snprintf(line, sizeof(line), "%s  (%s)", g_level_variants[i].id,
-                 g_level_variants[i].dispname[0] ? g_level_variants[i].dispname : g_level_variants[i].id);
+        ZpEffectiveMapAttrs eff;
+        zupather_get_effective_map_attrs_for(g_level_variants[i].id, &eff);
+        char line[256];
+        snprintf(line, sizeof(line), "%s | %s | %s",
+                 g_level_variants[i].id,
+                 g_level_variants[i].dispname[0] ? g_level_variants[i].dispname : g_level_variants[i].id,
+                 eff.dispname[0] ? eff.dispname : "");
         SendMessageA(data->hwnd_list, LB_ADDSTRING, 0, (LPARAM)line);
     }
     if (g_level_variant_count > 0) {
@@ -19739,7 +20093,7 @@ static LRESULT CALLBACK ManageVariantsModalWndProc(HWND hwnd, UINT msg, WPARAM w
             RECT rc_c = {0};
             GetClientRect(hwnd, &rc_c);
             ZupatherClayManageVariantsLayout clay;
-            zupather_clay_layout_manage_variants(rc_c.right > 0 ? rc_c.right : 480, &clay);
+            zupather_clay_layout_manage_variants(rc_c.right > 0 ? rc_c.right : 540, &clay);
 
             data->hwnd_list = CreateWindowA(
                 "LISTBOX", "",
@@ -19775,6 +20129,17 @@ static LRESULT CALLBACK ManageVariantsModalWndProc(HWND hwnd, UINT msg, WPARAM w
                 hwnd, (HMENU)ID_VAR_EDIT_DISP, hinst, NULL
             );
             SendMessage(data->hwnd_edit_disp, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
+
+            data->hwnd_edit_leveldisp = CreateWindowA(
+                "EDIT", "", WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL | WS_TABSTOP,
+                clay.rc_edit_leveldisp.left, clay.rc_edit_leveldisp.top,
+                clay.rc_edit_leveldisp.right - clay.rc_edit_leveldisp.left,
+                clay.rc_edit_leveldisp.bottom - clay.rc_edit_leveldisp.top,
+                hwnd, (HMENU)ID_VAR_EDIT_LEVELDISP, hinst, NULL
+            );
+            SendMessage(data->hwnd_edit_leveldisp, WM_SETFONT, (WPARAM)g_font_primary_regular, TRUE);
+
+            fill_variants_edits_from_selection(data);
 
             data->hwnd_btn_add = CreateWindowA(
                 "BUTTON", "Add / Update", WS_CHILD | WS_VISIBLE | BS_OWNERDRAW | WS_TABSTOP,
@@ -19820,15 +20185,16 @@ static LRESULT CALLBACK ManageVariantsModalWndProc(HWND hwnd, UINT msg, WPARAM w
             SetBkMode(mem_dc, TRANSPARENT);
             SelectObject(mem_dc, g_font_primary_bold);
             SetTextColor(mem_dc, th->text_accent_blue);
-            DrawTextA(mem_dc, "Level Variants (<Variant> / ZuCompleluxe v0.8.1+)", -1, &clay.rc_hdr, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+            DrawTextA(mem_dc, "Level Variants (<Variant> / ExtraVar v0.8.3+)", -1, &clay.rc_hdr, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
 
             SelectObject(mem_dc, g_font_primary_regular);
             SetTextColor(mem_dc, th->text_secondary);
-            DrawTextA(mem_dc, "Declare named skin variants for this level (saved as <Variant id=\"...\" /> tags).", -1, &clay.rc_sub, DT_LEFT | DT_WORDBREAK);
+            DrawTextA(mem_dc, "Select a variant to edit its ID, short switcher label (dispname), and full in-game title (<DispName>).", -1, &clay.rc_sub, DT_LEFT | DT_WORDBREAK);
 
             SetTextColor(mem_dc, th->text_dim);
-            DrawTextA(mem_dc, "Variant ID (e.g. storm):", -1, &clay.rc_lbl_id, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
-            DrawTextA(mem_dc, "Display Name:", -1, &clay.rc_lbl_disp, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+            DrawTextA(mem_dc, "Variant ID (e.g. oval):", -1, &clay.rc_lbl_id, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+            DrawTextA(mem_dc, "Skin Switcher Label (dispname, e.g. Oval):", -1, &clay.rc_lbl_disp, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
+            DrawTextA(mem_dc, "In-Game Level Title (<DispName>, e.g. Oval of Doom):", -1, &clay.rc_lbl_leveldisp, DT_SINGLELINE | DT_LEFT | DT_VCENTER);
 
             BitBlt(hdc, 0, 0, rc.right, rc.bottom, mem_dc, 0, 0, SRCCOPY);
             SelectObject(mem_dc, old_bm);
@@ -19867,11 +20233,15 @@ static LRESULT CALLBACK ManageVariantsModalWndProc(HWND hwnd, UINT msg, WPARAM w
 
                 const char *id_str = "";
                 const char *disp_str = "";
+                char ldisp_buf[128] = "";
                 if (dis->itemID < (UINT)g_level_variant_count) {
                     id_str = g_level_variants[dis->itemID].id;
                     disp_str = g_level_variants[dis->itemID].dispname[0]
                         ? g_level_variants[dis->itemID].dispname
                         : g_level_variants[dis->itemID].id;
+                    ZpEffectiveMapAttrs eff;
+                    zupather_get_effective_map_attrs_for(id_str, &eff);
+                    snprintf(ldisp_buf, sizeof(ldisp_buf), "%s", eff.dispname);
                 }
 
                 SetBkMode(dis->hDC, TRANSPARENT);
@@ -19879,15 +20249,20 @@ static LRESULT CALLBACK ManageVariantsModalWndProc(HWND hwnd, UINT msg, WPARAM w
                 SetTextColor(dis->hDC, is_sel ? (is_dark ? RGB(255, 255, 255) : RGB(8, 32, 72)) : th->text_primary);
                 RECT rc_left = dis->rcItem;
                 rc_left.left += 10;
-                rc_left.right = dis->rcItem.left + 150;
+                rc_left.right = dis->rcItem.left + 125;
                 DrawTextA(dis->hDC, id_str, -1, &rc_left, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
                 SelectObject(dis->hDC, g_font_primary_regular);
                 SetTextColor(dis->hDC, is_sel ? (is_dark ? RGB(195, 224, 255) : RGB(32, 68, 128)) : th->text_secondary);
+                RECT rc_mid = dis->rcItem;
+                rc_mid.left = dis->rcItem.left + 130;
+                rc_mid.right = dis->rcItem.left + 250;
+                DrawTextA(dis->hDC, disp_str, -1, &rc_mid, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+
                 RECT rc_right = dis->rcItem;
-                rc_right.left = dis->rcItem.left + 155;
+                rc_right.left = dis->rcItem.left + 255;
                 rc_right.right = dis->rcItem.right - 10;
-                DrawTextA(dis->hDC, disp_str, -1, &rc_right, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                DrawTextA(dis->hDC, ldisp_buf, -1, &rc_right, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
                 SelectObject(dis->hDC, old_f);
                 return TRUE;
             }
@@ -19923,17 +20298,30 @@ static LRESULT CALLBACK ManageVariantsModalWndProc(HWND hwnd, UINT msg, WPARAM w
             int cmd = LOWORD(wParam);
             if (!data) break;
             if (cmd == ID_VAR_BTN_ADD) {
-                char vid[64] = {0}, vdisp[64] = {0};
+                char vid[64] = {0}, vdisp[64] = {0}, vldisp[128] = {0};
                 GetWindowTextA(data->hwnd_edit_id, vid, sizeof(vid));
                 GetWindowTextA(data->hwnd_edit_disp, vdisp, sizeof(vdisp));
+                if (data->hwnd_edit_leveldisp) GetWindowTextA(data->hwnd_edit_leveldisp, vldisp, sizeof(vldisp));
                 if (vid[0] && !zupather_is_var_default(vid)) {
                     if (g_level_variant_count == 0 && !show_extravar_warning_dialog(hwnd)) return 0;
                     undo_ensure_baseline();
-                    zupather_find_or_add_variant(vid, vdisp[0] ? vdisp : NULL, NULL, NULL);
-                    undo_snapshot_capture("Add Level Variant");
+                    int vidx = zupather_find_or_add_variant(vid, vdisp[0] ? vdisp : NULL, NULL, NULL);
+                    if (vidx >= 0 && vidx < g_level_variant_count && vdisp[0]) {
+                        snprintf(g_level_variants[vidx].dispname, sizeof(g_level_variants[vidx].dispname), "%s", vdisp);
+                    }
+                    zupather_set_variant_dispname_by_id(vid, vldisp);
+                    strncpy(g_ui_variants_sel, vid, sizeof(g_ui_variants_sel) - 1);
+                    g_ui_variants_sel[sizeof(g_ui_variants_sel) - 1] = '\0';
+                    undo_snapshot_capture("Add / Update Level Variant");
                     refresh_variants_listbox(data);
-                    SetWindowTextA(data->hwnd_edit_id, "");
-                    SetWindowTextA(data->hwnd_edit_disp, "");
+                    sync_all_map_attr_edits_from_state_force(true);
+                    invalidate_hud_cache();
+                    if (g_hwnd_main && IsWindow(g_hwnd_main)) {
+                        create_main_menu(g_hwnd_main);
+                        update_window_title();
+                        InvalidateRect(g_hwnd_main, NULL, FALSE);
+                        update_status_bar();
+                    }
                 }
             } else if (cmd == ID_VAR_BTN_DEL) {
                 int sel = (int)SendMessage(data->hwnd_list, LB_GETCURSEL, 0, 0);
@@ -19942,14 +20330,19 @@ static LRESULT CALLBACK ManageVariantsModalWndProc(HWND hwnd, UINT msg, WPARAM w
                     zupather_remove_variant_at(sel);
                     undo_snapshot_capture("Remove Level Variant");
                     refresh_variants_listbox(data);
+                    fill_variants_edits_from_selection(data);
+                    sync_all_map_attr_edits_from_state_force(true);
+                    invalidate_hud_cache();
                     if (g_hwnd_main && IsWindow(g_hwnd_main)) {
                         create_main_menu(g_hwnd_main);
+                        update_window_title();
                         InvalidateRect(g_hwnd_main, NULL, FALSE);
                         update_status_bar();
                     }
                 }
             } else if (cmd == ID_VAR_LIST && HIWORD(wParam) == LBN_SELCHANGE) {
                 save_variants_ui_state(data, false);
+                fill_variants_edits_from_selection(data);
             } else if (cmd == ID_VAR_BTN_CLOSE) {
                 data->is_done = true;
                 DestroyWindow(hwnd);
@@ -19983,7 +20376,7 @@ void show_manage_variants_dialog(HWND parent_hwnd) {
         s_cls_reg = true;
     }
     ZupatherClayManageVariantsLayout clay;
-    zupather_clay_layout_manage_variants(480, &clay);
+    zupather_clay_layout_manage_variants(540, &clay);
     RECT rc_dlg = { 0, 0, clay.dialog_width, clay.dialog_height };
     AdjustWindowRectEx(&rc_dlg, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
     int w = rc_dlg.right - rc_dlg.left, h = rc_dlg.bottom - rc_dlg.top;

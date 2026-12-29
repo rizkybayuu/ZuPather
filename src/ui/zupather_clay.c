@@ -2150,11 +2150,11 @@ bool zupather_clay_layout_manage_variants(
     if (!out_layout) return false;
     memset(out_layout, 0, sizeof(*out_layout));
 
-    if (width <= 0) width = 480;
+    if (width <= 0) width = 540;
     if (!s_clay_initialized) {
         zupather_clay_init();
     }
-    zupather_clay_set_dimensions(width, 700);
+    zupather_clay_set_dimensions(width, 760);
 
     Clay_BeginLayout();
 
@@ -2182,7 +2182,7 @@ bool zupather_clay_layout_manage_variants(
         }
 
         CLAY(CLAY_ID("ManageVarList"), {
-            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(128) } }
+            .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(148) } }
         }) {}
 
         CLAY(CLAY_ID("ManageVarFormRow"), {
@@ -2222,9 +2222,33 @@ bool zupather_clay_layout_manage_variants(
                     .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) } }
                 }) {}
             }
+        }
+
+        CLAY(CLAY_ID("ManageVarFormRow2"), {
+            .layout = {
+                .layoutDirection = CLAY_LEFT_TO_RIGHT,
+                .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                .childGap = 10,
+                .childAlignment = { .y = CLAY_ALIGN_Y_BOTTOM }
+            }
+        }) {
+            CLAY(CLAY_ID("ManageVarColLevelDisp"), {
+                .layout = {
+                    .layoutDirection = CLAY_TOP_TO_BOTTOM,
+                    .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIT(0) },
+                    .childGap = 4
+                }
+            }) {
+                CLAY(CLAY_ID("ManageVarLblLevelDisp"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(16) } }
+                }) {}
+                CLAY(CLAY_ID("ManageVarEditLevelDisp"), {
+                    .layout = { .sizing = { CLAY_SIZING_GROW(), CLAY_SIZING_FIXED(28) } }
+                }) {}
+            }
 
             CLAY(CLAY_ID("ManageVarBtnAdd"), {
-                .layout = { .sizing = { CLAY_SIZING_FIXED(94), CLAY_SIZING_FIXED(28) } }
+                .layout = { .sizing = { CLAY_SIZING_FIXED(104), CLAY_SIZING_FIXED(28) } }
             }) {}
         }
 
@@ -2253,16 +2277,18 @@ bool zupather_clay_layout_manage_variants(
 
     #define GET_RECT(id_literal) zpc_clay_get_rect(CLAY_ID(id_literal))
     RECT rc_root = GET_RECT("ManageVarRoot");
-    out_layout->rc_hdr       = GET_RECT("ManageVarHdr");
-    out_layout->rc_sub       = GET_RECT("ManageVarSub");
-    out_layout->rc_list      = GET_RECT("ManageVarList");
-    out_layout->rc_lbl_id    = GET_RECT("ManageVarLblId");
-    out_layout->rc_edit_id   = GET_RECT("ManageVarEditId");
-    out_layout->rc_lbl_disp  = GET_RECT("ManageVarLblDisp");
-    out_layout->rc_edit_disp = GET_RECT("ManageVarEditDisp");
-    out_layout->rc_btn_add   = GET_RECT("ManageVarBtnAdd");
-    out_layout->rc_btn_del   = GET_RECT("ManageVarBtnDel");
-    out_layout->rc_btn_close = GET_RECT("ManageVarBtnClose");
+    out_layout->rc_hdr            = GET_RECT("ManageVarHdr");
+    out_layout->rc_sub            = GET_RECT("ManageVarSub");
+    out_layout->rc_list           = GET_RECT("ManageVarList");
+    out_layout->rc_lbl_id         = GET_RECT("ManageVarLblId");
+    out_layout->rc_edit_id        = GET_RECT("ManageVarEditId");
+    out_layout->rc_lbl_disp       = GET_RECT("ManageVarLblDisp");
+    out_layout->rc_edit_disp      = GET_RECT("ManageVarEditDisp");
+    out_layout->rc_lbl_leveldisp  = GET_RECT("ManageVarLblLevelDisp");
+    out_layout->rc_edit_leveldisp = GET_RECT("ManageVarEditLevelDisp");
+    out_layout->rc_btn_add        = GET_RECT("ManageVarBtnAdd");
+    out_layout->rc_btn_del        = GET_RECT("ManageVarBtnDel");
+    out_layout->rc_btn_close      = GET_RECT("ManageVarBtnClose");
     #undef GET_RECT
 
     out_layout->dialog_width = width;

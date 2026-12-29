@@ -250,6 +250,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 #define ID_BLEND_MODE_BASE        2100
 #define ID_ELEM_VAR_BASE          2200
 #define ID_MENU_VIEW_VAR_BASE     2300
+#define ID_MENU_VIEW_ACTIVE_SKIN_BASE 2400
 
 /* New Canvas Modal Control IDs */
 #define ID_DLG_EDIT_NAME          501
@@ -358,7 +359,7 @@ typedef void(WINAPI *pfnFlushMenuThemes)(void);
 
 #define RIGHT_PANEL_WIDTH         254
 #define TOOLBAR_NEEDED_WIDTH      620
-#define ZUPATHER_VERSION_STR      "v0.7"
+#define ZUPATHER_VERSION_STR      "v0.7.1"
 #define ZUPATHER_GITHUB_REPO_URL  "https://github.com/rizkybayuu/ZuPather"
 #define ZUPATHER_GITHUB_API_URL   "https://api.github.com/repos/rizkybayuu/ZuPather/releases/latest"
 #define ZUPATHER_GITLAB_REPO_URL  "https://gitlab.com/rizkybayuu/ZuPather"
@@ -437,7 +438,7 @@ typedef struct {
     COLORREF text_dim;
 } ThemeColors;
 /* Treasure Points (Coins) State */
-#define MAX_TREASURE_POINTS 32
+#define MAX_TREASURE_POINTS 128
 typedef struct {
     int x;
     int y;
@@ -452,17 +453,98 @@ typedef struct {
 } TreasurePoint;
 
 /* Cutout, Sprite, and BackgroundAlpha Overlay Elements State */
-#define MAX_CUTOUTS 16
-#define MAX_SPRITES 16
-#define MAX_BG_ALPHAS 16
-#define MAX_LEVEL_VARIANTS 16
+#define MAX_CUTOUTS 128
+#define MAX_SPRITES 128
+#define MAX_BG_ALPHAS 128
+#define MAX_LEVEL_VARIANTS 64
+#define MAX_EXTRAVAR_RULES 256
+#define ZP_MAX_VAR_CURVES  16
+
+/* ExtraVar v0.8.3+ Rule Kinds & Bit Flags (100% parity with zumaextraskin.dll) */
+typedef enum {
+    EVR_FROG       = 1,
+    EVR_DISPNAME   = 2,
+    EVR_IMAGE      = 3,
+    EVR_DIR        = 4,
+    EVR_CURVE      = 5,
+    EVR_SKULLROT   = 6,
+    EVR_CURVESTYLE = 7,
+    EVR_GENERIC    = 8
+} ExtraVarRuleKind;
+
+enum {
+    EVF_X           = 1u << 0,
+    EVF_Y           = 1u << 1,
+    EVF_DISPNAME    = 1u << 2,
+    EVF_IMAGE       = 1u << 3,
+    EVF_DIR         = 1u << 4,
+    EVF_CURVE       = 1u << 5,
+    EVF_SKULLROT    = 1u << 6,
+    EVF_DRAWCURVE   = 1u << 7,
+    EVF_DRAWTUNNELS = 1u << 8,
+    EVF_DESTROYALL  = 1u << 9,
+    EVF_CURVECOLOR  = 1u << 10,
+    EVF_BGCOLOR     = 1u << 11,
+    EVF_FIRESPEED   = 1u << 12,
+    EVF_RELOADDELAY = 1u << 13,
+    EVF_DIFFICULTY  = 1u << 14,
+    EVF_HUEROT      = 1u << 15,
+    EVF_TREASUREFRQ = 1u << 16,
+    EVF_PARTIME     = 1u << 17,
+    EVF_SPACE       = 1u << 18
+};
+
+typedef struct {
+    uint8_t  kind;
+    uint8_t  index;             /* 0 = all (for skullrot/curvestyle), 1..16 = curve index */
+    uint32_t flags;
+    char     when_expr[128];
+    char     name[32];          /* for <Var name="..." /> */
+    char     str_val[128];
+    int32_t  x, y;
+    int32_t  skullrot;
+    uint8_t  drawcurve, drawtunnels, destroyall, space;
+    char     curvecolor_str[32];
+    char     bgcolor_str[32];
+    float    firespeed;
+    int32_t  reloaddelay, difficulty, huerot, treasurefreq, partime;
+} LevelExtraVarRule;
 
 typedef struct {
     char id[64];
     char dispname[64];
     char thumbnail[128];
     char image[128];
+    /* Full ExtraVar v0.8.3+ shorthand overrides on <Variant ... /> */
+    char     leveldispname[64];
+    char     dir[128];
+    char     curves[ZP_MAX_VAR_CURVES][64];
+    int32_t  gx, gy;
+    int32_t  skullrot[ZP_MAX_VAR_CURVES];
+    uint8_t  has_skullrot[ZP_MAX_VAR_CURVES];
+    uint8_t  drawcurve, drawtunnels, destroyall, space;
+    char     curvecolor_str[32];
+    char     bgcolor_str[32];
+    float    firespeed;
+    int32_t  reloaddelay, difficulty, huerot, treasurefreq, partime;
+    uint32_t ov_flags;
 } LevelVariantDef;
+
+typedef struct {
+    char     dispname[64];
+    char     image[128];
+    char     dir[128];
+    char     curves[ZP_MAX_VAR_CURVES][64];
+    int32_t  gx, gy;
+    int32_t  skullrot[ZP_MAX_VAR_CURVES];
+    uint8_t  has_skullrot[ZP_MAX_VAR_CURVES];
+    uint8_t  drawcurve, drawtunnels, destroyall, space;
+    char     curvecolor_str[32];
+    char     bgcolor_str[32];
+    float    firespeed;
+    int32_t  reloaddelay, difficulty, huerot, treasurefreq, partime;
+    uint32_t flags;
+} ZpResolvedVariant;
 
 typedef struct {
     int x;                          /* Top-Left X coordinate on canvas */
@@ -709,11 +791,66 @@ extern char          g_pending_coin_when[128];
 /* Async Deferred Modal Dispatch Messages */
 #define WM_DEFER_OPEN_CANVAS (WM_USER + 105)
 
-/* Level Variant Metadata & Preview Filter (ZuCompleluxe v0.8.1+ ExtraSkin) */
-extern LevelVariantDef g_level_variants[MAX_LEVEL_VARIANTS];
-extern int           g_level_variant_count;
-extern char          g_hidden_preview_vars[MAX_LEVEL_VARIANTS * 2][64];
-extern int           g_hidden_preview_var_count;
+/* Level Variant Metadata & Preview Filter (ZuCompleluxe v0.8.3+ ExtraVar / ExtraSkin) */
+extern LevelVariantDef   g_level_variants[MAX_LEVEL_VARIANTS];
+extern int               g_level_variant_count;
+extern LevelExtraVarRule g_extravar_rules[MAX_EXTRAVAR_RULES];
+extern int               g_extravar_rule_count;
+extern char              g_hidden_preview_vars[MAX_LEVEL_VARIANTS * 2][64];
+extern int               g_hidden_preview_var_count;
+extern char              g_active_edit_variant[64];
+extern CanvasImage       g_variant_bg_override_img;
+extern bool              g_has_variant_bg_override;
+extern char              g_variant_bg_override_stem[128];
+extern char              g_active_skin_curve_name[64];
+extern bool              g_active_skin_curve_dirty;
+
+typedef struct {
+    char  dispname[128];
+    bool  has_skullrot;
+    float skullrot;
+    bool  is_space;
+    bool  has_drawcurve;
+    bool  drawcurve;
+    bool  has_drawtunnels;
+    bool  drawtunnels;
+    bool  has_curvecolor;
+    char  curvecolor[32];
+    bool  has_bgcolor;
+    char  bgcolor[32];
+    bool  has_destroyall;
+    bool  destroyall;
+    bool  has_huerot;
+    float huerot;
+    bool  has_treasurefreq;
+    int   treasurefreq;
+    bool  has_partime;
+    int   partime;
+    bool  is_skin_mode;
+} ZpEffectiveMapAttrs;
+
+#define ZP_SPACE_STAR_COUNT 1000
+typedef struct {
+    float    x;
+    float    y;
+    float    vy;
+    uint32_t color;
+} ZpSpaceStar;
+
+extern bool              g_in_map_attr_sync;
+extern CanvasImage       g_nebula_img;
+extern bool              g_has_nebula_img;
+
+void load_zuma_nebula_asset(void);
+void zupather_space_engine_init(int cw, int ch);
+bool zupather_space_engine_step_ms(double dt_ms, int cw, int ch);
+const ZpSpaceStar *zupather_space_get_stars(int *out_count, int *out_w, int *out_h, uint32_t *out_update_cnt);
+
+void zupather_get_effective_map_attrs_for(const char *var_id, ZpEffectiveMapAttrs *out);
+void zupather_get_effective_map_attrs(ZpEffectiveMapAttrs *out);
+void zupather_set_variant_dispname_by_id(const char *var_id, const char *raw_title);
+void zupather_set_active_variant_dispname(const char *raw_title);
+void zupather_set_active_variant_attr(uint32_t evf_flag, bool enabled, const char *str_val, float fval, int ival, bool bval);
 
 bool zupather_is_var_default(const char *var_id);
 bool zupather_match_when(const char *when_expr, const char *active_var);
@@ -723,6 +860,22 @@ void zupather_prune_variant_from_when(char *when_expr, size_t cap, const char *r
 bool zupather_remove_variant_at(int idx);
 void zupather_register_variants_from_when(const char *when_expr);
 void zupather_parse_vars_attr(const char *vars_attr);
+void zupather_apply_generic_kv_to_variant(LevelVariantDef *v, const char *name, const char *val, int idx_hint);
+void zupather_parse_variant_tag_shorthands(LevelVariantDef *v, const char *tag_text);
+void zupather_add_extravar_rule(const LevelExtraVarRule *r);
+void zupather_resolve_variant_overrides(const char *var_id, ZpResolvedVariant *out);
+void zupather_clear_variant_bg_override(void);
+void zupather_refresh_active_variant_preview(void);
+void zupather_flush_active_skin_curve(void);
+void zupather_set_active_edit_variant(const char *var_id);
+void zupather_get_effective_frog(int *out_gx, int *out_gy);
+void zupather_set_effective_frog(int gx, int gy);
+bool zupather_has_extravar_features(void);
+bool zupather_active_variant_is_space(void);
+void zupather_get_active_variant_bgcolor(char *out_buf, size_t cap);
+void zupather_get_active_variant_dispname(char *out_buf, size_t cap);
+int  zupather_collect_variant_curve_names(char out_curves[][128], int max_curves);
+int  zupather_collect_variant_image_names(char out_imgs[][128], int max_imgs);
 int  zupather_collect_variant_ids(char out_ids[][64], int max_ids);
 bool zupather_is_variant_visible(const char *var_id);
 void zupather_set_variant_visible(const char *var_id, bool visible);
@@ -1032,6 +1185,14 @@ extern int         g_ball_rows[MAX_PREVIEW_BALL_COLORS];
 extern int         g_ball_cb_indices[MAX_PREVIEW_BALL_COLORS];
 extern CanvasImage g_skull_img;
 extern bool        g_has_skull_img;
+extern bool        g_luxor_pyramid_mode;
+extern CanvasImage g_luxor_hole_img;
+extern bool        g_has_luxor_hole_img;
+extern CanvasImage g_luxor_hole_rot_img;
+extern bool        g_has_luxor_hole_rot_img;
+extern int         g_luxor_hole_rot_rows;
+extern CanvasImage g_luxor_pitcover_imgs[16];
+extern bool        g_has_luxor_pitcover_imgs[16];
 #define COLORBLIND_SYMBOL_COUNT 12
 extern CanvasImage g_cb_symbol_imgs[COLORBLIND_SYMBOL_COUNT];
 extern bool        g_has_cb_symbol_imgs[COLORBLIND_SYMBOL_COUNT];

@@ -288,10 +288,17 @@ void path_cache_free(PathCache *cache) {
 }
 
 /* Invalidate cache on geometry changes */
+extern char g_active_skin_curve_name[64];
+extern bool g_active_skin_curve_dirty;
+extern char g_active_edit_variant[64];
 void path_cache_invalidate(BezierPath *path) {
     if (!path) return;
     path->cache.is_dirty = true;
     path->cache.resampled_dirty = true;
+    if (g_active_edit_variant[0] && g_active_skin_curve_name[0] &&
+        path->name[0] && _stricmp(path->name, g_active_skin_curve_name) == 0) {
+        g_active_skin_curve_dirty = true;
+    }
 }
 
 /* Initialize empty Bezier path */

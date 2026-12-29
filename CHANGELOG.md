@@ -5,6 +5,35 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.7.1] - 2026-12-29
+
+### Added
+- **Full ExtraVar v0.8.3+ / ExtraSkin Support (`src/zupather_state.{h,c}`, `src/level_io.c`, `src/dialog_modals.c`, `src/undo_redo.c`, `src/canvas_render.c`, `src/hud_overlay.c`, `src/zupather_ui.c`)**:
+  - Added lossless parsing, serialization, undo/redo, import, and export of all `<Variant ... />` shorthand attributes (`leveldispname`, `dir`, `curve`/`curve2..16`, `gx`, `gy`, `skullrot`, `space`, `drawcurve`, `drawtunnels`, `destroyall`, `curvecolor`, `bgcolor`, `firespeed`, `reloaddelay`, `difficulty`, `huerot`, `treasurefreq`, `partime`) and conditional child tags (`<DispName>`, `<Image>`, `<Dir>`, `<Curve>`, `<Frog when="...">`, `<SkullRot>`, `<CurveStyle>`, `<Var>`).
+  - Added **Active Skin Switcher** in Overlay Tools HUD and `View -> Variants` (`Alt+1..9` / `Alt+0`): switching skins live updates the background image, `space` starfield, `bgcolor`, slot-1 `.dat` curve, effective frog `(gx, gy)`, title badge in status bar, and `when`-filtered elements.
+  - Added 3-choice confirmation dialog when exporting a canvas with ExtraVar/ExtraSkin rules onto an original Zuma Deluxe map (`Override Original Map` with automatic `levels.xml.bak`, `Rename & Export Custom`, or `Cancel`).
+  - Upgraded per-variant thumbnail generation to apply resolved `space`, `bgcolor`, image, curve `.dat`, and frog `(gx, gy)` overrides.
+  - Added full per-skin `dispname`, Map Attribute, and Developer Attribute editing, 3-field `Manage Variants` modal, per-skin Replace Background Image, and `<Graphics dispname>` precedence over `CanvasTitle:` comments.
+- **Authentic `Zuma.exe` Space Engine & `Zuma Luxor Enhanced` Pyramid Engine (`src/zupather_state.{h,c}`, `src/canvas_render.c`, `src/hud_overlay.c`, `src/zupather_ui.c`)**:
+  - Replaced placeholder space dots with exact PopCap `Zuma.exe` `space` rendering (`imagescustomres/nebula1.*` -> `images/nebula1.*` -> `cached_images/nebula1.*`, 1,000 3-tier stars @ 100 Hz, vertical scroll `mUpdateCnt >> 2`).
+  - Added authentic `Zuma Luxor Enhanced` (`zumaluxorport.dll`) two-pass upright directional pyramid rendering (`hole_rot.png` 19-frame fixed-sun shadow / `hole.png` under rolling balls, `15/15` directional `pitcover_<dir>.png` over rolling balls), guarded so non-Luxor mods keep `g_luxor_pyramid_mode = false`.
+
+### Fixed
+- **Cross-Directory Alpha Masking & Native RGBA PNG Isolation (`src/zupather_state.c`)**:
+  - Resolved cross-directory `_ballalpha.gif` masks with exact-width preference, bilinear scaling fallback, and premultiplied alpha so extra-color balls in `cached_images/` render with clean circular borders.
+  - Restricted native-RGBA PNG mask search to its own directory so Vanilla `_Hole.gif`/`_pitcover.gif` 8-point star masks never bleed onto Luxor or custom RGBA PNG assets.
+- **Mod-Adaptive Rolling Ball Discovery & Exact `Zuma.exe` Rolling Speed (`src/zupather_state.c`, `src/canvas_render.c`)**:
+  - Added `zp_is_zuma_module_enabled_any()` and exclusive highest-priority `resources_extra.xml` parsing while excluding `cached_images/` from legacy directory scans so each mod strictly loads its own ball set (e.g., `7` balls on `Zuma Luxor Enhanced`, `12` on `Zuma Compleluxe`, `6` on `Vanilla`).
+  - Matched PopCap `Zuma.exe` `Ball::DrawBase` (`0x00403e20`) rolling cel rate (`1` cel per `1` waypoint) across both 2D and 3D preview modes with colorblind emblem alignment.
+
+### Changed
+- **Raised Capacity Limits & Heap-Allocated Safety (`src/zupather_state.h`, `src/ui/zupather_clay.h`, `src/undo_redo.c`, `src/level_io.c`, `src/dialog_modals.c`)**:
+  - Raised limits to `64` variants, `128` coins/cutouts/sprites/bgalphas, `256` ExtraVar rules, and `64` Clay HUD variant rows.
+  - Heap-allocated `UndoMemorySnapshot` dynamic arrays, XML import/open temp buffers, and stale-file pruner whitelist (`2048` entries) to prevent BSS bloat and 32-bit Windows stack overflows.
+  - Protected all variant `.dat` curves, variant images, `CREDIT.txt`, and `README.txt` from stale-file pruning and guarded base `.dat`/`.zupath` writes when saving while a non-base skin is active.
+- **Version Sync & CI Speedup (`CMakeLists.txt`, `res/zupather.{manifest,rc}`, `README.md`, `compat/*`, `.github/workflows/build.yml`, `.gitlab-ci.yml`, `docs/SIGNING_AND_TRUST.md`)**:
+  - Synchronized all version metadata and documentation to `v0.7.1`, switched macOS CI to `macos-15`, removed duplicate tag trigger, and added concurrency cancellation.
+
 ## [0.7] - 2026-12-28
 
 ### Added

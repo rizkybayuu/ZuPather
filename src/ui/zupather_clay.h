@@ -270,7 +270,7 @@ bool zupather_clay_layout_guide(
 );
 
 /* Declarative Overlay Tools HUD Layout via Clay */
-#define CLAY_OV_MAX_VAR_ROWS 32
+#define CLAY_OV_MAX_VAR_ROWS 64
 
 typedef struct {
     RECT rc_header;
@@ -428,6 +428,8 @@ typedef struct {
     RECT rc_edit_id;
     RECT rc_lbl_disp;
     RECT rc_edit_disp;
+    RECT rc_lbl_leveldisp;
+    RECT rc_edit_leveldisp;
     RECT rc_btn_add;
     RECT rc_btn_del;
     RECT rc_btn_close;

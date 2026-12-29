@@ -2320,12 +2320,13 @@ void create_main_menu(HWND hwnd) {
                 } else {
                     snprintf(vlabel, sizeof(vlabel), "%s", base_lbl);
                 }
-                UINT chk = zupather_is_variant_visible(var_ids[i]) ? MF_CHECKED : MF_UNCHECKED;
+                bool is_act = (g_active_edit_variant[0] && _stricmp(g_active_edit_variant, var_ids[i]) == 0);
+                UINT chk = is_act ? MF_CHECKED : MF_UNCHECKED;
                 add_custom_menu_item(hvars, MF_STRING | chk, ID_MENU_VIEW_VAR_BASE + i, vlabel);
             }
             add_custom_menu_item(hvars, MF_SEPARATOR, 0, NULL);
             add_custom_menu_item(hvars, MF_STRING, ID_MENU_VIEW_VAR_TOGGLE,
-                                 zupather_variants_toggle_should_show() ? "Show &All Variants\tAlt+0" : "&Hide All Variants\tAlt+0");
+                                 g_active_edit_variant[0] ? "Switch to &Base / All Skins\tAlt+0" : "&All Skins Active (Base)\tAlt+0");
         } else {
             add_custom_menu_item(hvars, MF_STRING | MF_GRAYED, 0, "(No Variants Defined)");
         }
@@ -2437,6 +2438,7 @@ static bool is_realtime_anim_active(void) {
     if (InterlockedCompareExchange(&g_bg_canvas_io_busy, 0, 0) > 0) return false;
     if (g_show_rolling_balls && g_path_count > 0) return true;
     if (!g_animate_media) return false;
+    if (zupather_active_variant_is_space()) return true;
     if (g_show_coin && g_treasure_point_count > 0 && g_has_coin_img) return true;
     if (g_has_bg_image && g_canvas_img.is_animated) return true;
     for (int i = 0; i < g_cutout_count; ++i) {
@@ -2550,6 +2552,12 @@ static bool step_realtime_animations(HWND hwnd, bool from_timer) {
     }
 
     if (g_animate_media) {
+        if (zupather_active_variant_is_space()) {
+            if (!g_has_nebula_img) load_zuma_nebula_asset();
+            if (zupather_space_engine_step_ms(dt_step_ms, g_canvas_w, g_canvas_h)) {
+                redraw = true;
+            }
+        }
         if (g_show_coin && g_treasure_point_count > 0 && g_has_coin_img) {
             static double s_coin_frac_ms = 0.0;
             s_coin_frac_ms += dt_step_ms;
@@ -3043,7 +3051,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 int n_vars = zupather_collect_variant_ids(var_ids, MAX_LEVEL_VARIANTS * 2);
                 int idx = wmId - ID_MENU_VIEW_VAR_BASE;
                 if (idx >= 0 && idx < n_vars) {
-                    zupather_toggle_variant_visible(var_ids[idx]);
+                    if (_stricmp(g_active_edit_variant, var_ids[idx]) == 0) {
+                        zupather_set_active_edit_variant("");
+                    } else {
+                        zupather_set_active_edit_variant(var_ids[idx]);
+                    }
                     hibernate_hidden_or_paused_media(g_animate_media, false);
                     invalidate_hud_cache();
                     create_main_menu(hwnd);
@@ -3683,7 +3695,8 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
 
                 case ID_MENU_VIEW_VAR_TOGGLE: {
-                    zupather_toggle_all_variants_visible();
+                    zupather_set_active_edit_variant("");
+                    zupather_set_all_variants_visible(true);
                     hibernate_hidden_or_paused_media(g_animate_media, false);
                     invalidate_hud_cache();
                     create_main_menu(hwnd);
@@ -3998,13 +4011,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
 
                 case ID_EDIT_PREVIEW_TITLE: {
-                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas) {
+                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas && !g_in_map_attr_sync) {
                         static bool s_in_title_sync = false;
                         if (!s_in_title_sync && g_edit_preview_title) {
                             s_in_title_sync = true;
                             char buf[256] = {0};
                             GetWindowTextA(g_edit_preview_title, buf, sizeof(buf));
-                            sync_canvas_title_everywhere(buf, g_edit_preview_title);
+                            zupather_set_active_variant_dispname(buf);
                             s_in_title_sync = false;
                         }
                     }
@@ -4012,58 +4025,67 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 }
 
                 case ID_EDIT_MAP_SKULLROT: {
-                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas) {
+                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas && !g_in_map_attr_sync) {
                         char buf[32] = {0};
                         if (g_edit_map_skullrot) GetWindowTextA(g_edit_map_skullrot, buf, sizeof(buf));
-                        g_map_skullrot = (float)atof(buf);
+                        zupather_set_active_variant_attr(EVF_SKULLROT, true, NULL, (float)atof(buf), 0, false);
+                        invalidate_hud_cache();
                         InvalidateRect(hwnd, NULL, FALSE);
                     }
                     break;
                 }
 
                 case ID_EDIT_DEV_CURVECOLOR: {
-                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas) {
+                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas && !g_in_map_attr_sync) {
                         char buf[32] = {0};
                         if (g_edit_dev_curvecolor) GetWindowTextA(g_edit_dev_curvecolor, buf, sizeof(buf));
-                        strncpy(g_dev_curvecolor, buf, sizeof(g_dev_curvecolor) - 1);
-                        g_dev_curvecolor[sizeof(g_dev_curvecolor) - 1] = '\0';
+                        zupather_set_active_variant_attr(EVF_CURVECOLOR, true, buf, 0.0f, 0, false);
+                        invalidate_hud_cache();
+                        InvalidateRect(hwnd, NULL, FALSE);
                     }
                     break;
                 }
 
                 case ID_EDIT_DEV_BGCOLOR: {
-                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas) {
+                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas && !g_in_map_attr_sync) {
                         char buf[32] = {0};
                         if (g_edit_dev_bgcolor) GetWindowTextA(g_edit_dev_bgcolor, buf, sizeof(buf));
-                        strncpy(g_dev_bgcolor, buf, sizeof(g_dev_bgcolor) - 1);
-                        g_dev_bgcolor[sizeof(g_dev_bgcolor) - 1] = '\0';
+                        zupather_set_active_variant_attr(EVF_BGCOLOR, true, buf, 0.0f, 0, false);
+                        invalidate_hud_cache();
+                        InvalidateRect(hwnd, NULL, FALSE);
                     }
                     break;
                 }
 
                 case ID_EDIT_DEV_HUEROT: {
-                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas) {
+                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas && !g_in_map_attr_sync) {
                         char buf[32] = {0};
                         if (g_edit_dev_huerot) GetWindowTextA(g_edit_dev_huerot, buf, sizeof(buf));
-                        g_dev_huerot = (float)atof(buf);
+                        zupather_set_active_variant_attr(EVF_HUEROT, true, NULL, (float)atof(buf), 0, false);
+                        invalidate_hud_cache();
+                        InvalidateRect(hwnd, NULL, FALSE);
                     }
                     break;
                 }
 
                 case ID_EDIT_DEV_TREASUREFREQ: {
-                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas) {
+                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas && !g_in_map_attr_sync) {
                         char buf[32] = {0};
                         if (g_edit_dev_treasurefreq) GetWindowTextA(g_edit_dev_treasurefreq, buf, sizeof(buf));
-                        g_dev_treasurefreq = atoi(buf);
+                        zupather_set_active_variant_attr(EVF_TREASUREFRQ, true, NULL, 0.0f, atoi(buf), false);
+                        invalidate_hud_cache();
+                        InvalidateRect(hwnd, NULL, FALSE);
                     }
                     break;
                 }
 
                 case ID_EDIT_DEV_PARTIME: {
-                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas) {
+                    if (HIWORD(wParam) == EN_CHANGE && g_has_canvas && !g_in_map_attr_sync) {
                         char buf[32] = {0};
                         if (g_edit_dev_partime) GetWindowTextA(g_edit_dev_partime, buf, sizeof(buf));
-                        g_dev_partime = atoi(buf);
+                        zupather_set_active_variant_attr(EVF_PARTIME, true, NULL, 0.0f, atoi(buf), false);
+                        invalidate_hud_cache();
+                        InvalidateRect(hwnd, NULL, FALSE);
                     }
                     break;
                 }
@@ -5995,10 +6017,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 if (zupather_is_frog_visible() && g_has_canvas) {
                     int half_w = g_has_frog_img ? (g_frog_img.width / 2) : 54;
                     int half_h = g_has_frog_img ? (g_frog_img.height / 2) : 54;
-                    bool is_over = (g_canvas_mouse_x >= (float)(g_frog_gx - half_w) &&
-                                    g_canvas_mouse_x <= (float)(g_frog_gx + half_w) &&
-                                    g_canvas_mouse_y >= (float)(g_frog_gy - half_h) &&
-                                    g_canvas_mouse_y <= (float)(g_frog_gy + half_h));
+                    int fgx = g_frog_gx, fgy = g_frog_gy;
+                    zupather_get_effective_frog(&fgx, &fgy);
+                    bool is_over = (g_canvas_mouse_x >= (float)(fgx - half_w) &&
+                                    g_canvas_mouse_x <= (float)(fgx + half_w) &&
+                                    g_canvas_mouse_y >= (float)(fgy - half_h) &&
+                                    g_canvas_mouse_y <= (float)(fgy + half_h));
                     if (is_over != g_frog_hovered) {
                         g_frog_hovered = is_over;
                         InvalidateRect(hwnd, NULL, FALSE);
@@ -6255,8 +6279,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 float cx, cy;
                 screen_to_canvas(client_w, work_h, mx, my, &cx, &cy);
                 undo_ensure_baseline();
-                g_frog_gx = (int)roundf(cx);
-                g_frog_gy = (int)roundf(cy);
+                zupather_set_effective_frog((int)roundf(cx), (int)roundf(cy));
                 g_frog_has_subpixel = false;
                 g_has_frog = true;
                 g_placing_frog = false;
@@ -6986,78 +7009,186 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                                             return 0;
 
                                         case MAP_ATTR_HIT_CHECK_SKULLROT: {
-                                            char buf[32];
-                                            snprintf(buf, sizeof(buf), "%.1f", g_map_skullrot);
-                                            toggle_map_attr_edit_row(hwnd, &g_map_has_skullrot, g_edit_map_skullrot, buf, rel_x >= tr_w - 70);
+                                            ZpEffectiveMapAttrs eff; zupather_get_effective_map_attrs(&eff);
+                                            bool on = eff.has_skullrot;
+                                            bool clicked_box = (rel_x >= tr_w - 70);
+                                            if (clicked_box && on) {
+                                                if (g_edit_map_skullrot) { SetFocus(g_edit_map_skullrot); SendMessage(g_edit_map_skullrot, EM_SETSEL, 0, -1); }
+                                            } else {
+                                                undo_ensure_baseline();
+                                                bool next = clicked_box ? true : !on;
+                                                zupather_set_active_variant_attr(EVF_SKULLROT, next, NULL, eff.skullrot, 0, false);
+                                                undo_snapshot_capture(next ? "Enable Skull Rotation" : "Disable Skull Rotation");
+                                                sync_all_map_attr_edits_from_state_force(true);
+                                                invalidate_hud_cache();
+                                                if (next && g_edit_map_skullrot) { SetFocus(g_edit_map_skullrot); SendMessage(g_edit_map_skullrot, EM_SETSEL, 0, -1); }
+                                                InvalidateRect(hwnd, NULL, FALSE);
+                                                update_status_bar();
+                                            }
                                             return 0;
                                         }
 
-                                        case MAP_ATTR_HIT_CHECK_SPACE:
-                                            if (!g_map_is_space) {
+                                        case MAP_ATTR_HIT_CHECK_SPACE: {
+                                            ZpEffectiveMapAttrs eff; zupather_get_effective_map_attrs(&eff);
+                                            if (!eff.is_space) {
                                                 const char *space_warn =
                                                     "Enabling space=\"true\" converts this level into a procedural scrolling nebula arena in Zuma Deluxe.\r\n\r\n"
                                                     "CRITICAL: The following attributes and visual layers will be IGNORED or overridden by the Zuma game engine:\r\n\r\n"
-                                                    " * Background Graphic (image): Completely ignored. Zuma replaces it with a procedural field of 1,000 3D stars and a scrolling nebula.\r\n"
+                                                    " * Background Graphic (image): Completely ignored. Zuma replaces it with a procedural field of 1,000 stars and a scrolling nebula (nebula1).\r\n"
                                                     " * Background Color (bgcolor): Ignored. Zuma forces the cosmic space void.\r\n"
                                                     " * Hue Rotation (huerot): Ignored for background rendering.\r\n"
                                                     " * BackgroundAlpha Cutouts: Static atmospheric and earthquake layers will not render against the space starfield.\r\n"
                                                     " * Cutout Layers: May float awkwardly over dynamic space particles.\r\n"
                                                     " * Sprite Layers: Ignored or may float awkwardly over dynamic space particles.\r\n\r\n"
-                                                    "Do you want to enable Scrolling Nebula (space) mode for this map?";
+                                                    "Do you want to enable Scrolling Nebula (space) mode?";
                                                 int res = show_themed_choice_dialog_ex(hwnd, "Space Mode Warning", "Procedural Scrolling Nebula Activated", space_warn, "Enable Space", "Cancel", NULL, 600, 420);
                                                 if (res == 1) {
-                                                    g_map_is_space = true;
+                                                    undo_ensure_baseline();
+                                                    zupather_set_active_variant_attr(EVF_SPACE, true, NULL, 0.0f, 0, true);
+                                                    undo_snapshot_capture("Enable Space Mode");
                                                 }
                                             } else {
-                                                g_map_is_space = false;
+                                                undo_ensure_baseline();
+                                                zupather_set_active_variant_attr(EVF_SPACE, false, NULL, 0.0f, 0, false);
+                                                undo_snapshot_capture("Disable Space Mode");
                                             }
+                                            sync_all_map_attr_edits_from_state_force(true);
+                                            invalidate_hud_cache();
                                             InvalidateRect(hwnd, NULL, FALSE);
+                                            update_status_bar();
                                             return 0;
+                                        }
 
-                                        case MAP_ATTR_HIT_CHECK_DRAWCURVE:
-                                            g_dev_has_drawcurve = !g_dev_has_drawcurve;
-                                            g_dev_drawcurve = g_dev_has_drawcurve;
+                                        case MAP_ATTR_HIT_CHECK_DRAWCURVE: {
+                                            ZpEffectiveMapAttrs eff; zupather_get_effective_map_attrs(&eff);
+                                            undo_ensure_baseline();
+                                            zupather_set_active_variant_attr(EVF_DRAWCURVE, !eff.has_drawcurve, NULL, 0.0f, 0, !eff.has_drawcurve);
+                                            undo_snapshot_capture("Toggle drawcurve");
+                                            invalidate_hud_cache();
                                             InvalidateRect(hwnd, NULL, FALSE);
+                                            update_status_bar();
                                             return 0;
+                                        }
 
-                                        case MAP_ATTR_HIT_CHECK_DRAWTUNNELS:
-                                            g_dev_has_drawtunnels = !g_dev_has_drawtunnels;
-                                            g_dev_drawtunnels = g_dev_has_drawtunnels;
+                                        case MAP_ATTR_HIT_CHECK_DRAWTUNNELS: {
+                                            ZpEffectiveMapAttrs eff; zupather_get_effective_map_attrs(&eff);
+                                            undo_ensure_baseline();
+                                            zupather_set_active_variant_attr(EVF_DRAWTUNNELS, !eff.has_drawtunnels, NULL, 0.0f, 0, !eff.has_drawtunnels);
+                                            undo_snapshot_capture("Toggle drawtunnels");
+                                            invalidate_hud_cache();
                                             InvalidateRect(hwnd, NULL, FALSE);
+                                            update_status_bar();
                                             return 0;
+                                        }
 
-                                        case MAP_ATTR_HIT_CHECK_CURVECOLOR:
-                                            toggle_map_attr_edit_row(hwnd, &g_dev_has_curvecolor, g_edit_dev_curvecolor, g_dev_curvecolor, rel_x >= tr_w - 82);
+                                        case MAP_ATTR_HIT_CHECK_CURVECOLOR: {
+                                            ZpEffectiveMapAttrs eff; zupather_get_effective_map_attrs(&eff);
+                                            bool on = eff.has_curvecolor;
+                                            bool clicked_box = (rel_x >= tr_w - 82);
+                                            if (clicked_box && on) {
+                                                if (g_edit_dev_curvecolor) { SetFocus(g_edit_dev_curvecolor); SendMessage(g_edit_dev_curvecolor, EM_SETSEL, 0, -1); }
+                                            } else {
+                                                undo_ensure_baseline();
+                                                bool next = clicked_box ? true : !on;
+                                                zupather_set_active_variant_attr(EVF_CURVECOLOR, next, eff.curvecolor, 0.0f, 0, false);
+                                                undo_snapshot_capture("Toggle curvecolor");
+                                                sync_all_map_attr_edits_from_state_force(true);
+                                                invalidate_hud_cache();
+                                                if (next && g_edit_dev_curvecolor) { SetFocus(g_edit_dev_curvecolor); SendMessage(g_edit_dev_curvecolor, EM_SETSEL, 0, -1); }
+                                                InvalidateRect(hwnd, NULL, FALSE);
+                                                update_status_bar();
+                                            }
                                             return 0;
+                                        }
 
-                                        case MAP_ATTR_HIT_CHECK_BGCOLOR:
-                                            toggle_map_attr_edit_row(hwnd, &g_dev_has_bgcolor, g_edit_dev_bgcolor, g_dev_bgcolor, rel_x >= tr_w - 82);
+                                        case MAP_ATTR_HIT_CHECK_BGCOLOR: {
+                                            ZpEffectiveMapAttrs eff; zupather_get_effective_map_attrs(&eff);
+                                            bool on = eff.has_bgcolor;
+                                            bool clicked_box = (rel_x >= tr_w - 82);
+                                            if (clicked_box && on) {
+                                                if (g_edit_dev_bgcolor) { SetFocus(g_edit_dev_bgcolor); SendMessage(g_edit_dev_bgcolor, EM_SETSEL, 0, -1); }
+                                            } else {
+                                                undo_ensure_baseline();
+                                                bool next = clicked_box ? true : !on;
+                                                zupather_set_active_variant_attr(EVF_BGCOLOR, next, eff.bgcolor, 0.0f, 0, false);
+                                                undo_snapshot_capture("Toggle bgcolor");
+                                                sync_all_map_attr_edits_from_state_force(true);
+                                                invalidate_hud_cache();
+                                                if (next && g_edit_dev_bgcolor) { SetFocus(g_edit_dev_bgcolor); SendMessage(g_edit_dev_bgcolor, EM_SETSEL, 0, -1); }
+                                                InvalidateRect(hwnd, NULL, FALSE);
+                                                update_status_bar();
+                                            }
                                             return 0;
+                                        }
 
-                                        case MAP_ATTR_HIT_CHECK_DESTROYALL:
-                                            g_dev_has_destroyall = !g_dev_has_destroyall;
-                                            g_dev_destroyall = g_dev_has_destroyall;
+                                        case MAP_ATTR_HIT_CHECK_DESTROYALL: {
+                                            ZpEffectiveMapAttrs eff; zupather_get_effective_map_attrs(&eff);
+                                            undo_ensure_baseline();
+                                            zupather_set_active_variant_attr(EVF_DESTROYALL, !eff.has_destroyall, NULL, 0.0f, 0, !eff.has_destroyall);
+                                            undo_snapshot_capture("Toggle destroyall");
+                                            invalidate_hud_cache();
                                             InvalidateRect(hwnd, NULL, FALSE);
+                                            update_status_bar();
                                             return 0;
+                                        }
 
                                         case MAP_ATTR_HIT_CHECK_HUEROT: {
-                                            char buf[32];
-                                            snprintf(buf, sizeof(buf), "%.1f", g_dev_huerot);
-                                            toggle_map_attr_edit_row(hwnd, &g_dev_has_huerot, g_edit_dev_huerot, buf, rel_x >= tr_w - 70);
+                                            ZpEffectiveMapAttrs eff; zupather_get_effective_map_attrs(&eff);
+                                            bool on = eff.has_huerot;
+                                            bool clicked_box = (rel_x >= tr_w - 70);
+                                            if (clicked_box && on) {
+                                                if (g_edit_dev_huerot) { SetFocus(g_edit_dev_huerot); SendMessage(g_edit_dev_huerot, EM_SETSEL, 0, -1); }
+                                            } else {
+                                                undo_ensure_baseline();
+                                                bool next = clicked_box ? true : !on;
+                                                zupather_set_active_variant_attr(EVF_HUEROT, next, NULL, eff.huerot, 0, false);
+                                                undo_snapshot_capture("Toggle huerot");
+                                                sync_all_map_attr_edits_from_state_force(true);
+                                                invalidate_hud_cache();
+                                                if (next && g_edit_dev_huerot) { SetFocus(g_edit_dev_huerot); SendMessage(g_edit_dev_huerot, EM_SETSEL, 0, -1); }
+                                                InvalidateRect(hwnd, NULL, FALSE);
+                                                update_status_bar();
+                                            }
                                             return 0;
                                         }
 
                                         case MAP_ATTR_HIT_CHECK_TREASUREFREQ: {
-                                            char buf[32];
-                                            snprintf(buf, sizeof(buf), "%d", g_dev_treasurefreq);
-                                            toggle_map_attr_edit_row(hwnd, &g_dev_has_treasurefreq, g_edit_dev_treasurefreq, buf, rel_x >= tr_w - 70);
+                                            ZpEffectiveMapAttrs eff; zupather_get_effective_map_attrs(&eff);
+                                            bool on = eff.has_treasurefreq;
+                                            bool clicked_box = (rel_x >= tr_w - 70);
+                                            if (clicked_box && on) {
+                                                if (g_edit_dev_treasurefreq) { SetFocus(g_edit_dev_treasurefreq); SendMessage(g_edit_dev_treasurefreq, EM_SETSEL, 0, -1); }
+                                            } else {
+                                                undo_ensure_baseline();
+                                                bool next = clicked_box ? true : !on;
+                                                zupather_set_active_variant_attr(EVF_TREASUREFRQ, next, NULL, 0.0f, eff.treasurefreq, false);
+                                                undo_snapshot_capture("Toggle treasurefreq");
+                                                sync_all_map_attr_edits_from_state_force(true);
+                                                invalidate_hud_cache();
+                                                if (next && g_edit_dev_treasurefreq) { SetFocus(g_edit_dev_treasurefreq); SendMessage(g_edit_dev_treasurefreq, EM_SETSEL, 0, -1); }
+                                                InvalidateRect(hwnd, NULL, FALSE);
+                                                update_status_bar();
+                                            }
                                             return 0;
                                         }
 
                                         case MAP_ATTR_HIT_CHECK_PARTIME: {
-                                            char buf[32];
-                                            snprintf(buf, sizeof(buf), "%d", g_dev_partime);
-                                            toggle_map_attr_edit_row(hwnd, &g_dev_has_partime, g_edit_dev_partime, buf, rel_x >= tr_w - 70);
+                                            ZpEffectiveMapAttrs eff; zupather_get_effective_map_attrs(&eff);
+                                            bool on = eff.has_partime;
+                                            bool clicked_box = (rel_x >= tr_w - 70);
+                                            if (clicked_box && on) {
+                                                if (g_edit_dev_partime) { SetFocus(g_edit_dev_partime); SendMessage(g_edit_dev_partime, EM_SETSEL, 0, -1); }
+                                            } else {
+                                                undo_ensure_baseline();
+                                                bool next = clicked_box ? true : !on;
+                                                zupather_set_active_variant_attr(EVF_PARTIME, next, NULL, 0.0f, eff.partime, false);
+                                                undo_snapshot_capture("Toggle partime");
+                                                sync_all_map_attr_edits_from_state_force(true);
+                                                invalidate_hud_cache();
+                                                if (next && g_edit_dev_partime) { SetFocus(g_edit_dev_partime); SendMessage(g_edit_dev_partime, EM_SETSEL, 0, -1); }
+                                                InvalidateRect(hwnd, NULL, FALSE);
+                                                update_status_bar();
+                                            }
                                             return 0;
                                         }
 
@@ -10223,8 +10354,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         } else if (g_mode_element) {
                             /* Element Mode: Frog & Coins */
                             if (g_frog_selected && g_has_frog) {
-                                g_frog_gx += dx;
-                                g_frog_gy += dy;
+                                int fgx = g_frog_gx, fgy = g_frog_gy;
+                                zupather_get_effective_frog(&fgx, &fgy);
+                                zupather_set_effective_frog(fgx + dx, fgy + dy);
                             }
                             for (int i = 0; i < g_treasure_point_count; ++i) {
                                 if (g_treasure_points[i].selected) {

@@ -115,6 +115,7 @@ typedef enum {
 MapAttrHitTarget hit_test_map_attr_hud(int rel_x, int rel_y, int tr_w);
 void hide_all_map_attr_edits(void);
 void sync_all_map_attr_edits_from_state(void);
+void sync_all_map_attr_edits_from_state_force(bool force);
 void hide_all_zr_diff_edits(void);
 void sync_zr_diff_edit_box(int field_idx);
 void sync_all_zr_diff_edits_from_state(void);

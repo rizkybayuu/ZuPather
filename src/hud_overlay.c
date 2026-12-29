@@ -2276,25 +2276,35 @@ void render_overlay_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
             char var_ids[CLAY_OV_MAX_VAR_ROWS][64];
             int n_vars = zupather_collect_variant_ids(var_ids, CLAY_OV_MAX_VAR_ROWS);
 
-            bool should_show = zupather_variants_toggle_should_show();
+            bool is_all_mode = (g_active_edit_variant[0] == '\0');
             RECT rc_vt = clay.rc_var_toggle_btn;
             OffsetRect(&rc_vt, 0, sy);
-            HBRUSH br_vt = CreateSolidBrush(is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236));
+            HBRUSH br_vt = CreateSolidBrush(is_all_mode ? (is_dark ? RGB(30, 68, 112) : RGB(205, 228, 255))
+                                                        : (is_dark ? RGB(36, 42, 56) : RGB(220, 226, 236)));
             FillRect(dc_tr, &rc_vt, br_vt);
             DeleteObject(br_vt);
             FrameRect(dc_tr, &rc_vt, (HBRUSH)GetStockObject(BLACK_BRUSH));
             SelectObject(dc_tr, g_font_primary_bold);
-            SetTextColor(dc_tr, should_show ? th->text_accent_blue : th->text_secondary);
-            DrawTextA(dc_tr, should_show ? "Show All Variants" : "Hide All Variants", -1, &rc_vt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+            SetTextColor(dc_tr, is_all_mode ? th->text_accent_blue : th->text_secondary);
+            DrawTextA(dc_tr, is_all_mode ? "Skin: All / Base [Active]" : "Reset to All / Base", -1, &rc_vt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
             for (int vi = 0; vi < clay.variant_row_count && vi < n_vars; ++vi) {
-                bool vis = zupather_is_variant_visible(var_ids[vi]);
-                char v_lbl[80];
-                snprintf(v_lbl, sizeof(v_lbl), "%d: %s", vi + 1, var_ids[vi]);
+                bool is_act = (g_active_edit_variant[0] && _stricmp(g_active_edit_variant, var_ids[vi]) == 0);
+                const char *dn = var_ids[vi];
+                for (int k = 0; k < g_level_variant_count; ++k) {
+                    if (_stricmp(g_level_variants[k].id, var_ids[vi]) == 0 && g_level_variants[k].dispname[0]) {
+                        dn = g_level_variants[k].dispname;
+                        break;
+                    }
+                }
+                char v_lbl[96];
+                snprintf(v_lbl, sizeof(v_lbl), "%d: %s", vi + 1, dn);
                 char v_key[16];
                 if (vi < 9) snprintf(v_key, sizeof(v_key), "Alt+%d", vi + 1);
                 else v_key[0] = '\0';
-                draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_var_rows[vi].top + sy, vis, v_lbl, v_key, is_dark, th);
+                draw_hud_view_checkbox_row(dc_tr, tr_w, clay.rc_var_rows[vi].top + sy,
+                                           is_act ? true : (is_all_mode && zupather_is_variant_visible(var_ids[vi])),
+                                           v_lbl, v_key, is_dark, th);
             }
         }
 
@@ -3031,7 +3041,8 @@ void render_element_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
         char fr_txt[32];
         if (g_has_frog) {
-            snprintf(fr_txt, sizeof(fr_txt), "Frog: %d,%d", g_frog_gx, g_frog_gy);
+            int _efx = g_frog_gx, _efy = g_frog_gy; zupather_get_effective_frog(&_efx, &_efy);
+            snprintf(fr_txt, sizeof(fr_txt), "Frog: %d,%d", _efx, _efy);
         } else {
             snprintf(fr_txt, sizeof(fr_txt), "Frog: Not Set");
         }
@@ -4304,39 +4315,48 @@ void sync_all_zr_diff_edits_from_state(void) {
     }
 }
 
-void sync_all_map_attr_edits_from_state(void) {
-    if (g_edit_preview_ball_speed && GetFocus() != g_edit_preview_ball_speed) {
+void sync_all_map_attr_edits_from_state_force(bool force) {
+    ZpEffectiveMapAttrs eff;
+    zupather_get_effective_map_attrs(&eff);
+    bool prev_sync = g_in_map_attr_sync;
+    g_in_map_attr_sync = true;
+    if (g_edit_preview_ball_speed && (force || GetFocus() != g_edit_preview_ball_speed)) {
         sync_preview_ball_speed_edit_box();
     }
-    if (g_edit_preview_title && GetFocus() != g_edit_preview_title) {
-        SetWindowTextA(g_edit_preview_title, g_canvas_title);
+    if (g_edit_preview_title && (force || GetFocus() != g_edit_preview_title)) {
+        SetWindowTextA(g_edit_preview_title, eff.dispname);
     }
-    if (g_edit_map_skullrot && GetFocus() != g_edit_map_skullrot) {
+    if (g_edit_map_skullrot && (force || GetFocus() != g_edit_map_skullrot)) {
         char buf[32];
-        snprintf(buf, sizeof(buf), "%.1f", g_map_skullrot);
+        snprintf(buf, sizeof(buf), "%.1f", eff.skullrot);
         SetWindowTextA(g_edit_map_skullrot, buf);
     }
-    if (g_edit_dev_curvecolor && GetFocus() != g_edit_dev_curvecolor) {
-        SetWindowTextA(g_edit_dev_curvecolor, g_dev_curvecolor);
+    if (g_edit_dev_curvecolor && (force || GetFocus() != g_edit_dev_curvecolor)) {
+        SetWindowTextA(g_edit_dev_curvecolor, eff.curvecolor);
     }
-    if (g_edit_dev_bgcolor && GetFocus() != g_edit_dev_bgcolor) {
-        SetWindowTextA(g_edit_dev_bgcolor, g_dev_bgcolor);
+    if (g_edit_dev_bgcolor && (force || GetFocus() != g_edit_dev_bgcolor)) {
+        SetWindowTextA(g_edit_dev_bgcolor, eff.bgcolor);
     }
-    if (g_edit_dev_huerot && GetFocus() != g_edit_dev_huerot) {
+    if (g_edit_dev_huerot && (force || GetFocus() != g_edit_dev_huerot)) {
         char buf[32];
-        snprintf(buf, sizeof(buf), "%.1f", g_dev_huerot);
+        snprintf(buf, sizeof(buf), "%.1f", eff.huerot);
         SetWindowTextA(g_edit_dev_huerot, buf);
     }
-    if (g_edit_dev_treasurefreq && GetFocus() != g_edit_dev_treasurefreq) {
+    if (g_edit_dev_treasurefreq && (force || GetFocus() != g_edit_dev_treasurefreq)) {
         char buf[32];
-        snprintf(buf, sizeof(buf), "%d", g_dev_treasurefreq);
+        snprintf(buf, sizeof(buf), "%d", eff.treasurefreq);
         SetWindowTextA(g_edit_dev_treasurefreq, buf);
     }
-    if (g_edit_dev_partime && GetFocus() != g_edit_dev_partime) {
+    if (g_edit_dev_partime && (force || GetFocus() != g_edit_dev_partime)) {
         char buf[32];
-        snprintf(buf, sizeof(buf), "%d", g_dev_partime);
+        snprintf(buf, sizeof(buf), "%d", eff.partime);
         SetWindowTextA(g_edit_dev_partime, buf);
     }
+    g_in_map_attr_sync = prev_sync;
+}
+
+void sync_all_map_attr_edits_from_state(void) {
+    sync_all_map_attr_edits_from_state_force(false);
 }
 
 MapAttrHitTarget hit_test_map_attr_hud(int rel_x, int rel_y, int tr_w) {
@@ -4417,6 +4437,20 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         get_level_progression_id(eff_paths, g_level_difficulty, prog_id, sizeof(prog_id));
     }
 
+    ZpEffectiveMapAttrs eff;
+    zupather_get_effective_map_attrs(&eff);
+    int eff_fgx = g_frog_gx, eff_fgy = g_frog_gy;
+    zupather_get_effective_frog(&eff_fgx, &eff_fgy);
+    int vis_coins = 0, vis_cutouts = 0, vis_sprites = 0;
+    for (int i = 0; i < g_treasure_point_count; ++i) if (zupather_is_coin_visible(i)) vis_coins++;
+    for (int i = 0; i < g_cutout_count; ++i) if (zupather_is_cutout_visible(i)) vis_cutouts++;
+    for (int i = 0; i < g_sprite_count; ++i) if (zupather_is_sprite_visible(i)) vis_sprites++;
+    const char *eff_bg_name = eff.is_space
+        ? "nebula1 (Space)"
+        : ((g_has_variant_bg_override && g_variant_bg_override_img.filename[0])
+           ? g_variant_bg_override_img.filename
+           : (g_canvas_img.filename[0] ? g_canvas_img.filename : "None"));
+
     uint64_t state_hash = 14695981039346656037ULL;
     bool thumb_drag = (g_is_dragging_prev_info_thumb || g_is_dragging_prev_info_bg);
     fnv1a_mix_bytes(&state_hash, &rc_tr, sizeof(rc_tr));
@@ -4430,38 +4464,27 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
     fnv1a_mix_bytes(&state_hash, &g_animate_media, sizeof(g_animate_media));
     fnv1a_mix_bytes(&state_hash, &g_level_preview_active, sizeof(g_level_preview_active));
     fnv1a_mix_bytes(&state_hash, &g_preview_ball_speed, sizeof(g_preview_ball_speed));
-    fnv1a_mix_bytes(&state_hash, &g_map_has_skullrot, sizeof(g_map_has_skullrot));
-    fnv1a_mix_bytes(&state_hash, &g_map_skullrot, sizeof(g_map_skullrot));
-    fnv1a_mix_bytes(&state_hash, &g_map_is_space, sizeof(g_map_is_space));
+    fnv1a_mix_bytes(&state_hash, &eff, sizeof(eff));
     fnv1a_mix_bytes(&state_hash, &g_has_frog, sizeof(g_has_frog));
-    fnv1a_mix_bytes(&state_hash, &g_frog_gx, sizeof(g_frog_gx));
-    fnv1a_mix_bytes(&state_hash, &g_frog_gy, sizeof(g_frog_gy));
+    fnv1a_mix_str(&state_hash, g_active_edit_variant);
+    fnv1a_mix_bytes(&state_hash, &eff_fgx, sizeof(eff_fgx));
+    fnv1a_mix_bytes(&state_hash, &eff_fgy, sizeof(eff_fgy));
+    fnv1a_mix_bytes(&state_hash, &vis_coins, sizeof(vis_coins));
     fnv1a_mix_bytes(&state_hash, &g_treasure_point_count, sizeof(g_treasure_point_count));
     fnv1a_mix_bytes(&state_hash, &g_path_count, sizeof(g_path_count));
+    fnv1a_mix_bytes(&state_hash, &vis_cutouts, sizeof(vis_cutouts));
     fnv1a_mix_bytes(&state_hash, &g_cutout_count, sizeof(g_cutout_count));
+    fnv1a_mix_bytes(&state_hash, &vis_sprites, sizeof(vis_sprites));
     fnv1a_mix_bytes(&state_hash, &g_sprite_count, sizeof(g_sprite_count));
     fnv1a_mix_bytes(&state_hash, &g_canvas_w, sizeof(g_canvas_w));
     fnv1a_mix_bytes(&state_hash, &g_canvas_h, sizeof(g_canvas_h));
     fnv1a_mix_bytes(&state_hash, &g_level_difficulty, sizeof(g_level_difficulty));
-    fnv1a_mix_bytes(&state_hash, &g_dev_has_drawcurve, sizeof(g_dev_has_drawcurve));
-    fnv1a_mix_bytes(&state_hash, &g_dev_has_drawtunnels, sizeof(g_dev_has_drawtunnels));
-    fnv1a_mix_bytes(&state_hash, &g_dev_has_curvecolor, sizeof(g_dev_has_curvecolor));
-    fnv1a_mix_bytes(&state_hash, &g_dev_has_bgcolor, sizeof(g_dev_has_bgcolor));
-    fnv1a_mix_bytes(&state_hash, &g_dev_has_destroyall, sizeof(g_dev_has_destroyall));
-    fnv1a_mix_bytes(&state_hash, &g_dev_has_huerot, sizeof(g_dev_has_huerot));
-    fnv1a_mix_bytes(&state_hash, &g_dev_has_treasurefreq, sizeof(g_dev_has_treasurefreq));
-    fnv1a_mix_bytes(&state_hash, &g_dev_has_partime, sizeof(g_dev_has_partime));
-    fnv1a_mix_bytes(&state_hash, &g_dev_huerot, sizeof(g_dev_huerot));
-    fnv1a_mix_bytes(&state_hash, &g_dev_treasurefreq, sizeof(g_dev_treasurefreq));
-    fnv1a_mix_bytes(&state_hash, &g_dev_partime, sizeof(g_dev_partime));
     fnv1a_mix_bytes(&state_hash, &thumb_drag, sizeof(thumb_drag));
     fnv1a_mix_str(&state_hash, g_canvas_name);
     fnv1a_mix_str(&state_hash, g_canvas_folder);
-    fnv1a_mix_str(&state_hash, g_canvas_title);
-    fnv1a_mix_str(&state_hash, g_canvas_img.filename);
+    fnv1a_mix_str(&state_hash, eff.dispname);
+    fnv1a_mix_str(&state_hash, eff_bg_name);
     fnv1a_mix_str(&state_hash, prog_id);
-    fnv1a_mix_str(&state_hash, g_dev_curvecolor);
-    fnv1a_mix_str(&state_hash, g_dev_bgcolor);
 
     bool need_edit_resync = false;
     if (!g_hud_preview_info_collapsed) {
@@ -4628,11 +4651,17 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         }
         get_map_attr_hud_layout(&box_y, &skull_y, &space_y, &sep3_y, &sum_y, &sep4_y, &dev_y, dev_items, NULL);
 
-        /* Row 2: Level Title Section (dispname) - Full Width Realtime Edit */
+        /* Row 2: Level Title Section (dispname) - Full Width Realtime Edit (Per-Skin Aware) */
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, th->text_accent_blue);
         RECT rc_lbl_title = { 8, sep2_y + 4 + sy, tr_w - 8, sep2_y + 22 + sy };
-        DrawTextA(dc_tr, "Level Title (dispname):", -1, &rc_lbl_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        char title_hdr[128];
+        if (eff.is_skin_mode) {
+            snprintf(title_hdr, sizeof(title_hdr), "Level Title (dispname) [%s]:", g_active_edit_variant);
+        } else {
+            snprintf(title_hdr, sizeof(title_hdr), "Level Title (dispname):");
+        }
+        DrawTextA(dc_tr, title_hdr, -1, &rc_lbl_title, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 
         RECT rc_title_box = { 8, box_y + sy, tr_w - 8, box_y + 24 + sy };
         FillRect(dc_tr, &rc_title_box, br_input);
@@ -4644,10 +4673,10 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
             rc_tr.top + 23, rc_tr.bottom);
 
         /* Row 3: Skull Rotation (skullrot) */
-        draw_hud_checkbox(dc_tr, 8, skull_y + 3 + sy, g_map_has_skullrot, is_dark, th->text_accent_blue);
+        draw_hud_checkbox(dc_tr, 8, skull_y + 3 + sy, eff.has_skullrot, is_dark, th->text_accent_blue);
 
         SelectObject(dc_tr, g_font_primary_bold);
-        SetTextColor(dc_tr, g_map_has_skullrot ? th->text_primary : th->text_secondary);
+        SetTextColor(dc_tr, eff.has_skullrot ? th->text_primary : th->text_secondary);
         RECT rc_lbl_skull = { 26, skull_y + 2 + sy, tr_w - 76, skull_y + 20 + sy };
         DrawTextA(dc_tr, "Skull Rotation:", -1, &rc_lbl_skull, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
@@ -4655,25 +4684,25 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         FillRect(dc_tr, &rc_skull_box, br_input);
         FrameRect(dc_tr, &rc_skull_box, br_border);
 
-        if (!g_map_has_skullrot) {
+        if (!eff.has_skullrot) {
             SelectObject(dc_tr, g_font_mono_regular);
             SetTextColor(dc_tr, th->text_secondary);
             RECT rc_sk_txt = { tr_w - 68, skull_y + 1 + sy, tr_w - 10, skull_y + 21 + sy };
             DrawTextA(dc_tr, "Auto", -1, &rc_sk_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         }
-        position_hud_edit_control(g_edit_map_skullrot, g_map_has_skullrot,
+        position_hud_edit_control(g_edit_map_skullrot, eff.has_skullrot,
             rc_tr.left + tr_w - 69, rc_tr.top + skull_y + 1 + sy, 60, 20,
             rc_tr.top + 23, rc_tr.bottom);
 
         /* Row 4: Space (Cosmic Arena) - Special Distinct Styling */
         COLORREF space_accent = is_dark ? RGB(180, 110, 255) : RGB(130, 45, 215);
-        draw_hud_checkbox(dc_tr, 8, space_y + 3 + sy, g_map_is_space, is_dark, space_accent);
+        draw_hud_checkbox(dc_tr, 8, space_y + 3 + sy, eff.is_space, is_dark, space_accent);
 
         RECT rc_space_badge = { 26, space_y + sy, tr_w - 8, space_y + 22 + sy };
-        COLORREF bg_space = is_dark ? (g_map_is_space ? RGB(56, 32, 78) : RGB(34, 26, 46))
-                                    : (g_map_is_space ? RGB(232, 218, 255) : RGB(245, 240, 252));
-        COLORREF bdr_space = is_dark ? (g_map_is_space ? RGB(200, 140, 255) : RGB(100, 70, 140))
-                                     : (g_map_is_space ? RGB(150, 80, 230) : RGB(180, 160, 210));
+        COLORREF bg_space = is_dark ? (eff.is_space ? RGB(56, 32, 78) : RGB(34, 26, 46))
+                                    : (eff.is_space ? RGB(232, 218, 255) : RGB(245, 240, 252));
+        COLORREF bdr_space = is_dark ? (eff.is_space ? RGB(200, 140, 255) : RGB(100, 70, 140))
+                                     : (eff.is_space ? RGB(150, 80, 230) : RGB(180, 160, 210));
         HBRUSH br_sp = CreateSolidBrush(bg_space);
         HPEN pen_sp = CreatePen(PS_SOLID, 1, bdr_space);
         HBRUSH old_sp_b = (HBRUSH)SelectObject(dc_tr, br_sp);
@@ -4685,8 +4714,8 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         DeleteObject(pen_sp);
 
         SelectObject(dc_tr, g_font_primary_bold);
-        SetTextColor(dc_tr, is_dark ? (g_map_is_space ? RGB(230, 195, 255) : RGB(190, 160, 230))
-                                    : (g_map_is_space ? RGB(100, 25, 175) : RGB(120, 60, 180)));
+        SetTextColor(dc_tr, is_dark ? (eff.is_space ? RGB(230, 195, 255) : RGB(190, 160, 230))
+                                    : (eff.is_space ? RGB(100, 25, 175) : RGB(120, 60, 180)));
         DrawTextA(dc_tr, " * Scrolling Nebula (space)", -1, &rc_space_badge, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
 
         /* Separator 3 */
@@ -4705,32 +4734,40 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         } info_items[8];
 
         if (g_has_frog) {
-            snprintf(info_items[0].val, sizeof(info_items[0].val), "X: %d, Y: %d", g_frog_gx, g_frog_gy);
+            snprintf(info_items[0].val, sizeof(info_items[0].val), "X: %d, Y: %d", eff_fgx, eff_fgy);
         } else {
             snprintf(info_items[0].val, sizeof(info_items[0].val), "Not Placed");
         }
         info_items[0].label = "Frog Center:";
 
-        snprintf(info_items[1].val, sizeof(info_items[1].val), "%d", g_treasure_point_count);
+        if (eff.is_skin_mode && vis_coins != g_treasure_point_count) {
+            snprintf(info_items[1].val, sizeof(info_items[1].val), "%d / %d", vis_coins, g_treasure_point_count);
+        } else {
+            snprintf(info_items[1].val, sizeof(info_items[1].val), "%d", g_treasure_point_count);
+        }
         info_items[1].label = "Treasure Coins:";
 
         snprintf(info_items[2].val, sizeof(info_items[2].val), "%d / 10 paths", g_path_count);
         info_items[2].label = "Curve Tracks:";
 
-        snprintf(info_items[3].val, sizeof(info_items[3].val), "%d tunnels", g_cutout_count);
+        if (eff.is_skin_mode && vis_cutouts != g_cutout_count) {
+            snprintf(info_items[3].val, sizeof(info_items[3].val), "%d / %d tunnels", vis_cutouts, g_cutout_count);
+        } else {
+            snprintf(info_items[3].val, sizeof(info_items[3].val), "%d tunnels", g_cutout_count);
+        }
         info_items[3].label = "Cutouts:";
 
-        snprintf(info_items[4].val, sizeof(info_items[4].val), "%d objects", g_sprite_count);
+        if (eff.is_skin_mode && vis_sprites != g_sprite_count) {
+            snprintf(info_items[4].val, sizeof(info_items[4].val), "%d / %d objects", vis_sprites, g_sprite_count);
+        } else {
+            snprintf(info_items[4].val, sizeof(info_items[4].val), "%d objects", g_sprite_count);
+        }
         info_items[4].label = "Sprites:";
 
         snprintf(info_items[5].val, sizeof(info_items[5].val), "%d x %d px", g_canvas_w, g_canvas_h);
         info_items[5].label = "Canvas Size:";
 
-        if (g_canvas_img.filename[0]) {
-            snprintf(info_items[6].val, sizeof(info_items[6].val), "%s", g_canvas_img.filename);
-        } else {
-            snprintf(info_items[6].val, sizeof(info_items[6].val), "None");
-        }
+        snprintf(info_items[6].val, sizeof(info_items[6].val), "%s", eff_bg_name);
         info_items[6].label = "Background:";
 
         {
@@ -4764,18 +4801,24 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
         SelectObject(dc_tr, g_font_primary_bold);
         SetTextColor(dc_tr, is_dark ? RGB(235, 160, 45) : RGB(195, 105, 15));
         RECT rc_lbl_dev = { 8, dev_y + sy, tr_w - 8, dev_y + 16 + sy };
-        DrawTextA(dc_tr, "Developer Attributes (Testing Kit):", -1, &rc_lbl_dev, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        char dev_hdr[128];
+        if (eff.is_skin_mode) {
+            snprintf(dev_hdr, sizeof(dev_hdr), "Developer Attributes [%s]:", g_active_edit_variant);
+        } else {
+            snprintf(dev_hdr, sizeof(dev_hdr), "Developer Attributes (Testing Kit):");
+        }
+        DrawTextA(dc_tr, dev_hdr, -1, &rc_lbl_dev, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 
         SelectObject(dc_tr, g_font_primary_regular);
         SetTextColor(dc_tr, th->text_secondary);
         RECT rc_sub_dev = { 8, dev_y + 16 + sy, tr_w - 8, dev_y + 30 + sy };
-        DrawTextA(dc_tr, "Optional variables for testing in Zuma", -1, &rc_sub_dev, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        DrawTextA(dc_tr, eff.is_skin_mode ? "Overrides saved only for this skin" : "Optional variables for testing in Zuma", -1, &rc_sub_dev, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         /* Dev Item 0: drawcurve */
         int y0 = dev_items[0] + sy;
-        draw_hud_checkbox(dc_tr, 8, y0 + 3, g_dev_has_drawcurve, is_dark, th->text_accent_blue);
+        draw_hud_checkbox(dc_tr, 8, y0 + 3, eff.has_drawcurve, is_dark, th->text_accent_blue);
         SelectObject(dc_tr, g_font_mono_bold);
-        SetTextColor(dc_tr, g_dev_has_drawcurve ? th->text_primary : th->text_secondary);
+        SetTextColor(dc_tr, eff.has_drawcurve ? th->text_primary : th->text_secondary);
         RECT rc_lbl_dc = { 26, y0 + 2, 110, y0 + 18 };
         DrawTextA(dc_tr, "drawcurve", -1, &rc_lbl_dc, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         SelectObject(dc_tr, g_font_primary_regular);
@@ -4785,9 +4828,9 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
         /* Dev Item 1: drawtunnels */
         int y1 = dev_items[1] + sy;
-        draw_hud_checkbox(dc_tr, 8, y1 + 3, g_dev_has_drawtunnels, is_dark, th->text_accent_blue);
+        draw_hud_checkbox(dc_tr, 8, y1 + 3, eff.has_drawtunnels, is_dark, th->text_accent_blue);
         SelectObject(dc_tr, g_font_mono_bold);
-        SetTextColor(dc_tr, g_dev_has_drawtunnels ? th->text_primary : th->text_secondary);
+        SetTextColor(dc_tr, eff.has_drawtunnels ? th->text_primary : th->text_secondary);
         RECT rc_lbl_dt = { 26, y1 + 2, 110, y1 + 18 };
         DrawTextA(dc_tr, "drawtunnels", -1, &rc_lbl_dt, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         SelectObject(dc_tr, g_font_primary_regular);
@@ -4797,51 +4840,51 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
         /* Dev Item 2: curvecolor */
         int y2 = dev_items[2] + sy;
-        draw_hud_checkbox(dc_tr, 8, y2 + 3, g_dev_has_curvecolor, is_dark, th->text_accent_blue);
+        draw_hud_checkbox(dc_tr, 8, y2 + 3, eff.has_curvecolor, is_dark, th->text_accent_blue);
         SelectObject(dc_tr, g_font_mono_bold);
-        SetTextColor(dc_tr, g_dev_has_curvecolor ? th->text_primary : th->text_secondary);
+        SetTextColor(dc_tr, eff.has_curvecolor ? th->text_primary : th->text_secondary);
         RECT rc_lbl_cc = { 26, y2 + 2, tr_w - 88, y2 + 18 };
         DrawTextA(dc_tr, "curvecolor:", -1, &rc_lbl_cc, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         RECT rc_cc_box = { tr_w - 82, y2, tr_w - 8, y2 + 22 };
         FillRect(dc_tr, &rc_cc_box, br_input);
         FrameRect(dc_tr, &rc_cc_box, br_border);
-        if (!g_dev_has_curvecolor) {
+        if (!eff.has_curvecolor) {
             SelectObject(dc_tr, g_font_mono_regular);
             SetTextColor(dc_tr, th->text_secondary);
             RECT rc_cc_txt = { tr_w - 80, y2 + 1, tr_w - 10, y2 + 21 };
-            DrawTextA(dc_tr, g_dev_curvecolor, -1, &rc_cc_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+            DrawTextA(dc_tr, eff.curvecolor, -1, &rc_cc_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         }
-        position_hud_edit_control(g_edit_dev_curvecolor, g_dev_has_curvecolor,
+        position_hud_edit_control(g_edit_dev_curvecolor, eff.has_curvecolor,
             rc_tr.left + tr_w - 81, rc_tr.top + y2 + 1, 72, 20,
             rc_tr.top + 23, rc_tr.bottom);
 
         /* Dev Item 3: bgcolor */
         int y3 = dev_items[3] + sy;
-        draw_hud_checkbox(dc_tr, 8, y3 + 3, g_dev_has_bgcolor, is_dark, th->text_accent_blue);
+        draw_hud_checkbox(dc_tr, 8, y3 + 3, eff.has_bgcolor, is_dark, th->text_accent_blue);
         SelectObject(dc_tr, g_font_mono_bold);
-        SetTextColor(dc_tr, g_dev_has_bgcolor ? th->text_primary : th->text_secondary);
+        SetTextColor(dc_tr, eff.has_bgcolor ? th->text_primary : th->text_secondary);
         RECT rc_lbl_bg = { 26, y3 + 2, tr_w - 88, y3 + 18 };
         DrawTextA(dc_tr, "bgcolor:", -1, &rc_lbl_bg, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         RECT rc_bg_box = { tr_w - 82, y3, tr_w - 8, y3 + 22 };
         FillRect(dc_tr, &rc_bg_box, br_input);
         FrameRect(dc_tr, &rc_bg_box, br_border);
-        if (!g_dev_has_bgcolor) {
+        if (!eff.has_bgcolor) {
             SelectObject(dc_tr, g_font_mono_regular);
             SetTextColor(dc_tr, th->text_secondary);
             RECT rc_bg_txt = { tr_w - 80, y3 + 1, tr_w - 10, y3 + 21 };
-            DrawTextA(dc_tr, g_dev_bgcolor, -1, &rc_bg_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
+            DrawTextA(dc_tr, eff.bgcolor, -1, &rc_bg_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         }
-        position_hud_edit_control(g_edit_dev_bgcolor, g_dev_has_bgcolor,
+        position_hud_edit_control(g_edit_dev_bgcolor, eff.has_bgcolor,
             rc_tr.left + tr_w - 81, rc_tr.top + y3 + 1, 72, 20,
             rc_tr.top + 23, rc_tr.bottom);
 
         /* Dev Item 4: destroyall */
         int y4 = dev_items[4] + sy;
-        draw_hud_checkbox(dc_tr, 8, y4 + 3, g_dev_has_destroyall, is_dark, th->text_accent_blue);
+        draw_hud_checkbox(dc_tr, 8, y4 + 3, eff.has_destroyall, is_dark, th->text_accent_blue);
         SelectObject(dc_tr, g_font_mono_bold);
-        SetTextColor(dc_tr, g_dev_has_destroyall ? th->text_primary : th->text_secondary);
+        SetTextColor(dc_tr, eff.has_destroyall ? th->text_primary : th->text_secondary);
         RECT rc_lbl_da = { 26, y4 + 2, 110, y4 + 18 };
         DrawTextA(dc_tr, "destroyall", -1, &rc_lbl_da, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         SelectObject(dc_tr, g_font_primary_regular);
@@ -4851,70 +4894,70 @@ void render_preview_hud(HDC mem_dc, int client_w, int work_h, const ThemeColors 
 
         /* Dev Item 5: huerot */
         int y5 = dev_items[5] + sy;
-        draw_hud_checkbox(dc_tr, 8, y5 + 3, g_dev_has_huerot, is_dark, th->text_accent_blue);
+        draw_hud_checkbox(dc_tr, 8, y5 + 3, eff.has_huerot, is_dark, th->text_accent_blue);
         SelectObject(dc_tr, g_font_mono_bold);
-        SetTextColor(dc_tr, g_dev_has_huerot ? th->text_primary : th->text_secondary);
+        SetTextColor(dc_tr, eff.has_huerot ? th->text_primary : th->text_secondary);
         RECT rc_lbl_hr = { 26, y5 + 2, tr_w - 76, y5 + 18 };
         DrawTextA(dc_tr, "huerot (deg):", -1, &rc_lbl_hr, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         RECT rc_hr_box = { tr_w - 70, y5, tr_w - 8, y5 + 22 };
         FillRect(dc_tr, &rc_hr_box, br_input);
         FrameRect(dc_tr, &rc_hr_box, br_border);
-        if (!g_dev_has_huerot) {
+        if (!eff.has_huerot) {
             SelectObject(dc_tr, g_font_mono_regular);
             SetTextColor(dc_tr, th->text_secondary);
             RECT rc_hr_txt = { tr_w - 68, y5 + 1, tr_w - 10, y5 + 21 };
             char hr_buf[32];
-            snprintf(hr_buf, sizeof(hr_buf), "%.1f", g_dev_huerot);
+            snprintf(hr_buf, sizeof(hr_buf), "%.1f", eff.huerot);
             DrawTextA(dc_tr, hr_buf, -1, &rc_hr_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         }
-        position_hud_edit_control(g_edit_dev_huerot, g_dev_has_huerot,
+        position_hud_edit_control(g_edit_dev_huerot, eff.has_huerot,
             rc_tr.left + tr_w - 69, rc_tr.top + y5 + 1, 60, 20,
             rc_tr.top + 23, rc_tr.bottom);
 
         /* Dev Item 6: treasurefreq */
         int y6 = dev_items[6] + sy;
-        draw_hud_checkbox(dc_tr, 8, y6 + 3, g_dev_has_treasurefreq, is_dark, th->text_accent_blue);
+        draw_hud_checkbox(dc_tr, 8, y6 + 3, eff.has_treasurefreq, is_dark, th->text_accent_blue);
         SelectObject(dc_tr, g_font_mono_bold);
-        SetTextColor(dc_tr, g_dev_has_treasurefreq ? th->text_primary : th->text_secondary);
+        SetTextColor(dc_tr, eff.has_treasurefreq ? th->text_primary : th->text_secondary);
         RECT rc_lbl_tf = { 26, y6 + 2, tr_w - 76, y6 + 18 };
         DrawTextA(dc_tr, "treasurefreq:", -1, &rc_lbl_tf, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         RECT rc_tf_box = { tr_w - 70, y6, tr_w - 8, y6 + 22 };
         FillRect(dc_tr, &rc_tf_box, br_input);
         FrameRect(dc_tr, &rc_tf_box, br_border);
-        if (!g_dev_has_treasurefreq) {
+        if (!eff.has_treasurefreq) {
             SelectObject(dc_tr, g_font_mono_regular);
             SetTextColor(dc_tr, th->text_secondary);
             RECT rc_tf_txt = { tr_w - 68, y6 + 1, tr_w - 10, y6 + 21 };
             char tf_buf[32];
-            snprintf(tf_buf, sizeof(tf_buf), "%d", g_dev_treasurefreq);
+            snprintf(tf_buf, sizeof(tf_buf), "%d", eff.treasurefreq);
             DrawTextA(dc_tr, tf_buf, -1, &rc_tf_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         }
-        position_hud_edit_control(g_edit_dev_treasurefreq, g_dev_has_treasurefreq,
+        position_hud_edit_control(g_edit_dev_treasurefreq, eff.has_treasurefreq,
             rc_tr.left + tr_w - 69, rc_tr.top + y6 + 1, 60, 20,
             rc_tr.top + 23, rc_tr.bottom);
 
         /* Dev Item 7: partime */
         int y7 = dev_items[7] + sy;
-        draw_hud_checkbox(dc_tr, 8, y7 + 3, g_dev_has_partime, is_dark, th->text_accent_blue);
+        draw_hud_checkbox(dc_tr, 8, y7 + 3, eff.has_partime, is_dark, th->text_accent_blue);
         SelectObject(dc_tr, g_font_mono_bold);
-        SetTextColor(dc_tr, g_dev_has_partime ? th->text_primary : th->text_secondary);
+        SetTextColor(dc_tr, eff.has_partime ? th->text_primary : th->text_secondary);
         RECT rc_lbl_pt = { 26, y7 + 2, tr_w - 76, y7 + 18 };
         DrawTextA(dc_tr, "partime (sec):", -1, &rc_lbl_pt, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
 
         RECT rc_pt_box = { tr_w - 70, y7, tr_w - 8, y7 + 22 };
         FillRect(dc_tr, &rc_pt_box, br_input);
         FrameRect(dc_tr, &rc_pt_box, br_border);
-        if (!g_dev_has_partime) {
+        if (!eff.has_partime) {
             SelectObject(dc_tr, g_font_mono_regular);
             SetTextColor(dc_tr, th->text_secondary);
             RECT rc_pt_txt = { tr_w - 68, y7 + 1, tr_w - 10, y7 + 21 };
             char pt_buf[32];
-            snprintf(pt_buf, sizeof(pt_buf), "%d", g_dev_partime);
+            snprintf(pt_buf, sizeof(pt_buf), "%d", eff.partime);
             DrawTextA(dc_tr, pt_buf, -1, &rc_pt_txt, DT_SINGLELINE | DT_CENTER | DT_VCENTER);
         }
-        position_hud_edit_control(g_edit_dev_partime, g_dev_has_partime,
+        position_hud_edit_control(g_edit_dev_partime, eff.has_partime,
             rc_tr.left + tr_w - 69, rc_tr.top + y7 + 1, 60, 20,
             rc_tr.top + 23, rc_tr.bottom);
 

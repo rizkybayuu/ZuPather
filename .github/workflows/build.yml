@@ -3,10 +3,13 @@ name: Build ZuPather CI
 on:
   push:
     branches: [ "main" ]
-    tags: [ "v*" ]
   pull_request:
     branches: [ "main" ]
   workflow_dispatch:
+
+concurrency:
+  group: zupather-ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-windows-msvc:
@@ -264,7 +267,7 @@ jobs:
 
   build-macos:
     name: macOS - Cocoa/CoreGraphics App (arm64, macOS 11.0+)
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 15
     steps:
       - name: Checkout repository
@@ -286,10 +289,10 @@ jobs:
           codesign --verify --deep --strict "$APP"
           SHORT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
           echo "CFBundleShortVersionString=$SHORT_VER"
-          test "$SHORT_VER" = "0.7"
+          test "$SHORT_VER" = "0.7.1"
           VER_OUT="$("$BIN" --version)"
           echo "CLI --version: $VER_OUT"
-          test "$VER_OUT" = "ZuPather v0.7 (macOS arm64)"
+          test "$VER_OUT" = "ZuPather v0.7.1 (macOS arm64)"
 
       - name: Upload macOS App Artifact
         uses: actions/upload-artifact@v4
