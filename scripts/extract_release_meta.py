@@ -7,7 +7,8 @@ import re
 import sys
 
 RELEASE_SUBTITLES = {
-    "0.7": "macOS Native Support Restored (10.14-26), Cocoa Parity Fixes & 3-OS Desktop CI",
+    "0.7.2": "OS X 10.9 Mavericks Minimum Target & Cocoa Compatibility Alignment",
+    "0.7": "macOS Native Support Restored (10.9-26), Cocoa Parity Fixes & 3-OS Desktop CI",
     "0.6.1.2": "CCW Skull Rotation Engine Parity (Zuma Deluxe, ZuCompleluxe & Zuma's Revenge)",
     "0.6.1.1": "Portable GLIBC 2.35 Linux AppImage, Automated GLIBC CI Gate & Uniform Release Packaging",
     "0.6.1": "3D Rolling Balls, Uncapped Streaming WebP Export, Conflict-Free Shortcuts & Complete Views Settings",
@@ -89,7 +90,7 @@ def parse_changelog_section(changelog_path: str, tag: str):
         + "\n\n## Verification & Compatibility\n\n"
         + "- **Windows x86 (WinXP SP3+ / Vista / 7 / 10 / 11)**: Verified static MinGW-w64 PE32 build (`os=5.1 sub=5.1`) importing Windows system DLLs only (`0` external runtime DLL leaks), plus MSVC x64 validation.\n"
         + "- **Linux x86_64 (`ZuPather.AppImage`)**: Packaged as standalone AppImage (GTK3 / Cairo / PangoCairo / GdkPixbuf / libwebp / zstd, GLIBC <= 2.35) with SHA-256 verification and GPG/Sigstore support.\n"
-        + "- **macOS (`ZuPather.app`, Intel `x86_64` 10.14+ & Apple Silicon `arm64` 11.0+)**: Native Cocoa / CoreGraphics / CoreText / ImageIO app bundle with static/bundled `libwebp` + `libzstd`, `codesign --verify --deep --strict`, and zero Homebrew runtime refs.\n"
+        + "- **macOS (`ZuPather.app`, Intel `x86_64` 10.9+ & Apple Silicon `arm64` 11.0+)**: Native Cocoa / CoreGraphics / CoreText / ImageIO app bundle with static/bundled `libwebp` + `libzstd`, `codesign --verify --deep --strict`, and zero Homebrew runtime refs.\n"
         + "- **Engine Compatibility**: Tested for **Zuma Deluxe** (`v1.0.0.1` / `v1.1.0.0`), **ZuCompleluxe** (`zumawebploader.dll`, `zumawebpplayer.dll`, `zumaextraskin.dll`, `zumacolorblind.dll`, `zumablends.dll`), and **Zuma's Revenge** (`CURV v3-v15` `.dat` / `.txt`).\n\n"
         + "---\nDocumentation: [README.md](README.md) | [CHANGELOG.md](CHANGELOG.md) | [LICENSE.md](LICENSE.md) | [SECURITY.md](SECURITY.md)\n"
     )

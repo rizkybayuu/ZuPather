@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# ZuPather - macOS Build, Bundle & Package Script (macOS 10.14+ x86_64 / 11.0+ arm64)
+# ZuPather - macOS Build, Bundle & Package Script (macOS 10.9+ x86_64 / 11.0+ arm64)
 # Supports: --arm64, --x86_64, --universal, --minos <ver>, --deps-prefix <dir>
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-VERSION_TAG="${ZP_VERSION_TAG:-v0.7.1}"
+VERSION_TAG="${ZP_VERSION_TAG:-v0.7.2}"
 VERSION_NUM="${VERSION_TAG#v}"
 
 TARGET_MODE=""
@@ -58,7 +58,7 @@ if [ -z "$MINOS" ]; then
     if [ "$TARGET_MODE" = "arm64" ]; then
         MINOS="11.0"
     else
-        MINOS="10.14"
+        MINOS="10.9"
     fi
 fi
 

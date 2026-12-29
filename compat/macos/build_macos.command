@@ -17,7 +17,8 @@ echo "======================================================="
 
 # 1. Detect Architecture and Homebrew paths
 ARCH="$(uname -m)"
-echo "[INFO] Detected CPU Architecture: $ARCH"
+if [ "$ARCH" = "arm64" ]; then MINOS="11.0"; else MINOS="10.9"; fi
+echo "[INFO] Detected CPU Architecture: $ARCH (minOS=$MINOS)"
 
 BREW_PREFIX=""
 if [ -d "/opt/homebrew" ]; then
@@ -77,7 +78,7 @@ mkdir -p "$MACOS_DIR"
 mkdir -p "$RESOURCES_DIR"
 
 # 4. Generate Info.plist
-cat << 'EOF' > "$CONTENTS_DIR/Info.plist"
+cat << EOF > "$CONTENTS_DIR/Info.plist"
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -93,11 +94,11 @@ cat << 'EOF' > "$CONTENTS_DIR/Info.plist"
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.7</string>
+    <string>0.7.2</string>
     <key>CFBundleVersion</key>
-    <string>0.7</string>
+    <string>0.7.2</string>
     <key>LSMinimumSystemVersion</key>
-    <string>10.14</string>
+    <string>${MINOS}</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
@@ -140,6 +141,7 @@ fi
 echo "[COMPILING] Building native binary with Apple Clang..."
 
 clang -O2 \
+    -mmacosx-version-min="$MINOS" \
     -D__APPLE__ \
     -D_stricmp=strcasecmp \
     -D_strnicmp=strncasecmp \

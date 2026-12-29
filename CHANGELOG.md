@@ -5,6 +5,13 @@ All notable changes to the **ZuPather** level design suite will be documented in
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [v0.7.2] - 2026-12-29
+
+### Changed
+- Lowered Intel `x86_64` macOS minimum deployment target from `10.14` to **`10.9 Mavericks`** (`arm64` remains `11.0 Big Sur`).
+- Guarded `NSFontWeightMedium` (macOS 10.11+) in `compat/macos/win32_macos_user.m` with `@available(macOS 10.11, *)` fallback.
+- Added `-mmacosx-version-min` and updated `Info.plist` version (`0.7.2`) in `compat/macos/build_macos.command`.
+
 ## [v0.7.1] - 2026-12-29
 
 ### Added

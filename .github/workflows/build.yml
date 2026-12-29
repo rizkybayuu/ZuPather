@@ -289,10 +289,10 @@ jobs:
           codesign --verify --deep --strict "$APP"
           SHORT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
           echo "CFBundleShortVersionString=$SHORT_VER"
-          test "$SHORT_VER" = "0.7.1"
+          test "$SHORT_VER" = "0.7.2"
           VER_OUT="$("$BIN" --version)"
           echo "CLI --version: $VER_OUT"
-          test "$VER_OUT" = "ZuPather v0.7.1 (macOS arm64)"
+          test "$VER_OUT" = "ZuPather v0.7.2 (macOS arm64)"
 
       - name: Upload macOS App Artifact
         uses: actions/upload-artifact@v4

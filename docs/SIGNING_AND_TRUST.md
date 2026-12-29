@@ -59,10 +59,10 @@ Submit every release `.exe` at **Microsoft Security Intelligence**: <https://www
    sha256sum -c SHA256SUMS.txt
    gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
    cosign verify-blob \
-     --bundle ZuPather-v0.7.1-linux-x86_64-64bit.tar.gz.sigstore.json \
+     --bundle ZuPather-v0.7.2-linux-x86_64-64bit.tar.gz.sigstore.json \
      --certificate-oidc-issuer https://gitlab.com \
      --certificate-identity-regexp "^https://gitlab\.com/rizkybayuu/ZuPather//" \
-     ZuPather-v0.7.1-linux-x86_64-64bit.tar.gz
+     ZuPather-v0.7.2-linux-x86_64-64bit.tar.gz
    ```
 3. Optional **Free Official Linux Store**: submit a **Flatpak** manifest referencing the public source repository to **Flathub** (<https://flathub.org/>) so desktop software centers (GNOME Software / KDE Discover) install verified signed builds automatically.
 
@@ -70,7 +70,7 @@ Submit every release `.exe` at **Microsoft Security Intelligence**: <https://www
 
 ## 4. macOS Trust (`ZuPather-<tag>-macos-<arch>-64bit.tar.gz` & Ad-hoc Signing)
 
-Official macOS releases (`ZuPather.app` for **macOS 10.14+ Intel `x86_64`** and **macOS 11.0+ Apple Silicon `arm64`** through **macOS 26 Tahoe**) are built reproducibly via `compat/macos/build_macos.sh` with strict `otool -L` standalone dependency verification and signed locally with an **ad-hoc signature** (`codesign --force --deep --sign -`; Apple Developer ID notarization is not yet configured).
+Official macOS releases (`ZuPather.app` for **macOS 10.9+ Intel `x86_64`** and **macOS 11.0+ Apple Silicon `arm64`** through **macOS 26 Tahoe**) are built reproducibly via `compat/macos/build_macos.sh` with strict `otool -L` standalone dependency verification and signed locally with an **ad-hoc signature** (`codesign --force --deep --sign -`; Apple Developer ID notarization is not yet configured).
 
 Verify downloaded macOS bundles locally:
 ```bash

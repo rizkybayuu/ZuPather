@@ -11,7 +11,7 @@
 - **`compat/windows/`**:
   - Windows XP SP3 compatibility shims (`win32_xp_compat.c`) and embedded BearSSL TLS 1.2 + WinInet fallback HTTP client (`win32_tls12_http.c`, `win32_tls12_http.h`, `win32_tls12_trust_anchors.h`) used by the auto-updater on legacy Windows systems.
 - **`compat/macos/`**:
-  - Native Cocoa / CoreGraphics / CoreText / ImageIO shim (`win32_macos_gdi.m`, `win32_macos_user.m`, `win32_macos_io.m`) supporting `macOS 10.14+` (`x86_64`) and `macOS 11.0+` (`arm64` up to `macOS 26 Tahoe`).
+  - Native Cocoa / CoreGraphics / CoreText / ImageIO shim (`win32_macos_gdi.m`, `win32_macos_user.m`, `win32_macos_io.m`) supporting `OS X 10.9 Mavericks+` (`x86_64`) and `macOS 11.0+` (`arm64` up to `macOS 26 Tahoe`).
   - Automated CMake bundle packager (`build_macos.sh`) and legacy direct Clang launcher (`build_macos.command`) outputting `compat/macos/build/ZuPather.app` and `ZuPather-<tag>-macos-<arch>-64bit.tar.gz`.
 
 ## Build & Staging Layout (Aligned with ZuCompleluxe)

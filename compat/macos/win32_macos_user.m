@@ -485,7 +485,12 @@ static BOOL zp_macos_clear_listbox_hover(HWND parent, HWND except) {
     BOOL dark = (g_current_theme == THEME_DARK);
     NSColor *fg = dark ? [NSColor colorWithCalibratedRed:226/255.0 green:232/255.0 blue:240/255.0 alpha:1.0]
                        : [NSColor colorWithCalibratedRed:30/255.0 green:36/255.0 blue:48/255.0 alpha:1.0];
-    NSFont *font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+    NSFont *font;
+    if (@available(macOS 10.11, *)) {
+        font = [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium];
+    } else {
+        font = [NSFont systemFontOfSize:12.5];
+    }
     return @{ NSFontAttributeName: font, NSForegroundColorAttributeName: fg };
 }
 
@@ -3607,7 +3612,7 @@ extern void load_zuma_config(void);
 extern bool zupather_show_crash_report_from_file(const char *log_path);
 
 #ifndef ZP_MACOS_VERSION_STR
-#define ZP_MACOS_VERSION_STR "v0.7.1"
+#define ZP_MACOS_VERSION_STR "v0.7.2"
 #endif
 
 int main(int argc, char **argv) {
