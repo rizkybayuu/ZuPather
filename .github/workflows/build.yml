@@ -267,8 +267,8 @@ jobs:
 
   build-macos:
     name: macOS - Cocoa/CoreGraphics App (arm64, macOS 11.0+)
-    runs-on: macos-15
-    timeout-minutes: 15
+    runs-on: macos-14
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
