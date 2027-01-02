@@ -4,7 +4,9 @@
 > **Target Game:** *Zuma Deluxe* v1.0.0.1 & *ZuCompleluxe* Multi-Curve Framework  
 > **Project Scope:** High-Precision Vector Path Editor, Asset Composer & Direct-to-Engine Exporter  
 > **Core Language:** Pure C (C11 / Win32 GDI, Linux GTK3/Cairo & macOS Cocoa/CoreGraphics)  
+> **Repositories:** [GitHub](https://github.com/rizkybayuu/ZuPather) | [GitLab](https://gitlab.com/rizkybayuu/ZuPather)  
 > **Website:** [rizkybayuu.github.io/projects/ZuPather](https://rizkybayuu.github.io/projects/ZuPather)  
+> **Community Discord:** [discord.gg/8cgTdExQUJ](https://discord.gg/8cgTdExQUJ)  
 > **Changelog:** [CHANGELOG.md](CHANGELOG.md)  
 > **Security & Signing Policy:** [SECURITY.md](SECURITY.md)  
 > **License:** [LICENSE.md](LICENSE.md) (GNU GPLv3)
@@ -209,6 +211,37 @@ ZuPather/
 
 ---
 
+## Download & Installation Instructions
+
+ZuPather is a **desktop-only** application (**Windows**, **Linux**, and **macOS** -- no Android or iOS build). Download prebuilt releases from [GitHub Releases](https://github.com/rizkybayuu/ZuPather/releases) or [GitLab Releases](https://gitlab.com/rizkybayuu/ZuPather/-/releases).
+
+### Option 1 (Recommended): Install via ZuLauncher (Desktop)
+1. Install [**ZuLauncher**](https://github.com/rizkybayuu/ZuLauncher/releases) (`v0.2.3+`) on Windows, Linux, or macOS.
+2. Open your *Zuma Deluxe* folder inside ZuLauncher and launch the **ZuPather** wizard to download and manage ZuPather automatically.
+
+### Option 2: Standalone Installation
+
+- **Windows (`Windows XP SP3+`, `x86` / `x64`):**
+  1. Download and extract **`ZuPather-v0.7.2-windows-x86-32bit.zip`**.
+  2. Run **`ZuPather.exe`** directly (no installer, Python, Qt, or .NET runtime required).
+  3. Select your *Zuma Deluxe* folder inside ZuPather to preview balls/skins, edit curves/layouts, and export levels safely (with automatic `levels.xml.bak` backups).
+- **Linux (`x86_64`, `GLIBC 2.35+`):**
+  ```bash
+  tar -xzf ZuPather-v0.7.2-linux-x86_64-64bit.tar.gz
+  chmod +x ZuPather.AppImage
+  ./ZuPather.AppImage
+  ```
+  On first launch, `ZuPather.AppImage` automatically registers desktop and icon entries under `~/.local/share/`.
+- **macOS (`OS X 10.9+` Intel `x86_64` / `macOS 11.0+` Apple Silicon `arm64`):**
+  1. Extract **`ZuPather-v0.7.2-macos-<arch>-64bit.tar.gz`** and move `ZuPather.app` to `/Applications` (or any folder).
+  2. Clear quarantine for the ad-hoc signed bundle on first launch:
+     ```bash
+     xattr -dr com.apple.quarantine ZuPather.app
+     ```
+  3. Open `ZuPather.app` and link your *Zuma Deluxe* folder.
+
+---
+
 ## Build Instructions
 
 ZuPather builds out-of-the-box on both Windows and Linux using native compilers without external dependencies.
@@ -329,6 +362,8 @@ ZuPather links and utilizes the following verified open-source libraries and typ
 
 Full policy and OS trust verification instructions are documented in [SECURITY.md](SECURITY.md) and [docs/SIGNING_AND_TRUST.md](docs/SIGNING_AND_TRUST.md).
 
+- **GPG Signing Key Fingerprint:** `6CC86944895CFB3EFF3BE21553A09B141189CCAA`
+
 | Platform | Artifact | Signature Authority & Scheme | Fingerprint / Verification Command |
 | :--- | :--- | :--- | :--- |
 | **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-v0.7.2-windows-x86-32bit.zip` (`ZuPather.exe`) | **Planned:** SignPath Foundation HSM Authenticode (*pending re-application, currently unsigned*); **Active:** SHA-256 + GPG2 `.asc` | `gpg --import KEYS.asc && gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt` *(future: `Get-AuthenticodeSignature .\ZuPather.exe`)* |
@@ -339,6 +374,16 @@ Full policy and OS trust verification instructions are documented in [SECURITY.m
 - **Official AppImage & Auto-Desktop Integration:** `ZuPather.AppImage` automatically registers `~/.local/share/applications/zupather.desktop` and `~/.local/share/icons/hicolor/256x256/apps/zupather.png` on launch, and verifies `ELF64` + `AI\x02` headers before atomic POSIX self-updates.
 - **Self-Contained macOS App Bundle:** `compat/macos/build_macos.sh` enforces strict `otool -L` auditing and ad-hoc signing across `Contents/MacOS/ZuPather` and any bundled `Contents/Frameworks/*.dylib`.
 - **Zero Telemetry & Clean-Room Only:** Zero bundled commercial game files, zero external credential reading, zero ad/analytics SDKs.
+
+---
+
+## Community & Related Projects
+
+- **Discord Community:** [discord.gg/8cgTdExQUJ](https://discord.gg/8cgTdExQUJ)
+- **ZuLauncher (Multi-Platform ModLoader):** [GitHub](https://github.com/rizkybayuu/ZuLauncher) | [GitLab](https://gitlab.com/rizkybayuu/ZuLauncher)
+- **ZuCompleluxe (Full Edition, 24 DLLs):** [GitHub](https://github.com/rizkybayuu/ZuCompleluxe) | [GitLab](https://gitlab.com/rizkybayuu/ZuCompleluxe) | [Website](https://rizkybayuu.github.io/projects/ZuCompleluxe)
+- **ZuCompleluxe Lite (20 DLLs, Zero WebP):** [GitHub](https://github.com/rizkybayuu/ZuCompleluxe-lite) | [GitLab](https://gitlab.com/rizkybayuu/ZuCompleluxe-lite)
+- **ZuLuxer (Zuma Luxor Enhanced, 18 DLLs):** [GitHub](https://github.com/rizkybayuu/ZuLuxer) | [GitLab](https://gitlab.com/rizkybayuu/ZuLuxer)
 
 ---
 
