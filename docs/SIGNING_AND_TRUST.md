@@ -15,7 +15,7 @@ Configure the following secrets/variables in **GitLab** (`Settings -> CI/CD -> V
 | `SIGNPATH_ORGANIZATION_ID` | Plain / Variable | Windows Authenticode | Organization GUID from `app.signpath.io` after approval |
 | `SIGNPATH_API_TOKEN` | Masked + Protected / Secret | Windows Authenticode | Submitter CI API token from SignPath |
 | `GPG_PRIVATE_KEY` | Masked + Protected | Linux `.asc` signatures | `gpg --export-secret-keys --armor <KEY_ID> \| base64 -w0` |
-| `GPG_KEY_ID` | Plain | Linux `.asc` signatures | 16-char or 40-char GPG key fingerprint |
+| `GPG_KEY_ID` | Plain | Linux `.asc` signatures | `6CC86944895CFB3EFF3BE21553A09B141189CCAA` |
 
 *(Note: Sigstore `cosign` keyless signing for Linux uses GitLab CI OIDC tokens automatically and requires no secret variables.)*
 
@@ -57,7 +57,7 @@ Submit every release `.exe` at **Microsoft Security Intelligence**: <https://www
 2. Publish your GPG public key (`KEYS.asc` from `gpg --export --armor <KEY_ID> > KEYS.asc`) on the repository/releases so Linux users can verify release downloads in `compat/linux/build/` offline:
    ```bash
    sha256sum -c SHA256SUMS.txt
-   gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+   gpg --import KEYS.asc && gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt  # Fingerprint: 6CC86944895CFB3EFF3BE21553A09B141189CCAA
    cosign verify-blob \
      --bundle ZuPather-v0.7.2-linux-x86_64-64bit.tar.gz.sigstore.json \
      --certificate-oidc-issuer https://gitlab.com \

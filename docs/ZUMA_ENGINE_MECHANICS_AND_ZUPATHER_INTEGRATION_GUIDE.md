@@ -1,7 +1,7 @@
 # Zuma Engine Mechanics & ZuPather Integration Master Specification
 
 > **Target Audience**: AI Coding Assistants, Engine Reverse Engineers, and Developers working on **ZuPather** (`ZuPather - Zuma Deluxe Path Maker`).
-> **Authority**: Sourced directly from decompiled vanilla `Zuma.exe` (PopCap Games v1.0.0.1) and the **ZuCompleluxe** native runtime hooks (`zumareshandler.dll`, `zumapriolayer.dll`, `zumawebpsprite.dll`, `zumaextrapath.dll`, `zumaextracolor.dll`).
+> **Authority**: Sourced directly from decompiled vanilla `Zuma.exe` (PopCap Games v1.0.0.1) and the **ZuCompleluxe** native runtime hooks (`zumareshandler.dll`, `zumapriority.dll`, `zumablends.dll`, `zumawebploader.dll`, `zumawebpplayer.dll`, `zumaoverlay.dll`, `zumaextracurve.dll`, `zumaextracolor.dll`).
 > **Goal**: Provide the complete engineering context, mathematical formulas, memory layout conventions, and UI implementation requirements so that ZuPather seamlessly mirrors Zuma Deluxe and ZuCompleluxe runtime behavior.
 
 ---
@@ -27,8 +27,8 @@ flowchart LR
     subgraph Runtime_Engine["ZuCompleluxe (PopCap Engine + Sidecars)"]
         EXE["Zuma.exe (PopCap SexyAppFramework Direct3D 7)"]
         ZRES["zumareshandler.dll (Resolution & UI Hooks)"]
-        ZPL["zumapriolayer.dll (33 Blend Modes & Pri Layer)"]
-        ZSP["zumawebpsprite.dll (WebP Animated Sprites)"]
+        ZPL["zumapriority.dll & zumablends.dll (Pri 0..20 & 33 Blends)"]
+        ZSP["zumawebploader.dll, zumawebpplayer.dll & zumaoverlay.dll"]
     end
 
     LE --> XML_Layout
@@ -159,10 +159,10 @@ A critical discovery in `Zuma.exe` reverse-engineering is the high-score renderi
 
 ---
 
-## 4. Sprite Layer 33 Blend Modes Engine (`zumapriolayer.dll`)
+## 4. Sprite Layer 33 Blend Modes Engine (`zumapriority.dll` & `zumablends.dll`)
 
 ### 4.1 The Technical Architecture
-Direct3D 7 fixed-function rendering cannot perform non-linear blending (like Overlay, Color Dodge, or Soft Light) without severe alpha haloing. In **ZuCompleluxe v0.6**, `modules/zumapriolayer.dll` intercepts sprite drawing calls, executes a non-blocking DirectDraw surface lock (`Lock(NULL, &desc, DDLOCK_WAIT, NULL)`), and computes pixel math directly on 32-bit ARGB framebuffer pixels.
+Direct3D 7 fixed-function rendering cannot perform non-linear blending (like Overlay, Color Dodge, or Soft Light) without severe alpha haloing. In **ZuCompleluxe** (`v0.7+`, replacing legacy monolithic `v0.6` `zumapriolayer`), `modules/zumapriority.dll` and `modules/zumablends.dll` intercepts sprite drawing calls, executes a non-blocking DirectDraw surface lock (`Lock(NULL, &desc, DDLOCK_WAIT, NULL)`), and computes pixel math directly on 32-bit ARGB framebuffer pixels.
 
 ### 4.2 Supported Blend Modes Reference Table
 ZuCompleluxe supports all **33 Serif Affinity / Photoshop** blend modes:
@@ -197,7 +197,7 @@ Any AI or developer working on **ZuPather** must implement the following tasks:
 ### Task 1: "Layout" Button in Top Toolbar (`zupather_ui.c`)
 - **Visual Location**: Place the "Layout" button (`g_btn_manage_layout`) immediately to the left of the "Map" button (`g_btn_manage_maps`).
 - **Geometry**: Height `26px`, dynamically calculated width matching font metrics (padding `16px`).
-- **Action**: Clicking "Layout" calls `show_layout_editor_dialog(g_hwnd_main)` from [`src/layout_editor.h`](file:///D:/Files/Project/Reverse%20Engineer/ZuPather%20-%20Zuma%20Deluxe%20Path%20Maker/src/layout_editor.h).
+- **Action**: Clicking "Layout" calls `show_layout_editor_dialog(g_hwnd_main)` from `src/layout_editor.h`.
 - **Keyboard Shortcut**: Register `Ctrl+L` or `Ctrl+Shift+L` to invoke the Layout Editor dialog.
 - **Visual Style**: Clean owner-drawn button matching the dark Aztec theme with active/hover feedback.
 
@@ -207,10 +207,10 @@ Any AI or developer working on **ZuPather** must implement the following tasks:
   ```xml
   <Sprite id="layer_aurora" x="0" y="0" pri="10" blend="screen" />
   ```
-- **Real-Time Canvas Blitter (`canvas_render.c`)**: Implement a 32-bit software blending routine in ZuPather's canvas engine matching the equations in [`ZUMA_OVERLAY_BLEND_MODES_SPECIFICATION.md`](file:///D:/Files/Project/Reverse%20Engineer/ZuPather%20-%20Zuma%20Deluxe%20Path%20Maker/docs/ZUMA_OVERLAY_BLEND_MODES_SPECIFICATION.md), so the preview canvas displays the true in-game visual look in real time.
+- **Real-Time Canvas Blitter (`canvas_render.c`)**: Implement a 32-bit software blending routine in ZuPather's canvas engine matching the equations in `ZUMA_OVERLAY_BLEND_MODES_SPECIFICATION.md`, so the preview canvas displays the true in-game visual look in real time.
 
 ### Task 3: 100% Visual Parity in Layout Editor (`src/layout_editor.c`)
-- Support all **17 sections** and **120 elements** listed in [`ZUMA_UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md`](file:///D:/Files/Project/Reverse%20Engineer/ZuPather%20-%20Zuma%20Deluxe%20Path%20Maker/docs/ZUMA_UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md).
+- Support all **17 sections** and **120 elements** listed in `ZUMA_UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md`.
 - **Multi-Resolution Preview**: Allow toggling preview between Canonical `640x480` (4:3) and Widescreen `1200x675` (HD Mode).
 - **Asset Loading Resolution Rule**: Always check `imagescustomres/<file>` first. If missing, fall back to `images/<file>` at **1:1 unscaled pixel dimensions**.
 - **Lossless XML Preservation**: When saving back to `properties/layout.xml`, preserve existing XML formatting, comments, and structure.

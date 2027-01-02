@@ -97,7 +97,7 @@ x_i = x_{i-1} + dx_i / 100.0,    y_i = y_{i-1} + dy_i / 100.0
 
 ### 3. Extended Hybrid `ZPV1` Unconstrained Float32 Trailer (Optional)
 
-At EOF of standard `.dat` binaries, ZuPather appends an unconstrained 32-bit floating-point trailer recognized natively by *ZuCompleluxe v0.6.2* (introduced `zumateleport.dll`) and *ZuCompleluxe v0.7+* (renamed to `zumapathattr.dll` & paired with `zumapriolayer.dll`):
+At EOF of standard `.dat` binaries, ZuPather appends an unconstrained 32-bit floating-point trailer recognized natively by *ZuCompleluxe v0.7+* (`zumapathattr.dll` & `zumapriority.dll`; originally introduced in v0.6.2):
 
 ```
 Offset       Type       Field        Description
@@ -114,11 +114,11 @@ Offset       Type       Field        Description
 
 ## Engine Compatibility Matrix
 
-| Feature / Dynamic | Zuma Deluxe Retail (2003) | ZuCompleluxe <= v0.6.1.4 | ZuCompleluxe v0.7+ (`zumapathattr.dll` & `zumapriolayer.dll`) |
+| Feature / Dynamic | Zuma Deluxe Retail (2003) | ZuCompleluxe <= v0.6.1.4 | ZuCompleluxe v0.7+ (`zumapathattr.dll`, `zumapriority.dll`, `zumablends.dll`) |
 | :--- | :--- | :--- | :--- |
 | **Active Curve Tracks** | Max 3 tracks | Max 3 tracks (or 4 with mod) | **Up to 10 active tracks** (`curve1` .. `curve10`) |
 | **Max Ball Spacing** | **40.6 px** (Clamped to vanilla limit) | 40.6 px (Clamped to vanilla limit) | **Dynamic Loose Spacing** (`>= 40.7 px` up to `57.5 px`; introduced in v0.6.2) |
-| **Portal Teleportation** | Unsupported (Falls back to max speed) | Unsupported (Falls back to max speed) | **Full Native Instant Portal Teleportation** (`+1.00`; introduced in v0.6.2 `zumateleport.dll`) |
+| **Portal Teleportation** | Unsupported (Falls back to max speed) | Unsupported (Falls back to max speed) | **Full Native Instant Portal Teleportation** (`+1.00`; `zumapathattr.dll`, introduced in v0.6.2) |
 | **Depth Priority Layers** | Tiers `0 .. 4` only (Heap overflow on `>= 5`) | Tiers `0 .. 4` only (v0.6: `0..20` for Sprites/Cutouts) | **Extended Tiers `0 .. 20`** (Balls, Shadows, Holes, Sparkles, Sprites & Cutouts) |
 | **Overlay Blend Modes** | 0 (Normal only) | Basic D3D7 Add/Multiply | **All 33 Affinity Blend Modes** (Zero-halo lock blending; introduced in v0.6) |
 | **Animated Backgrounds** | Static images only (`.jpg` / `.png`) | Static images only | **Multi-Frame Animated WebP** (`zumawebploader.dll` & `zumawebpplayer.dll`) |
@@ -363,6 +363,12 @@ ZuPather links and utilizes the following verified open-source libraries and typ
 Full policy and OS trust verification instructions are documented in [SECURITY.md](SECURITY.md) and [docs/SIGNING_AND_TRUST.md](docs/SIGNING_AND_TRUST.md).
 
 - **GPG Signing Key Fingerprint:** `6CC86944895CFB3EFF3BE21553A09B141189CCAA`
+- **Verify Release Checksums & Signature:**
+  ```bash
+  gpg --import KEYS.asc
+  sha256sum -c SHA256SUMS.txt
+  gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt
+  ```
 
 | Platform | Artifact | Signature Authority & Scheme | Fingerprint / Verification Command |
 | :--- | :--- | :--- | :--- |
@@ -374,6 +380,15 @@ Full policy and OS trust verification instructions are documented in [SECURITY.m
 - **Official AppImage & Auto-Desktop Integration:** `ZuPather.AppImage` automatically registers `~/.local/share/applications/zupather.desktop` and `~/.local/share/icons/hicolor/256x256/apps/zupather.png` on launch, and verifies `ELF64` + `AI\x02` headers before atomic POSIX self-updates.
 - **Self-Contained macOS App Bundle:** `compat/macos/build_macos.sh` enforces strict `otool -L` auditing and ad-hoc signing across `Contents/MacOS/ZuPather` and any bundled `Contents/Frameworks/*.dylib`.
 - **Zero Telemetry & Clean-Room Only:** Zero bundled commercial game files, zero external credential reading, zero ad/analytics SDKs.
+
+---
+
+## Documentation
+
+- **Path & Curve Specs**: [ZUMA_CURV_PATH_SPECIFICATION.md](docs/ZUMA_CURV_PATH_SPECIFICATION.md) | [ZUMA_CURV_ATTRIBUTE_MODE_DESIGN.md](docs/ZUMA_CURV_ATTRIBUTE_MODE_DESIGN.md)
+- **XML & Layout Specs**: [ZUMA_LAYOUT_XML_SPECIFICATION.md](docs/ZUMA_LAYOUT_XML_SPECIFICATION.md) | [ZUMA_LEVELS_XML_SPECIFICATION.md](docs/ZUMA_LEVELS_XML_SPECIFICATION.md) | [ZUMA_LAYOUT_EDITOR_PARITY_GUIDE.md](docs/ZUMA_LAYOUT_EDITOR_PARITY_GUIDE.md) | [ZUMA_UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md](docs/ZUMA_UNMAPPED_AND_EXTENDED_LAYOUT_ELEMENTS.md)
+- **Blend Modes & Engine Specs**: [ZUMA_OVERLAY_BLEND_MODES_SPECIFICATION.md](docs/ZUMA_OVERLAY_BLEND_MODES_SPECIFICATION.md) | [ZUMA_ENGINE_MECHANICS_AND_ZUPATHER_INTEGRATION_GUIDE.md](docs/ZUMA_ENGINE_MECHANICS_AND_ZUPATHER_INTEGRATION_GUIDE.md) | [ZUMA_EXE_DEEP_TRACE_AND_LAYOUT_SPECIFICATION.md](docs/ZUMA_EXE_DEEP_TRACE_AND_LAYOUT_SPECIFICATION.md)
+- **Ports & Trust**: [compat/ARCHITECTURE.md](compat/ARCHITECTURE.md) | [compat/linux/README.md](compat/linux/README.md) | [compat/macos/README.md](compat/macos/README.md) | [docs/SIGNING_AND_TRUST.md](docs/SIGNING_AND_TRUST.md) | [SECURITY.md](SECURITY.md)
 
 ---
 

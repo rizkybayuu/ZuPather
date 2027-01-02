@@ -2,7 +2,7 @@
 
 ## 1. Overview & Architectural Framework
 
-With the release of **ZuCompleluxe v0.6**, the Zuma Deluxe rendering architecture features an industry-standard 32-bit blending engine implemented in `modules/zumapriolayer.dll`. This engine provides 100% mathematical and visual parity with **Serif Affinity**, the **W3C Compositing and Blending Level 1/2 Specifications**, and **Adobe Photoshop**.
+With the release of **ZuCompleluxe v0.6**, the Zuma Deluxe rendering architecture features an industry-standard 32-bit blending engine implemented in `modules/zumablends.dll` and `modules/zumapriority.dll` (split from the original v0.6 module). This engine provides 100% mathematical and visual parity with **Serif Affinity**, the **W3C Compositing and Blending Level 1/2 Specifications**, and **Adobe Photoshop**.
 
 All **33 Affinity blending modes** are supported natively in full 32-bit ARGB/XRGB color space with zero visual artifacts, robust alpha compositing, and complete immunity to integer overflow or division-by-zero exceptions.
 
@@ -17,7 +17,7 @@ This document serves as the technical specification for:
 ### 2.1 The Direct3D 7 Limitation & DirectDraw Lock Pipeline
 Vanilla *Zuma Deluxe* (v1.0.0.1) relies on the legacy Direct3D 7 fixed-function pipeline. Without programmable pixel shaders, Direct3D 7 render states (`D3DRENDERSTATE_SRCBLEND` and `D3DRENDERSTATE_DESTBLEND`) cannot execute non-linear, quadratic, or conditional color blending (such as Color Burn, Overlay, Soft Light, Negation, Reflect, Glow, or HSL transfers). Furthermore, attempting to emulate Multiply or Screen through hardware render states with straight-alpha textures introduces additive light leaks or black alpha halos.
 
-`zumapriolayer.dll` solves this by acquiring the true D3D7 render target surface (`IDirectDrawSurface7`), flushing pending draw calls via `EndScene`, and executing a non-blocking DirectDraw surface lock (`Lock(NULL, &desc, DDLOCK_WAIT, NULL)`):
+`zumablends.dll` solves this by acquiring the true D3D7 render target surface (`IDirectDrawSurface7`), flushing pending draw calls via `EndScene`, and executing a non-blocking DirectDraw surface lock (`Lock(NULL, &desc, DDLOCK_WAIT, NULL)`):
 1. **Direct VRAM Access**: Reads actual 32-bit XRGB / ARGB destination pixels directly from the display backbuffer.
 2. **Sub-Pixel Precision**: Computes the exact mathematical blend equation per channel with 32-bit intermediate integer math.
 3. **W3C Alpha Compositing**: Blends the result onto the backdrop using source sprite alpha with half-up rounding (`+ 127`).
@@ -45,7 +45,7 @@ Performance remains at a locked **60 FPS** at modern resolutions (such as 1200x6
    * `<Cutout ...>` in PopCap's engine is reserved for static board geometry, hole cutouts, and tunnel underpasses. Cutouts are permanently drawn early in the lower background render passes (priorities `0` through `4`), below moving spheres, coins, and the frog.
    * `<Sprite ...>` is designed for decorative sprites, environmental overlays, atmospheric particles, and lighting passes.
 2. **High-Priority Layering (`pri="10"` through `pri="19"`)**:
-   * `zumapriolayer.dll` intercepts `<Sprite ...>` elements assigned priority `10`–`19`. These elements are elevated to **High-Priority Layers** that render dynamically **above** the frog, curve tracks, moving marbles, and coins.
+   * `zumapriority.dll` intercepts `<Sprite ...>` elements assigned priority `10`–`19`. These elements are elevated to **High-Priority Layers** that render dynamically **above** the frog, curve tracks, moving marbles, and coins.
 3. **Stage Earthquake Crumbling (State 5)**:
    * During level completion earthquakes, high-priority `<Sprite ...>` layers participate in the whole-board dynamic shake-and-bake, crumbling smoothly into the abyss alongside the background and skull traps.
 4. **Hardware Hook Routing**:

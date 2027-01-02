@@ -10,8 +10,8 @@ Official release binaries built from public source (`https://github.com/rizkybay
 
 | Platform | Artifact(s) | Signing Authority / Mechanism | Verification Details |
 | :--- | :--- | :--- | :--- |
-| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-<tag>-windows-x86-32bit.zip` (`ZuPather.exe` standalone zero-dependency C11 vector path & level composer) | **Planned:** SignPath Foundation (HSM Authenticode — *pending re-application, currently unsigned*); **Active:** SHA-256 + GPG2 `.asc` | Compiled reproducibly from clean-room C11 sources with statically linked `libwebp`, `libzstd`, `zlib`, and `BearSSL`. |
-| **Linux** (`x86_64`) | `ZuPather-<tag>-linux-x86_64-64bit.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **Sigstore `cosign`** (keyless CI OIDC `.sigstore.json`) + **GPG2** detached signature (`.asc`) | Verified against public CI OIDC identity and `SHA256SUMS.txt`. |
+| **Windows** (`x86` WinXP SP3+ / `x64`) | `ZuPather-<tag>-windows-x86-32bit.zip` (`ZuPather.exe` standalone zero-dependency C11 vector path & level composer) | **Planned:** SignPath Foundation (HSM Authenticode — *pending re-application, currently unsigned*); **Active:** SHA-256 + GPG2 `.asc` | Compiled reproducibly from clean-room C11 sources with statically linked `libwebp`, `libzstd`, `zlib`, and `BearSSL`. Verify using `KEYS.asc` (`6CC86944895CFB3EFF3BE21553A09B141189CCAA`). |
+| **Linux** (`x86_64`) | `ZuPather-<tag>-linux-x86_64-64bit.tar.gz` (`ZuPather.AppImage`), `SHA256SUMS.txt` | **Sigstore `cosign`** (keyless CI OIDC `.sigstore.json`) + **GPG2** detached signature (`.asc`) | Verified against public CI OIDC identity, `SHA256SUMS.txt`, and GPG fingerprint `6CC86944895CFB3EFF3BE21553A09B141189CCAA`. |
 | **macOS** (`x86_64` 10.9+ / `arm64` 11.0+) | `ZuPather-<tag>-macos-<arch>-64bit.tar.gz` (`ZuPather.app`) | **Ad-hoc local signature** (`codesign --sign -`, not Apple Developer ID notarized) + SHA-256 / GPG2 `.asc` | Verify with `codesign --verify --deep --strict ZuPather.app` and `sha256sum -c SHA256SUMS.txt`. |
 
 ### Build Provenance
